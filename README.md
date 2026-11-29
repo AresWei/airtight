@@ -39,6 +39,7 @@ killswitch/linux/airtight.sh    nftables，支持 systemd 开机兜底
 killswitch/macos/airtight.sh    pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
 killswitch/windows/airtight.ps1 Windows Defender 防火墙，规则持久化
 check/airtight_check.py         泄漏检测（仅标准库，三端通用）
+docs/                           分系统方案（Windows / macOS / Linux）与场景方案
 ```
 
 ## 选择你的代理结构
@@ -95,41 +96,56 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 落地写域名，经本地 DNS 解析暴露连接意图 | 生成器与 kill switch 都会警告；`--strict` 直接拒绝 |
 | 本机直连落地 IP，暴露真实 IP 给落地服务商 | kill switch 识别 `dialer-proxy`，**只放行第一跳**，落地 IP 不进白名单 |
 
+## 按系统 / 场景选择方案
+
+| | 文档 | 内容 |
+|---|---|---|
+| 🪟 | [Windows](docs/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
+| 🍎 | [macOS](docs/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
+| 🐧 | [Linux](docs/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
+| 🧭 | [场景方案](docs/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
+
+三端 kill switch 提供相同的子命令：
+
+| 子命令 | 作用 |
+|---|---|
+| `detect` | 识别正在运行的客户端内核、配置文件、TUN 网卡（Clash Verge Rev / Clash Party / FlClash / 裸 mihomo） |
+| `doctor` | 检查本系统特有的泄漏隐患，并给出修复建议 |
+| `up --config auto` | 从运行中的内核读取配置，只放行第一跳节点 |
+| `nodes` | 预览将被放行的地址 |
+| `pause 120` | 临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复 |
+| `refresh` / `status` / `down` | 节点变更后重新加载 / 查看状态 / 关闭 |
+| `install` | 开机兜底（Linux systemd、macOS LaunchDaemon；Windows 防火墙规则本身就会持久保存） |
+
 ## 快速开始
 
 ### 1. 应用防泄漏配置
 
-按上一节选好拓扑，把对应的 YAML 作为 Clash Verge Rev 的「全局扩展配置」，或作为 Mihomo Party / FlClash 的覆写导入。**必须开启 TUN 模式。**
+按上文选好拓扑，把对应的 YAML 作为 Clash Verge Rev 的「全局扩展配置」，或作为 Clash Party / FlClash 的覆写导入。**必须开启 TUN 模式**，并关闭客户端自带的「DNS 覆写」（或保持与 Airtight 一致），详见各系统文档。
 
 ### 2. 启用 kill switch
 
-kill switch 需要知道节点地址才能放行代理本身，传入你的订阅配置文件即可自动提取并解析：
-
-**Linux**
+**Linux / macOS**
 ```bash
-sudo ./killswitch/linux/airtight.sh up --config ~/.config/mihomo/config.yaml
-sudo ./killswitch/linux/airtight.sh install     # 可选：开机即生效
-```
-
-**macOS**
-```bash
-sudo ./killswitch/macos/airtight.sh up --config ~/.config/mihomo/config.yaml
-sudo ./killswitch/macos/airtight.sh install     # 可选：开机即生效
+sudo ./killswitch/linux/airtight.sh detect          # macOS 把 linux 换成 macos
+sudo ./killswitch/linux/airtight.sh doctor
+sudo ./killswitch/linux/airtight.sh up --config auto
+sudo ./killswitch/linux/airtight.sh install         # 开机兜底
 ```
 
 **Windows**（管理员 PowerShell）
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\killswitch\windows\airtight.ps1 Up -Config "C:\path\to\profile.yaml"
+.\killswitch\windows\airtight.ps1 Detect
+.\killswitch\windows\airtight.ps1 Doctor
+.\killswitch\windows\airtight.ps1 Up -Config auto
 ```
 
-也可以用 `--nodes nodes.txt` / `-NodesFile` 直接提供节点列表（每行一个 IP、CIDR 或域名）。机场更换节点后执行 `refresh`；关闭执行 `down`。
+也可以手动指定配置文件（`--config FILE`，可重复），或用 `--nodes nodes.txt` 直接提供节点列表。链式代理会被自动识别：只放行第一跳，落地不允许直连。
 
-使用链式代理时，把订阅文件和生成的覆写一起传入，脚本会自动区分第一跳与落地。用 `nodes` 子命令可以先预览将被放行的地址：
-
-```bash
-./killswitch/linux/airtight.sh nodes --config subscription.yaml --config my-airtight.yaml
-```
+除了物理网卡出站白名单，kill switch 还会：
+- **封锁发往局域网的 DNS（53/853）**：防止系统绕开 TUN 直接问路由器。内网 DNS 必需时可加 `--allow-lan-dns`。
+- **接管 Linux 的 FORWARD 链**：Docker、虚拟机、热点共享的流量同样受保护。
 
 ### 3. 检测
 
@@ -153,7 +169,8 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试�
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
-- **局域网默认放行**（打印机、NAS、投屏）。追求极致可加 `--no-lan` / `-NoLan`。
+- **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
+- **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。
 - **WebRTC** 需在浏览器侧限制（如 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
 - **这不是匿名工具**。Airtight 解决的是技术性泄漏；时区、语言、浏览器指纹、账号关联不在范围内。
 - 本项目仅用于网络技术研究与个人隐私保护，请遵守所在地法律法规。
@@ -164,6 +181,7 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试�
 - [ ] 生成器输出 sing-box / Mihomo JS / Shadowrocket
 - [ ] CI 中启动 mihomo 内核做端到端泄漏回归
 - [ ] 节点名识别正则 + 真实样本测试集
+- [x] 分系统方案与 detect / doctor / pause
 - [ ] OpenWrt 网关模式
 
 ## License

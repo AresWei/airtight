@@ -1,0 +1,85 @@
+# Windows 方案
+
+> 适用：Windows 10 / 11（x64、ARM64）。所有命令在**管理员 PowerShell** 中执行。
+> 客户端菜单名称会随版本变化，下文以功能描述为准。
+
+## 推荐组合
+
+| 客户端 | 内核 | 使用 Airtight 配置 | kill switch | 说明 |
+|---|---|---|---|---|
+| **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `-Config auto` | 需安装「服务模式」才能开启 TUN |
+| Clash Party（原 Mihomo Party） | mihomo | 覆写（YAML），设为全局 | `-Config auto` | 同样需要以服务或管理员方式运行 TUN |
+| FlClash | mihomo | 覆写 / 导入配置 | `-Config auto` | 它自带的 DNS 覆写开关会覆盖本配置的 DNS 段，见下文 |
+| v2rayN | Xray / sing-box | ✗（配置格式不同） | `-NodesFile` | 只能用 kill switch 与检测脚本，DNS 需在 v2rayN 内自行配置 |
+
+## 三步上手
+
+```powershell
+# 0. 允许本次会话运行脚本
+Set-ExecutionPolicy -Scope Process Bypass
+
+# 1. 在客户端中导入 config/topologies/ 下你选的拓扑，开启 TUN，然后：
+.\killswitch\windows\airtight.ps1 Detect      # 确认识别到内核、配置文件和 TUN 网卡
+.\killswitch\windows\airtight.ps1 Doctor      # 先看系统层面有哪些隐患
+
+# 2. 启用 kill switch
+.\killswitch\windows\airtight.ps1 Up -Config auto
+
+# 3. 检测（需要 Python 3.8+）
+python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
+```
+
+防火墙规则**重启后仍然有效**：开机后、代理启动前的这段时间同样受保护，无需额外安装服务。
+
+## 客户端设置要点
+
+### Clash Verge Rev
+1. **设置 → 服务模式 → 安装**。不安装服务时 TUN 无法开启，或者只能以管理员身份运行。
+2. **设置 → TUN 模式**：开启，堆栈选 `Mixed` 或 `gVisor`，打开「严格路由」。
+3. **订阅 → 全局扩展配置**：粘贴 Airtight 生成的 YAML，保存后重新激活订阅。
+4. 如果设置里有 **DNS 覆写**开关并处于开启状态，Verge 会用自己的 DNS 配置替换 Airtight 的 DNS 段。请关闭它，或者把其中的上游改成与 Airtight 一致（海外 DoH 为默认上游，国内 DoH 仅用于 `geosite:cn`，不使用 fallback）。
+5. 「IPv6」保持关闭。
+
+### Clash Party
+1. 在内核设置中开启 TUN，按提示授权或安装服务。
+2. **覆写 → 新建 YAML**：粘贴 Airtight 配置，并设为全局启用（对所有订阅生效）。
+3. 关闭客户端中「接管 / 控制 DNS」一类的选项，或保持其内容与 Airtight 一致。
+
+### FlClash
+1. 设置中开启「虚拟网卡 / TUN」。
+2. 如果启用了 **DNS 覆写**，它的 DNS 设置会替代配置文件中的 DNS 段。请在其中设置：默认上游用海外 DoH、开启 `respect-rules`、国内域名使用国内 DoH 的策略，或者干脆关闭覆写，直接使用 Airtight 的 DNS 段。
+
+### v2rayN（Xray / sing-box 内核）
+Airtight 生成的是 mihomo 配置，v2rayN 不能直接使用。可以这样配合：
+- 在 v2rayN 中开启 TUN，路由选择「绕过大陆」一类的预设，并把远程 DNS 设为 DoH（海外）。
+- 把节点 IP 写入 `nodes.txt`，然后执行 `.\airtight.ps1 Up -NodesFile nodes.txt`。
+- 用检测脚本验证。
+
+## Windows 特有的泄漏路径
+
+| 泄漏路径 | 原因 | Airtight 的处理 | 你还可以做 |
+|---|---|---|---|
+| **智能多宿主名称解析** | Windows 会同时向所有网卡（包括物理网卡上的路由器 DNS）发送查询，谁先回复就用谁 | 封锁物理网卡发往局域网的 53/853 端口 | 组策略：计算机配置 → 管理模板 → 网络 → DNS 客户端 → 关闭智能多宿主名称解析 |
+| IPv6 / Teredo | 节点大多只有 IPv4，IPv6 直接走运营商 | 阻断物理网卡上的 `2000::/3` | `netsh interface teredo set state disabled`；在网卡属性中取消勾选 IPv6 |
+| **WSL2（NAT 模式）** | WSL 流量经 Hyper-V NAT 转发，不一定受主机防火墙出站规则约束 | `Doctor` 会提示 | 在 `%USERPROFILE%\.wslconfig` 中写入 `[wsl2]` 和 `networkingMode=mirrored` |
+| Hyper-V / Docker Desktop 虚拟机 | 虚拟机通过 vEthernet NAT 出网 | `Doctor` 会提示 | 在虚拟机内也使用代理，或在虚拟机内运行 Airtight（Linux 版） |
+| 浏览器安全 DNS（DoH） | 浏览器自带 DoH 绕过系统 DNS | 配置中封锁常见 DoH 域名与 853 端口 | 在浏览器设置中关闭「使用安全 DNS」 |
+| WebRTC | 浏览器通过 STUN 暴露 IP | TUN 接管 UDP；链式代理时封锁该服务的 UDP | 浏览器扩展限制 WebRTC |
+| 新插入的网卡（USB 共享、扩展坞） | 规则只绑定了启用时已存在的物理网卡 | — | 接入新网卡后执行 `Refresh` |
+
+## 日常操作
+
+| 场景 | 命令 |
+|---|---|
+| 机场更新了节点 IP，代理连不上 | `.\airtight.ps1 Refresh` |
+| 酒店 / 机场 Wi-Fi 需要网页认证 | `.\airtight.ps1 Pause -Seconds 120`（到时或按 Ctrl-C 自动恢复） |
+| 暂时完全关闭 | `.\airtight.ps1 Down` |
+| 查看状态 | `.\airtight.ps1 Status` |
+
+## 断网后如何恢复
+
+kill switch 的设计是"宁断勿漏"，所以代理没运行时上不了网是正常现象。如果需要紧急恢复：
+
+1. 管理员 PowerShell：`Remove-NetFirewallRule -Group Airtight`
+2. 或者打开「高级安全 Windows Defender 防火墙 → 出站规则」，筛选组 `Airtight`，删除或禁用这些规则。
+3. 如果连 PowerShell 都无法正常使用，进入安全模式后执行第 1 步。
