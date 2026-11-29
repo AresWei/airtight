@@ -29,7 +29,6 @@ tools/regen.sh                      重新生成全部预设
 config/zh-CN/topologies/*.yaml      各预设的 mihomo YAML（中文组名）
 config/zh-CN/scripts/*.js           各预设的 mihomo 覆写脚本（FlClash / Verge）
 config/zh-CN/shadowrocket/*.conf    各预设的 Shadowrocket 配置
-config/zh-CN/mihomo-airtight.yaml   默认配置（= 直连单跳）
 config/…                            以上配置的英文版
 killswitch/linux/airtight.sh        nftables，支持 systemd 开机兜底
 killswitch/macos/airtight.sh        pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
