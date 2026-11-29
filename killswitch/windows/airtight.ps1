@@ -111,7 +111,7 @@ function Get-BlockRanges([string[]]$Allowed) {
     if ($r.E + 1 -gt $cursor) { $cursor = $r.E + 1 }
   }
   if ($cursor -le 4294967295) { $out.Add("$(ConvertFrom-UInt32 $cursor)-255.255.255.255") }
-  return , $out.ToArray()
+  return $out.ToArray()
 }
 
 function Get-PhysicalAliases {
