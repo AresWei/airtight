@@ -55,7 +55,7 @@ kill switch 开启时，直连的网站（所在国家的网站，或人在国�
 python check\airtight_check.py --expect-exit <落地IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
 ```
 
-也可以在浏览器中打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)。它会额外检查浏览器层面的 WebRTC UDP 出口。
+也可以在浏览器中打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)。它会额外检查浏览器层面的 WebRTC UDP 出口。
 
 ## FlClash 特有的注意点
 

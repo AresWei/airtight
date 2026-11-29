@@ -58,7 +58,7 @@ Sites that go direct (your own country's, or Chinese sites when you are in China
 python check\airtight_check.py --expect-exit <landing IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
 ```
 
-You can also open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in your browser. It adds a browser-level check of the WebRTC UDP exit.
+You can also open the [leak checker](https://areswei.github.io/airtight/check/) in your browser. It adds a browser-level check of the WebRTC UDP exit.
 
 ## FlClash pitfalls
 

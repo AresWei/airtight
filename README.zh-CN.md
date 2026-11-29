@@ -152,7 +152,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 |---|---|---|
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
-| 🔍 | [网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
+| 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
@@ -209,7 +209,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ### 3. 检测
 
-手机上用浏览器打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，由 raw.githack.com 直接从本仓库提供，也可以下载后在本地打开）；电脑上也可以运行脚本：
+手机上用浏览器打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，通过 GitHub Pages 发布，也可以下载后在本地打开）；电脑上也可以运行脚本：
 
 <p align="center"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></p>
 <p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>

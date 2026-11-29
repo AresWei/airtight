@@ -38,7 +38,7 @@
 
 ### AI / 电商 / 账号运营：出口恒定是第一要务
 - 用 `chain` 预设，在 `[services]` 里把 `ai`、`payment` 等服务指向落地，并设置 `[check] probe_via = "ai"`。
-- 验证时执行 `python3 check/airtight_check.py --expect-exit <落地IP>`，或在手机上打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)，确保 `exit` 和 `udp` 两项都通过。
+- 验证时执行 `python3 check/airtight_check.py --expect-exit <落地IP>`，或在手机上打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)，确保 `exit` 和 `udp` 两项都通过。
 - 落地最好用**同地区**的备份：`ai = ["🏠 落地-US-1", "🏠 落地-US-2"]`。跨地区备份会在切换时触发风控。
 - 浏览器时区和语言与落地地区保持一致，这属于风控层面的一致性，Airtight 不处理。
 

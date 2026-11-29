@@ -28,7 +28,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
-Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html). It runs in any browser, including Safari on iPhone. The page is a single file, [`docs/check/index.html`](docs/check/index.html), served straight from this repository by raw.githack.com; you can also download it and open it locally.
+Then confirm the result with the [leak checker](https://areswei.github.io/airtight/check/). It runs in any browser, including Safari on iPhone. It is a single file, [`docs/check/index.html`](docs/check/index.html), published with GitHub Pages; you can also download it and open it locally.
 
 ## Where you are matters
 
@@ -185,7 +185,7 @@ Besides the egress allowlist, the kill switch also:
 
 ## Check your setup
 
-On a phone, open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in the browser. On a computer you can also run the script.
+On a phone, open the [leak checker](https://areswei.github.io/airtight/check/) in the browser. On a computer you can also run the script.
 
 <p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
 <p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
