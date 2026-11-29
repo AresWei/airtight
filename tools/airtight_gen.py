@@ -558,14 +558,16 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
     if model["front_source"] == "nodes":
         for n in model["front_nodes"]:
             steps.insert(0, f"添加中转节点，备注名必须为「{n}」")
-    if steps:
+    if True:  # 每种拓扑都需要「全局路由 → 配置」
         lines += ["# ------------------------------------------------------------------------------",
-                  "# 导入后必须在 App 内完成（配置文件无法声明代理链）："]
+                  "# 导入后必须在 App 内完成："]
         lines += [f"#   {i}. {s}" for i, s in enumerate(steps, 1)]
-        lines += ["#   * 节点备注名与上面完全一致，否则对应的组会失效",
-                  "#   * 设置 → 按需求连接：开启（iOS 没有系统级 kill switch，这是最接近的保障）"]
+        lines += [f"#   {len(steps) + 1}. 首页 → 全局路由：选「配置」（选「代理」时本配置的规则全部不生效）",
+                  "#   * 节点备注名与上面完全一致，否则对应的组会失效",
+                  "#   * 设置 → 隧道 → 按需求连接：开启（iOS 没有系统级 kill switch，这是最接近的保障）"]
         notes += [f"App 内操作 {i}：{s}" for i, s in enumerate(steps, 1)]
-    notes.append("iOS 没有系统级 kill switch：请开启「按需求连接」，并用网页检测页验证")
+    notes.append("首页 → 全局路由：选「配置」，否则配置里的规则全部不生效")
+    notes.append("iOS 没有系统级 kill switch：请开启「设置 → 按需求连接」，并用网页检测页验证")
     if dns_mode == "strict":
         notes.append("DNS 为 strict 模式：全部查询走海外 DoH；国内网站若变慢，可在 profile 中设置 [shadowrocket] dns = \"balanced\"")
     return "\n".join(lines) + "\n", notes
