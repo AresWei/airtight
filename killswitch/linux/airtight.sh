@@ -14,6 +14,7 @@
 #   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
 #        options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward
 #   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
+#   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
 #   sudo ./airtight.sh refresh | down | status
 #   sudo ./airtight.sh install | uninstall     protect from boot with systemd
@@ -26,6 +27,7 @@ TABLE="airtight"
 STATE_DIR="/etc/airtight"
 ARGS_FILE="$STATE_DIR/linux.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
+BOOT_CACHE="$STATE_DIR/boot.resolved"
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 
 # 用于解析节点域名的国内 DoH（与生成配置的 proxy-server-nameserver 对应）
@@ -57,6 +59,7 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
        选项：--tun NAME  --no-lan  --allow-lan-dns  --no-forward
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
+  sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行 120 秒（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     systemd 开机兜底（早于代理启动）
@@ -78,6 +81,7 @@ Usage:
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
        options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
+  sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     protect from boot with systemd
@@ -192,6 +196,41 @@ auto_configs() {
     done < <(known_dirs)
   fi
   return 0
+}
+
+# Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and
+# dns.proxy-server-nameserver. These resolve node domains before the proxy is up.
+extract_boot() {
+  awk '
+    /^[^ \t#]/ { indns = ($0 ~ /^dns:[ \t]*$/); key = 0; next }
+    !indns { next }
+    /^  [A-Za-z-]+:/ { key = ($0 ~ /^  (default-nameserver|proxy-server-nameserver):/) }
+    key { s = $0; while (match(s, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }
+  ' "$@" | sort -u
+}
+
+# Config files named by --config (auto expands to the running core's configs), one per line
+config_files() {
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --config) if [[ ${2:-} == auto ]]; then auto_configs | sort -u; else echo "${2:-}"; fi; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+}
+
+# Use the config's bootstrap DNS when it names any; otherwise keep the built-in list
+load_boot() {
+  local -a boot_found=(); local l f
+  local -a files=()
+  while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
+  if [[ ${#files[@]} -gt 0 ]]; then
+    while IFS= read -r l; do [[ -n $l ]] && boot_found+=("$l"); done < <(extract_boot "${files[@]}")
+  fi
+  if [[ ${#boot_found[@]} -gt 0 ]]; then
+    BOOTSTRAP_V4=("${boot_found[@]}")
+    note "$(L "Bootstrap DNS from the config: ${boot_found[*]}" "使用配置中的引导 DNS：${boot_found[*]}")"
+  fi
 }
 
 collect_nodes() {
@@ -327,9 +366,11 @@ cmd_up() {
   mapfile -t addrs < <(collect_nodes "${pass[@]}")
   [[ ${#addrs[@]} -gt 0 ]] || die "$(L "No first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)" "没有解析到任何第一跳节点地址，拒绝启用（否则代理也会被挡住）")"
 
+  load_boot "${pass[@]}"
   mkdir -p "$STATE_DIR"
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
+  printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
   apply_ruleset "${addrs[@]}"
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked); forwarded traffic $([[ $OPT_FORWARD == yes ]] && echo covered || echo not covered)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)；转发流量 $([[ $OPT_FORWARD == yes ]] && echo 受控 || echo 不管)")"
 }
@@ -345,6 +386,7 @@ cmd_boot() {
   need_root; need_nft
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
   load_saved_flags
+  [[ -s $BOOT_CACHE ]] && mapfile -t BOOTSTRAP_V4 < "$BOOT_CACHE"
   local -a addrs; mapfile -t addrs < "$NODES_CACHE"
   apply_ruleset "${addrs[@]}"
   info "$(L "Boot rules active (${#addrs[@]} first-hop addresses)" "兜底规则已生效（${#addrs[@]} 个第一跳地址）")"
@@ -435,6 +477,13 @@ cmd_doctor() {
   for fw in ufw firewalld; do
     systemctl is-active -q "$fw" 2>/dev/null && warn_ "$(L "$fw is running: they can coexist, but if its rules accept outbound traffic first, check that Airtight still applies (see counters in status)" "$fw 正在运行：可共存，但若其规则先放行出站，请确认 Airtight 规则仍生效（status 查看计数）")"
   done
+  local cf direct_cfg=""
+  while IFS= read -r cf; do
+    [[ -r $cf ]] && grep -qE '(GEOSITE,cn|GEOIP,CN),DIRECT' "$cf" && direct_cfg=$cf
+  done < <(auto_configs | sort -u)
+  if [[ -n $direct_cfg ]]; then
+    warn_ "$(L "Your config sends Chinese sites DIRECT ($direct_cfg). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = \"none\"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$direct_cfg）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = \"none\"），或接受 kill switch 开启期间国内网站打不开")"
+  fi
   echo "== $(L "Result: $ok OK, $warn to look at" "结果：$ok 项正常，$warn 项需要注意")"
 }
 
@@ -489,6 +538,7 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;                    # 预览：将被放行的第一跳地址
   render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
   *) usage; exit 1 ;;

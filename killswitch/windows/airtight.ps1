@@ -20,6 +20,7 @@
   .\airtight.ps1 Up -Config auto             # read the config from the running core (recommended)
   .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns]
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
+  # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
   .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
   .\airtight.ps1 Refresh | Status | Down
 #>
@@ -42,6 +43,7 @@ $ErrorActionPreference = 'Stop'
 # Language: English by default, Chinese for a Chinese Windows display language or AIRTIGHT_LANG=zh
 $script:Zh = $(if ($env:AIRTIGHT_LANG) { $env:AIRTIGHT_LANG } else { (Get-UICulture).Name }) -like 'zh*'
 function L([string]$En, [string]$Cn) { if ($script:Zh) { $Cn } else { $En } }
+$script:BootstrapBound = $PSBoundParameters.ContainsKey('Bootstrap')
 $Group    = 'Airtight'
 $StateDir = Join-Path $env:ProgramData 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
@@ -201,8 +203,24 @@ function Expand-Config([string[]]$Paths) {
 }
 
 # 返回应放行的第一跳 IPv4 地址
+# Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and dns.proxy-server-nameserver
+function Get-BootstrapServers([string[]]$Files) {
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($f in $Files) {
+    $inDns = $false; $key = $false
+    foreach ($line in Get-Content -LiteralPath $f) {
+      if ($line -match '^[^\s#]') { $inDns = $line -match '^dns:\s*$'; $key = $false; continue }
+      if (-not $inDns) { continue }
+      if ($line -match '^  [A-Za-z-]+:') { $key = $line -match '^  (default-nameserver|proxy-server-nameserver):' }
+      if ($key) { foreach ($m in [regex]::Matches($line, '\d+\.\d+\.\d+\.\d+')) { $out.Add($m.Value) } }
+    }
+  }
+  @($out | Sort-Object -Unique)
+}
+
 function Get-FirstHopNodes {
   $files = @(Expand-Config $Config)
+  $script:ConfigFiles = $files
   $hosts = @()
   if ($files.Count) { $hosts += Get-Servers $files 'First' }
   if ($NodesFile)   { $hosts += Get-Content $NodesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' } }
@@ -233,6 +251,14 @@ function Invoke-Up {
   $nodes = @(Get-FirstHopNodes)
   if (-not $nodes) { throw (L 'No IPv4 first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)' '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）') }
 
+  # Use the config's bootstrap DNS unless -Bootstrap was given
+  if (-not $script:BootstrapBound -and $script:ConfigFiles.Count) {
+    $boot = @(Get-BootstrapServers $script:ConfigFiles)
+    if ($boot) {
+      $script:Bootstrap = $boot; $Bootstrap = $boot
+      Write-Host (L "airtight: bootstrap DNS from the config: $($boot -join ', ')" "airtight: 使用配置中的引导 DNS：$($boot -join ', ')")
+    }
+  }
   $allowed = @($nodes) + $Bootstrap
   if (-not $NoLan) { $allowed += $Lan4 }
   $block4 = Get-BlockRanges $allowed
@@ -322,6 +348,10 @@ function Invoke-Doctor {
   }
   if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'vEthernet' }) {
     Warn (L 'A Hyper-V virtual switch exists: VMs and containers using NAT may skip these rules, so use a proxy or Airtight inside them too' '存在 Hyper-V 虚拟交换机：虚拟机/容器走 NAT 时可能绕过本机规则，请在虚拟机内也使用代理或 Airtight')
+  }
+  $directCfg = @(Get-AutoConfigs | Where-Object { (Test-Path -LiteralPath $_) -and (Select-String -LiteralPath $_ -Pattern '(GEOSITE,cn|GEOIP,CN),DIRECT' -Quiet) })
+  if ($directCfg) {
+    Warn (L "Your config sends Chinese sites DIRECT ($($directCfg[0])). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = `"none`"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$($directCfg[0])）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = `"none`"），或接受 kill switch 开启期间国内网站打不开")
   }
   Write-Host ('== ' + (L "Result: $script:ok OK, $script:warn to look at" "结果：$script:ok 项正常，$script:warn 项需要注意"))
 }

@@ -1,0 +1,19 @@
+# 海外用户：人在中国以外（比如美国），想通过代理访问其他地区的内容
+# 应用 → TUN → 所选地区的机场节点 → 目标
+# 所有流量（包括 DNS）都经代理发出，网站看到的是出口所在地区，而不是你所在的地方。
+lang = "zh"                  # 输出中文组名与注释；英文版见 profiles/*.toml
+topology = "overseas · 海外用户，出口在日本"
+
+[region]
+location = "overseas"     # 节点域名用 Cloudflare / Quad9 解析，不用国内 DNS
+direct = "none"           # 除局域网外一律不直连
+exit = "JP"               # 只用名称含日本的机场节点；可选 HK TW JP SG KR US UK DE FR CA AU，也可写成列表
+
+[front]
+source = "airport"
+strategy = "url-test"     # 在所选地区内自动选最快的节点
+
+[services]
+ai = "fixed"              # AI 固定在该地区的一个手选节点上
+payment = "fixed"
+default = "front"

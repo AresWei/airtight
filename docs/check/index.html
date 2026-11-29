@@ -99,7 +99,7 @@
 
   <form id="opts">
     <label><span data-t="expect_label"></span>
-      <input id="expect" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="203.0.113.50">
+      <input id="expect" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="203.0.113.50 / JP">
     </label>
     <div class="row2">
       <label><span data-t="home_label"></span><select id="home"></select></label>
@@ -121,7 +121,7 @@
       title: "Is this connection sealed?",
       lede: "Open this page on the device you want to test, with the proxy running. Every check runs in your browser and nothing is uploaded.",
       progress: "Check progress", idle: "Ready", idleTally: "Five checks",
-      expect_label: "Expected exit IP (your landing IP for chain proxies, optional)",
+      expect_label: "Expected exit: an IP (your landing) or a country code such as JP (optional)",
       home_label: "Your real country", rounds_label: "Requests",
       run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
       fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
@@ -132,7 +132,7 @@
       tallyFail: (f, p) => `${f} leaking, ${p} passed`, tallyOk: (n, p) => `${p} of ${n} passed`,
       checks: {
         exit: ["Single exit", "Repeated requests to several services must always show one IP."],
-        expect: ["Expected exit", "The exit must equal the landing IP you entered."],
+        expect: ["Expected exit", "The exit must equal the landing IP, or be in the country, you entered."],
         udp: ["UDP exit", "The exit WebRTC sees through STUN must match the one above, or UDP must be blocked."],
         ipv6: ["IPv6", "No IPv6 exit. If there is one, it must be in the same country as IPv4."],
         dns: ["DNS resolver", "The server that looks up domains for you must not be in your real country."],
@@ -141,9 +141,11 @@
         noExit: "Couldn’t get an exit IP. The network is down or the check services are blocked.",
         oneExit: (n, d) => `${n} requests, one exit:<br>${d}`,
         manyExit: (k, d) => `${k} different exits. Nodes are switching, or some traffic takes another path:<br>${d}`,
-        noExpect: "No expected exit entered. For chain proxies, enter your landing IP.",
+        noExpect: "No expected exit entered. Enter your landing IP for a chain, or a country code such as JP when you pin an exit region.",
         expectNoExit: "No exit IP to compare.",
         expectOk: (e) => `Exit equals landing <code>${e}</code>`,
+        expectCountryOk: (c) => `Every exit is in <code>${c}</code>`,
+        expectCountryBad: (a, c) => `Exit countries <code>${a}</code>, expected <code>${c}</code>. The front group may be using a node outside the region you pinned.`,
         expectBad: (a, e) => `Actual exit <code>${a}</code>, expected <code>${e}</code>. The landing may have failed and traffic fell back to the front node, or this page isn’t routed through the landing’s group.`,
         netDownUdp: "The network is down, so a blocked UDP path can’t be told apart from no network at all.",
         noWebrtc: "This browser has no WebRTC, so UDP can’t be tested.",
@@ -167,7 +169,7 @@
       title: "这条连接密封吗",
       lede: "在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。",
       progress: "检测进度", idle: "待检测", idleTally: "五项检测",
-      expect_label: "预期出口 IP（链式代理填落地 IP，可不填）",
+      expect_label: "预期出口：IP（链式代理填落地 IP）或国家代码，如 JP（可不填）",
       home_label: "你所在的国家或地区", rounds_label: "请求次数",
       run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
       fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
@@ -178,7 +180,7 @@
       tallyFail: (f, p) => `${f} 项泄漏，${p} 项通过`, tallyOk: (n, p) => `${n} 项中 ${p} 项通过`,
       checks: {
         exit: ["出口一致", "多次、多源请求出口 IP，必须始终只有一个。"],
-        expect: ["预期出口", "出口必须等于你填写的落地 IP。"],
+        expect: ["预期出口", "出口必须等于你填写的落地 IP，或位于你填写的国家。"],
         udp: ["UDP 出口", "WebRTC 通过 STUN 看到的出口，必须与上面一致，或者被完全封锁。"],
         ipv6: ["IPv6", "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。"],
         dns: ["DNS 解析器", "实际替你查询域名的服务器，不能位于你所在的国家或地区。"],
@@ -187,9 +189,11 @@
         noExit: "无法获取出口 IP：网络不通，或检测服务被拦截。",
         oneExit: (n, d) => `${n} 次请求，出口唯一：<br>${d}`,
         manyExit: (k, d) => `出现 ${k} 个不同出口（节点在自动切换，或部分流量没走同一条链路）：<br>${d}`,
-        noExpect: "未填写预期出口。使用链式代理时，请填写落地 IP。",
+        noExpect: "未填写预期出口。使用链式代理时请填写落地 IP；固定了出口地区时可填国家代码，如 JP。",
         expectNoExit: "没有拿到出口 IP。",
         expectOk: (e) => `出口等于落地 <code>${e}</code>`,
+        expectCountryOk: (c) => `所有出口都位于 <code>${c}</code>`,
+        expectCountryBad: (a, c) => `出口所在国家为 <code>${a}</code>，预期 <code>${c}</code>。前置组可能用到了所选地区以外的节点。`,
         expectBad: (a, e) => `实际出口 <code>${a}</code>，预期 <code>${e}</code>。落地可能失效后回落到了前置，或者本页的请求没有走落地所在的组。`,
         netDownUdp: "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。",
         noWebrtc: "此浏览器不支持 WebRTC，无法检测。",
@@ -283,9 +287,16 @@
     return uniq;
   }
 
-  function checkExpect(exits, expect) {
+  async function checkExpect(exits, expect) {
     if (!expect) { setState("expect", "skip", T.m.noExpect); return; }
     if (!exits.length) { setState("expect", "unknown", T.m.expectNoExit); return; }
+    if (/^[A-Za-z]{2}$/.test(expect)) {          // a country code: every exit must be in that country
+      const want = expect.toUpperCase();
+      const got = await Promise.all(exits.map(async (ip) => ((await geo(ip)) || {}).country || "?"));
+      const ok = got.every((c) => c === want);
+      setState("expect", ok ? "pass" : "fail", ok ? T.m.expectCountryOk(want) : T.m.expectCountryBad(got.join(", "), want));
+      return;
+    }
     const ok = exits.every((ip) => ip === expect);
     setState("expect", ok ? "pass" : "fail", ok ? T.m.expectOk(expect) : T.m.expectBad(exits.join(", "), expect));
   }
@@ -373,8 +384,7 @@
     history.replaceState(null, "", url);
     try {
       const exits = await checkExit(rounds);
-      checkExpect(exits, expect);
-      await Promise.all([checkUdp(exits), checkIpv6(exits, home), checkDns(exits, home)]);
+      await Promise.all([checkExpect(exits, expect), checkUdp(exits), checkIpv6(exits, home), checkDns(exits, home)]);
     } finally {
       summarize(); btn.disabled = false; btn.textContent = T.rerun;
     }

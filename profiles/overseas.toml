@@ -1,0 +1,18 @@
+# Overseas: you live outside China (for example in the US) and want another region's content.
+# apps → TUN → provider node in the chosen region → site
+# Everything goes through the proxy, DNS included, so sites see the exit region, not where you are.
+topology = "overseas · outside China, exit in Japan"
+
+[region]
+location = "overseas"     # node domains are resolved with Cloudflare / Quad9, not Chinese DNS
+direct = "none"           # nothing goes direct except LAN
+exit = "JP"               # only provider nodes named for Japan: HK TW JP SG KR US UK DE FR CA AU, or a list
+
+[front]
+source = "airport"
+strategy = "url-test"     # fastest node within the chosen region
+
+[services]
+ai = "fixed"              # AI stays on one hand-picked node in that region
+payment = "fixed"
+default = "front"

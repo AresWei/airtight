@@ -13,6 +13,7 @@
 #   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
 #   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
 #   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
+#   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
 #   sudo ./airtight.sh refresh | down | status
 #   sudo ./airtight.sh install | uninstall     protect from boot with a LaunchDaemon
@@ -25,6 +26,7 @@ ANCHOR="com.apple/250.Airtight"
 STATE_DIR="/Library/Application Support/Airtight"
 ARGS_FILE="$STATE_DIR/macos.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
+BOOT_CACHE="$STATE_DIR/boot.resolved"
 TOKEN_FILE="$STATE_DIR/pf.token"
 PLIST="/Library/LaunchDaemons/dev.airtight.killswitch.plist"
 
@@ -52,6 +54,7 @@ Airtight kill switch · macOS（pf）
   sudo ./airtight.sh up --config auto        自动从运行中的内核读取配置（推荐）
   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
+  sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     LaunchDaemon 开机兜底
@@ -72,6 +75,7 @@ Usage:
   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
+  sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     protect from boot with a LaunchDaemon
@@ -177,6 +181,41 @@ auto_configs() {
     while read -r dir; do [[ -d $dir ]] && yaml_with_proxies "$dir"; done < <(known_dirs)
   fi
   return 0
+}
+
+# Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and
+# dns.proxy-server-nameserver. These resolve node domains before the proxy is up.
+extract_boot() {
+  awk '
+    /^[^ \t#]/ { indns = ($0 ~ /^dns:[ \t]*$/); key = 0; next }
+    !indns { next }
+    /^  [A-Za-z-]+:/ { key = ($0 ~ /^  (default-nameserver|proxy-server-nameserver):/) }
+    key { s = $0; while (match(s, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }
+  ' "$@" | sort -u
+}
+
+# Config files named by --config (auto expands to the running core's configs), one per line
+config_files() {
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --config) if [[ ${2:-} == auto ]]; then auto_configs | sort -u; else echo "${2:-}"; fi; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+}
+
+# Use the config's bootstrap DNS when it names any; otherwise keep the built-in list
+load_boot() {
+  local -a boot_found=(); local l f
+  local -a files=()
+  while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
+  if [[ ${#files[@]} -gt 0 ]]; then
+    while IFS= read -r l; do [[ -n $l ]] && boot_found+=("$l"); done < <(extract_boot "${files[@]}")
+  fi
+  if [[ ${#boot_found[@]} -gt 0 ]]; then
+    BOOTSTRAP_V4=("${boot_found[@]}")
+    note "$(L "Bootstrap DNS from the config: ${boot_found[*]}" "使用配置中的引导 DNS：${boot_found[*]}")"
+  fi
 }
 
 collect_nodes() {
@@ -288,9 +327,11 @@ cmd_up() {
   local -a addrs=(); local l
   while IFS= read -r l; do addrs+=("$l"); done < <(collect_nodes "${pass[@]}")
   [[ ${#addrs[@]} -gt 0 ]] || die "$(L "No first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)" "没有解析到任何第一跳节点地址，拒绝启用")"
+  load_boot "${pass[@]}"
   mkdir -p "$STATE_DIR"
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
+  printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
   apply_rules "${addrs[@]}"
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)")"
 }
@@ -305,6 +346,9 @@ cmd_boot() {
   need_root
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
   load_saved_flags
+  if [[ -s $BOOT_CACHE ]]; then
+    BOOTSTRAP_V4=(); while IFS= read -r l; do [[ -n $l ]] && BOOTSTRAP_V4+=("$l"); done < "$BOOT_CACHE"
+  fi
   local -a addrs=(); local l
   while IFS= read -r l; do addrs+=("$l"); done < "$NODES_CACHE"
   apply_rules "${addrs[@]}"
@@ -378,6 +422,13 @@ cmd_doctor() {
     warn_ "$(L "IPv6 is set to Automatic on: $v6. Before the kill switch is on, IPv6 may go direct (with it on, it is blocked). You can set IPv6 to Link-local only in Network settings" "这些网络服务开启了 IPv6 自动配置：$v6。kill switch 启用前 IPv6 可能直连（启用后会被拦截）；可在网络设置中将 IPv6 设为「仅本地链接」")"
   else pass_ "$(L "IPv6 automatic configuration is off" "IPv6 自动配置已关闭")"; fi
   echo "  [INFO] $(L "Check by hand that iCloud Private Relay is off: it sends Safari traffic out through Apple relays, so the exit differs from your proxy" "请手动确认已关闭 iCloud 专用代理（Private Relay）：它会让 Safari 流量从 Apple 中继出网，出口与代理不一致")"
+  local cf direct_cfg=""
+  while IFS= read -r cf; do
+    [[ -r $cf ]] && grep -qE '(GEOSITE,cn|GEOIP,CN),DIRECT' "$cf" && direct_cfg=$cf
+  done < <(auto_configs | sort -u)
+  if [[ -n $direct_cfg ]]; then
+    warn_ "$(L "Your config sends Chinese sites DIRECT ($direct_cfg). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = \"none\"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$direct_cfg）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = \"none\"），或接受 kill switch 开启期间国内网站打不开")"
+  fi
   echo "== $(L "Result: $ok OK, $warn to look at" "结果：$ok 项正常，$warn 项需要注意")"
 }
 
@@ -423,6 +474,7 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;
   render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
   *) usage; exit 1 ;;

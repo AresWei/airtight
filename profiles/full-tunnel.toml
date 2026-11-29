@@ -1,0 +1,18 @@
+# Full tunnel: you are in China, but every site, Chinese ones included, should see your proxy's region.
+# apps → TUN → provider node in the chosen region → site (Chinese sites too)
+# DNS for Chinese domains also goes through the proxy, so their CDNs answer for the exit region.
+topology = "full-tunnel · in China, every site sees the US exit"
+
+[region]
+location = "cn"           # node domains are resolved with Chinese DoH, which works inside China
+direct = "none"           # Chinese sites do not go direct either
+exit = "US"
+
+[front]
+source = "airport"
+strategy = "url-test"
+
+[services]
+ai = "fixed"
+payment = "fixed"
+default = "front"

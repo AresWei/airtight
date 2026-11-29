@@ -23,3 +23,14 @@ for os in linux macos; do
   fi
   echo "PASS [$os] messages"
 done
+
+# Bootstrap DNS comes from the config when it names any, else the built-in list
+for os in linux macos; do
+  ov=$(bash "killswitch/$os/airtight.sh" boot-dns --config config/topologies/overseas.yaml 2>/dev/null | tr '\n' ' ')
+  cn=$(bash "killswitch/$os/airtight.sh" boot-dns --config config/topologies/chain.yaml 2>/dev/null | tr '\n' ' ')
+  no=$(bash "killswitch/$os/airtight.sh" boot-dns --config tests/fixtures/subscription.yaml 2>/dev/null | tr '\n' ' ')
+  if [[ $ov != "1.0.0.1 9.9.9.9 " || $cn != "1.12.12.12 119.29.29.29 223.5.5.5 " || $no != "223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29 " ]]; then
+    echo "FAIL [$os]: bootstrap <$ov> <$cn> <$no>"; exit 1
+  fi
+  echo "PASS [$os] bootstrap"
+done

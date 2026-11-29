@@ -1,0 +1,113 @@
+# ==============================================================================
+# Airtight · mihomo 防泄漏覆写（由 tools/airtight_gen.py 生成，请勿手改，改 profile 后重新生成）
+# 拓扑：overseas · 海外用户，出口在日本
+# 来源：profiles/zh-CN/overseas.toml
+#
+# 原则：DNS 单一出口 · 敏感服务出口固定 · 任何组都不含 DIRECT · 进程被杀由 killswitch/ 兜底
+# ==============================================================================
+
+mode: rule
+ipv6: false
+log-level: warning
+unified-delay: true
+tcp-concurrent: true
+find-process-mode: strict
+
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: fake-ip          # 真实解析在代理远端完成：DNS 地域 = 出口地域（链式下 = 落地地域）
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "+.lan"
+    - "+.local"
+    - "+.localhost"
+    - "+.home.arpa"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+    - "+.pool.ntp.org"
+    - "time.*.com"
+    - "time.*.gov"
+  respect-rules: true             # DNS 查询本身也按规则分流
+  default-nameserver: [1.0.0.1, 9.9.9.9]
+  proxy-server-nameserver:        # 仅解析第一跳节点域名（落地请写 IP，见 README「链式代理」）
+    - https://1.0.0.1/dns-query
+    - https://9.9.9.9/dns-query
+  direct-nameserver:
+    - https://1.0.0.1/dns-query
+    - https://9.9.9.9/dns-query
+  nameserver:                     # 默认上游：海外 DoH，经代理发出
+    - https://1.1.1.1/dns-query
+    - https://8.8.8.8/dns-query
+  nameserver-policy:              # 仅私有域名在本地解析；其余查询（包括国内网站）全部经代理发出
+    "geosite:private":
+      - https://1.0.0.1/dns-query
+      - https://9.9.9.9/dns-query
+  # 刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏
+
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: true
+  dns-hijack: ["any:53", "tcp://any:53"]
+
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
+    HTTP: {ports: [80, 8080-8880]}
+    TLS: {ports: [443, 8443]}
+    QUIC: {ports: [443, 8443]}
+  skip-domain: ["+.push.apple.com"]
+
+proxy-groups:
+  - name: "🛫 前置节点"
+    type: "url-test"
+    include-all: true
+    exclude-filter: "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
+    filter: "(?i:🇯🇵|日本|东京|東京|大阪|Japan|Tokyo|Osaka)|(^|[^A-Za-z])(JP|JPN)([^A-Za-z]|$)"
+    url: "https://www.gstatic.com/generate_204"
+    interval: 300
+    lazy: true
+    tolerance: 150
+  - name: "🔒 固定出口"
+    type: "select"
+    include-all: true
+    exclude-filter: "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
+    filter: "(?i:🇯🇵|日本|东京|東京|大阪|Japan|Tokyo|Osaka)|(^|[^A-Za-z])(JP|JPN)([^A-Za-z]|$)"
+  - name: "💳 支付"
+    type: "select"
+    proxies: ["🔒 固定出口"]
+  - name: "🤖 AI 服务"
+    type: "select"
+    proxies: ["🔒 固定出口"]
+  - name: "🌐 默认代理"
+    type: "select"
+    proxies: ["🛫 前置节点", "🔒 固定出口"]
+rules:
+  - "DST-PORT,853,REJECT"
+  - "DOMAIN-SUFFIX,dns.google,REJECT"
+  - "DOMAIN-SUFFIX,cloudflare-dns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.opendns.com,REJECT"
+  - "DOMAIN-SUFFIX,dns.quad9.net,REJECT"
+  - "DOMAIN-SUFFIX,dns.nextdns.io,REJECT"
+  - "DOMAIN-SUFFIX,dns.adguard-dns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.dns.sb,REJECT"
+  - "DOMAIN-SUFFIX,dns.alidns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.pub,REJECT"
+  - "DOMAIN-SUFFIX,doh.360.cn,REJECT"
+  - "GEOSITE,private,DIRECT"
+  - "GEOIP,private,DIRECT,no-resolve"
+  - "GEOSITE,paypal,💳 支付"
+  - "GEOSITE,stripe,💳 支付"
+  - "GEOSITE,category-ai-!cn,🤖 AI 服务"
+  - "MATCH,🌐 默认代理"

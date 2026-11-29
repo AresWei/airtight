@@ -63,6 +63,86 @@ PROBE_DOMAINS = ["api.ipify.org", "api6.ipify.org", "api64.ipify.org", "ipv4.ica
                  "stun.cloudflare.com", "stun.l.google.com"]
 
 
+# Where you are decides how node domains are resolved before the proxy is up (bootstrap DNS)
+BOOT = {
+    "cn":       (["223.5.5.5", "119.29.29.29"], ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]),
+    "overseas": (["1.0.0.1", "9.9.9.9"], ["https://1.0.0.1/dns-query", "https://9.9.9.9/dns-query"]),
+}
+CN_DOH = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+REMOTE_DOH = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
+
+# Exit regions: node names are matched by flag, Chinese and English names (case-insensitive),
+# or by the two-letter code standing alone (case-sensitive, so "US" does not match "Russia")
+REGIONS = {
+    "HK": ("🇭🇰|香港|Hong ?Kong", "HK|HKG"),
+    "TW": ("🇹🇼|台湾|台灣|Taiwan|Taipei", "TW|TWN"),
+    "JP": ("🇯🇵|日本|东京|東京|大阪|Japan|Tokyo|Osaka", "JP|JPN"),
+    "SG": ("🇸🇬|新加坡|狮城|Singapore", "SG|SGP"),
+    "KR": ("🇰🇷|韩国|韓國|首尔|Korea|Seoul", "KR|KOR"),
+    "US": ("🇺🇸|美国|美國|洛杉矶|圣何塞|硅谷|西雅图|纽约|United States|America|Los Angeles|San Jose|Seattle|New York", "US|USA"),
+    "UK": ("🇬🇧|英国|英國|伦敦|United Kingdom|Britain|London", "UK|GB|GBR"),
+    "DE": ("🇩🇪|德国|德國|法兰克福|Germany|Frankfurt", "DE|DEU"),
+    "FR": ("🇫🇷|法国|法國|巴黎|France|Paris", "FR|FRA"),
+    "CA": ("🇨🇦|加拿大|Canada|Toronto|Vancouver", "CA|CAN"),
+    "AU": ("🇦🇺|澳大利亚|澳洲|悉尼|Australia|Sydney", "AU|AUS"),
+}
+
+
+def region_regex(codes: list[str]) -> str:
+    names = "|".join(REGIONS[c][0] for c in codes)
+    abbr = "|".join(REGIONS[c][1] for c in codes)
+    return f"(?i:{names})|(^|[^A-Za-z])({abbr})([^A-Za-z]|$)"
+
+
+def resolve_region(profile: dict) -> dict:
+    r = profile.get("region", {})
+    location = r.get("location", "cn")
+    if location not in BOOT:
+        raise ProfileError(T(f'region.location must be "cn" or "overseas", not {location!r}',
+                             f'region.location 只能是 "cn" 或 "overseas"，而不是 {location!r}'))
+    direct = r.get("direct", "cn" if location == "cn" else "none")
+    if direct not in ("cn", "none"):
+        raise ProfileError(T(f'region.direct must be "cn" or "none", not {direct!r}',
+                             f'region.direct 只能是 "cn" 或 "none"，而不是 {direct!r}'))
+    exit_ = r.get("exit", [])
+    codes = [exit_] if isinstance(exit_, str) else list(exit_)
+    codes = [c.upper() for c in codes if c]
+    bad = [c for c in codes if c not in REGIONS]
+    if bad:
+        raise ProfileError(T(f"region.exit: unknown region {', '.join(bad)} (available: {', '.join(REGIONS)})",
+                             f"region.exit：未知地区 {', '.join(bad)}（可用：{', '.join(REGIONS)}）"))
+    return {"location": location, "direct": direct, "exit": codes}
+
+
+def dns_servers(region: dict) -> dict:
+    plain, boot = BOOT[region["location"]]
+    direct = CN_DOH if region["direct"] == "cn" else boot
+    policy = {"geosite:cn,private": CN_DOH} if region["direct"] == "cn" else {"geosite:private": direct}
+    return {"default-nameserver": plain, "proxy-server-nameserver": boot, "direct-nameserver": direct,
+            "nameserver": REMOTE_DOH, "nameserver-policy": policy}
+
+
+def dns_servers_yaml(region: dict) -> str:
+    d = dns_servers(region)
+    out = [f"  default-nameserver: [{', '.join(d['default-nameserver'])}]",
+           "  proxy-server-nameserver:        # " + O("only for first-hop node domains (write landings as IPs; see README, chain proxies)",
+                                                    "仅解析第一跳节点域名（落地请写 IP，见 README「链式代理」）")]
+    out += [f"    - {u}" for u in d["proxy-server-nameserver"]]
+    out += ["  direct-nameserver:"] + [f"    - {u}" for u in d["direct-nameserver"]]
+    out += ["  nameserver:                     # " + O("default upstream: overseas DoH, sent through the proxy", "默认上游：海外 DoH，经代理发出")]
+    out += [f"    - {u}" for u in d["nameserver"]]
+    if region["direct"] == "cn":
+        out += ["  nameserver-policy:              # " + O("exception: only Chinese and private domains use domestic DoH",
+                                                          "白名单例外：仅国内与私有域名使用国内 DoH")]
+    else:
+        out += ["  nameserver-policy:              # " + O("only private names resolve locally; every other query, Chinese sites included, goes through the proxy",
+                                                          "仅私有域名在本地解析；其余查询（包括国内网站）全部经代理发出")]
+    for k, v in d["nameserver-policy"].items():
+        out += [f'    "{k}":'] + [f"      - {u}" for u in v]
+    out += ["  # " + O("no fallback on purpose: it queries domestic and overseas upstreams at once, which is itself a leak",
+                       "刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏")]
+    return "\n".join(out)
+
 
 def set_output_lang(lang: str) -> None:
     """Language of generated files: group names and comments. Messages use T() instead."""
@@ -145,21 +225,7 @@ dns:
     - "time.*.com"
     - "time.*.gov"
   respect-rules: true             # DNS 查询本身也按规则分流
-  default-nameserver: [223.5.5.5, 119.29.29.29]
-  proxy-server-nameserver:        # 仅解析第一跳节点域名（落地请写 IP，见 README「链式代理」）
-    - https://223.5.5.5/dns-query
-    - https://1.12.12.12/dns-query
-  direct-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://1.12.12.12/dns-query
-  nameserver:                     # 默认上游：海外 DoH，经代理发出
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
-  nameserver-policy:              # 白名单例外：仅国内与私有域名使用国内 DoH
-    "geosite:cn,private":
-      - https://223.5.5.5/dns-query
-      - https://1.12.12.12/dns-query
-  # 刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏
+{dns_servers}
 
 tun:
   enable: true
@@ -219,21 +285,7 @@ dns:
     - "time.*.com"
     - "time.*.gov"
   respect-rules: true             # DNS queries follow the rules too
-  default-nameserver: [223.5.5.5, 119.29.29.29]
-  proxy-server-nameserver:        # only for first-hop node domains (write landings as IPs; see README, chain proxies)
-    - https://223.5.5.5/dns-query
-    - https://1.12.12.12/dns-query
-  direct-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://1.12.12.12/dns-query
-  nameserver:                     # default upstream: overseas DoH, sent through the proxy
-    - https://1.1.1.1/dns-query
-    - https://8.8.8.8/dns-query
-  nameserver-policy:              # exception: only Chinese and private domains use domestic DoH
-    "geosite:cn,private":
-      - https://223.5.5.5/dns-query
-      - https://1.12.12.12/dns-query
-  # no fallback on purpose: it queries domestic and overseas upstreams at once, which is itself a leak
+{dns_servers}
 
 tun:
   enable: true
@@ -335,6 +387,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     if strategy not in ("url-test", "select", "fallback"):
         raise ProfileError(T(f"front.strategy must be url-test, select or fallback, not {strategy}", f"front.strategy 只能是 url-test / select / fallback，而不是 {strategy}"))
 
+    region = resolve_region(profile)
     front_nodes = front.get("nodes", [])
     landings = profile.get("landing", [])
     names = [n["name"] for n in front_nodes] + [l["name"] for l in landings]
@@ -378,8 +431,12 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     exclude = JUNK + (f"|{exclude_names}" if exclude_names else "")
     if front_source == "airport":
         pool = {"include-all": True, "exclude-filter": exclude}
+        if front.get("filter") and region["exit"]:
+            raise ProfileError(T("Use either front.filter or region.exit, not both", "front.filter 与 region.exit 只能二选一"))
         if front.get("filter"):
             pool["filter"] = front["filter"]
+        elif region["exit"]:
+            pool["filter"] = region_regex(region["exit"])
     elif front_source == "nodes":
         pool = {"proxies": [n["name"] for n in front_nodes]}
     else:
@@ -467,7 +524,8 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         pname = all_services[probe][0]
         rules += [f"DOMAIN,{d},{pname}" for d in PROBE_DOMAINS]
     rules += udp_rejects + rules_services
-    rules += ["GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
+    if region["direct"] == "cn":
+        rules += ["GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
     if d_udp:
         rules.append("NETWORK,UDP,REJECT")
     rules.append(f"MATCH,{DEFAULT}")
@@ -491,12 +549,14 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         "probe": all_services[probe][0] if probe else None,
         "custom": {k: v for k, v in custom.items()},
         "sr": profile.get("shadowrocket", {}),
+        "region": region,
     }
 
 
 # ---------------------------------------------------------------- render: mihomo YAML
 def render_mihomo(model: dict, source: str) -> str:
-    return O(BASE_EN, BASE_ZH).format(topology=model["topology"], source=source) + "\n" + "\n".join(emit(model["body"])) + "\n"
+    return O(BASE_EN, BASE_ZH).format(topology=model["topology"], source=source,
+                                      dns_servers=dns_servers_yaml(model["region"])) + "\n" + "\n".join(emit(model["body"])) + "\n"
 
 
 # ---------------------------------------------------------------- render: mihomo JS 覆写（FlClash / Clash Verge Rev）
@@ -586,7 +646,9 @@ function main(config) {{
 
 
 def render_mihomo_js(model: dict, source: str) -> str:
-    payload = {"base": BASE_DICT, "proxies": model["body"].get("proxies", []),
+    base = json.loads(json.dumps(BASE_DICT))
+    base["dns"].update(dns_servers(model["region"]))
+    payload = {"base": base, "proxies": model["body"].get("proxies", []),
                "groups": model["body"]["proxy-groups"], "rules": model["body"]["rules"]}
     text = json.dumps(payload, ensure_ascii=False, indent=2).replace("\n", "\n  ")
     return O(JS_TEMPLATE_EN, JS_TEMPLATE_ZH).format(topology=model["topology"], source=source, payload=text)
@@ -625,12 +687,17 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
     dns_mode = sr.get("dns", "strict")
     if dns_mode not in SR_DNS:
         raise ProfileError(T('shadowrocket.dns must be "strict" or "balanced"', 'shadowrocket.dns 只能是 "strict" 或 "balanced"'))
+    if dns_mode == "balanced" and model["region"]["direct"] == "none":
+        raise ProfileError(T('shadowrocket.dns = "balanced" sends queries to Chinese DNS, which defeats region.direct = "none"; use "strict"',
+                             'shadowrocket.dns = "balanced" 会把查询交给国内 DNS，与 region.direct = "none" 冲突，请使用 "strict"'))
     dns, fallback = SR_DNS[dns_mode]
     bypass_system = "true" if sr.get("bypass_system", False) else "false"
 
     excl = "|".join(re.escape(n) for n in model["exclude_names"])
     junk = "官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
-    regex = f"^(?!.*({junk}{'|' + excl if excl else ''})).*$"
+    # (?!(?!…)) is a positive lookahead written without "=", which Shadowrocket's key=value parser could split on
+    region_filter = f"(?!(?!.*(?:{region_regex(model['region']['exit'])})))" if model["region"]["exit"] else ""
+    regex = f"^{region_filter}(?!.*({junk}{'|' + excl if excl else ''})).*$"
     test = f"url={TEST_URL},interval=600,timeout=5"
 
     lines = [
@@ -704,8 +771,12 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
                     notes.append(T(f"Shadowrocket has no GEOSITE; skipped custom rule: {r}", f"Shadowrocket 不支持 GEOSITE，已跳过自定义规则：{r}"))
                     continue
                 lines.append(f"{r},{svc['name']}")
-    lines += [O("# 5) Chinese sites go direct (by domain only, so nothing is resolved locally)", "# 5) 国内直连（仅按域名，不触发本地解析）"), f"RULE-SET,{SR_CN},DIRECT",
-              "GEOIP,CN,DIRECT,no-resolve"]
+    if model["region"]["direct"] == "cn":
+        lines += [O("# 5) Chinese sites go direct (by domain only, so nothing is resolved locally)", "# 5) 国内直连（仅按域名，不触发本地解析）"),
+                  f"RULE-SET,{SR_CN},DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
+    else:
+        lines.append(O("# 5) Nothing else goes direct: Chinese sites also see the proxy's exit",
+                       "# 5) 除局域网外不直连：国内网站看到的也是代理出口"))
     lines += [f"FINAL,{DEFAULT}", ""]
     # UDP：由 [General] 的 udp-policy-not-supported-behaviour = REJECT 统一兜底
 

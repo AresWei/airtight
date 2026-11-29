@@ -64,6 +64,20 @@ L = {
         "ud_bad": "The site sees two different IPs",
         "ud_good": "One exit, or UDP refused",
         "ud_blocked": "UDP refused",
+        # regions
+        "rg_title": "Where you are, and what websites see",
+        "rg_rows": [
+            ("Default (cn)", "You · in China", "Proxy node", "Chinese sites", "Other sites", "direct",
+             "Chinese sites see your China IP", AMBER,
+             'region.direct = "cn" · Chinese domains use Chinese DoH, the rest overseas DoH via the proxy'),
+            ("Full tunnel", "You · in China", "Proxy · US", "Chinese sites", "Other sites", "proxy",
+             "Every site sees a US IP", SEALED,
+             'region.direct = "none" · every query, Chinese domains included, goes through the proxy'),
+            ("Overseas", "You · in the US", "Proxy · Japan", "Japanese sites", "Other sites", "proxy",
+             "Every site sees a Japanese IP", SEALED,
+             'region.location = "overseas" · node domains resolved with Cloudflare / Quad9, not Chinese DNS'),
+        ],
+        "rg_legend_proxy": "Through the proxy", "rg_legend_direct": "Direct (blocked while the kill switch is on)",
         # kill switch: rules
         "kr_title": "What the kill switch lets out",
         "kr_sub": "Rules sit on the physical network cards. Traffic inside the TUN is handled by the proxy core.",
@@ -132,6 +146,20 @@ L = {
         "ud_bad": "网站看到两个不同的 IP",
         "ud_good": "只有一个出口，或 UDP 被拒绝",
         "ud_blocked": "UDP 被拒绝",
+        # 地区
+        "rg_title": "你在哪里，网站看到的是哪里",
+        "rg_rows": [
+            ("默认（cn）", "你 · 在国内", "代理节点", "国内网站", "其他网站", "direct",
+             "国内网站看到你的国内 IP", AMBER,
+             'region.direct = "cn" · 国内域名用国内 DoH，其余用海外 DoH 并经代理发出'),
+            ("全局出境", "你 · 在国内", "代理 · 美国", "国内网站", "其他网站", "proxy",
+             "所有网站都看到美国 IP", SEALED,
+             'region.direct = "none" · 所有查询（包括国内域名）都经代理发出'),
+            ("海外用户", "你 · 在美国", "代理 · 日本", "日本网站", "其他网站", "proxy",
+             "所有网站都看到日本 IP", SEALED,
+             'region.location = "overseas" · 节点域名用 Cloudflare / Quad9 解析，不用国内 DNS'),
+        ],
+        "rg_legend_proxy": "经代理", "rg_legend_direct": "直连（kill switch 开启时会被拦截）",
         # kill switch：规则
         "kr_title": "kill switch 放行什么、拦什么",
         "kr_sub": "规则只作用于物理网卡；TUN 里的流量交给代理内核处理。",
@@ -439,12 +467,44 @@ def killswitch_flow(t) -> SVG:
     return s
 
 
+# ---------------------------------------------------------------- 图 6：地区
+def regions(t) -> SVG:
+    W, RH = 1100, 150
+    rows = t["rg_rows"]
+    s = SVG(W, 84 + len(rows) * (RH + 14) + 46, t["rg_title"])
+    s.text(40, 52, t["rg_title"], 24, 700)
+    y = 76
+    for label, you, proxy, cn_sites, other, cn_path, seen, color, note in rows:
+        s.rect(40, y, W - 80, RH, PLATE, SEAM, rx=14)
+        s.text(64, y + 40, label, 16, 700)
+        s.box(64, y + 56, 150, 44, you, "you")
+        s.box(330, y + 56, 150, 44, proxy, "ok")
+        s.box(600, y + 20, 140, 40, cn_sites, "site")
+        s.box(600, y + 82, 140, 40, other, "site")
+        s.arrow(218, y + 78, 326, y + 78, SEALED)
+        s.path(f"M480,{y+78} C540,{y+78} 540,{y+102} 596,{y+102}", SEALED)
+        if cn_path == "direct":
+            s.path(f"M214,{y+64} C300,{y+40} 450,{y+40} 596,{y+40}", AMBER, dash="6 5")
+        else:
+            s.path(f"M480,{y+78} C540,{y+78} 540,{y+40} 596,{y+40}", SEALED)
+        s.pill(W - 64, y + 52, seen, color, "end", 12)
+        s.text(64, y + RH - 14, note, 12, 400, MUTED, mono=True)
+        y += RH + 14
+    s.add(f'<line x1="44" y1="{y+14}" x2="80" y2="{y+14}" stroke="{SEALED}" stroke-width="2.5"/>')
+    s.text(88, y + 19, t["rg_legend_proxy"], 13, 600, SEALED)
+    lx = 88 + tw(t["rg_legend_proxy"], 13) + 36
+    s.add(f'<line x1="{lx}" y1="{y+14}" x2="{lx+36}" y2="{y+14}" stroke="{AMBER}" stroke-width="2.5" stroke-dasharray="6 5"/>')
+    s.text(lx + 44, y + 19, t["rg_legend_direct"], 13, 600, AMBER)
+    return s
+
+
 DIAGRAMS = {
     "how-it-works": how_it_works,
     "topologies": topologies,
     "udp-trap": udp_trap,
     "killswitch-rules": killswitch_rules,
     "killswitch-commands": killswitch_flow,
+    "regions": regions,
 }
 
 

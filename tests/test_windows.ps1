@@ -27,3 +27,8 @@ Assert-Eq 'cmdline-rel'  @($b.File) @('C:\mihomo\config.yaml')
 $script:Zh = $false; Assert-Eq 'lang-en' @(L 'Status: on' '状态：已启用') @('Status: on')
 $script:Zh = $true;  Assert-Eq 'lang-zh' @(L 'Status: on' '状态：已启用') @('状态：已启用')
 $script:Zh = $false
+$ov = Join-Path $root 'config\topologies\overseas.yaml'
+$ch = Join-Path $root 'config\topologies\chain.yaml'
+Assert-Eq 'boot-overseas' @(Get-BootstrapServers @($ov)) @('1.0.0.1', '9.9.9.9')
+Assert-Eq 'boot-cn'       @(Get-BootstrapServers @($ch)) @('1.12.12.12', '119.29.29.29', '223.5.5.5')
+Assert-Eq 'boot-none'     @(Get-BootstrapServers @($sub)) @()

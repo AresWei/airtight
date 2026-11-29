@@ -11,6 +11,8 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 
 | Scenario | Topology | Kill switch | Check with | Watch out for |
 |---|---|---|---|---|
+| Living outside China, watching another region | `overseas` | `up --config auto` | `--expect-exit JP --home US` | Pin the region with `exit`; DNS also comes from there |
+| In China, but sites shouldn't see a China IP | `full-tunnel` | `up --config auto` | `--expect-exit US` | Chinese sites are slower through the proxy; time zone and language are separate signals |
 | Everyday browsing | `direct` | `up --config auto` | `airtight_check.py` | Pin sensitive services; let the rest auto-select |
 | AI, e-commerce, account management | `chain` | `up --config auto` | `--expect-exit <landing IP>` | The exit must never change; make sure UDP also goes through the landing |
 | Many accounts | `multi-landing` | `up --config auto` | Change `probe_via` per service | One landing per service; don't mix |
@@ -23,6 +25,16 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 | Office network and internal resources | Any, plus custom DIRECT rules | `--allow-lan-dns` if internal DNS is required | `doctor` | Allowing LAN DNS means the internal DNS server sees your lookups |
 
 ## In more detail
+
+### Regions: outside China, or in China but not looking like it
+
+<p align="center"><img src="images/en/regions.svg" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
+<p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, which the kill switch blocks while it is on.</sub></p>
+
+- **Overseas, another region's content** (`overseas`): `location = "overseas"` resolves node domains with Cloudflare / Quad9 instead of Chinese DNS, `direct = "none"` sends everything through the proxy, and `exit = "JP"` keeps the front group on Japanese nodes. Sites see a Japanese IP, and because DNS also goes through the proxy, CDNs answer for Japan.
+- **In China, every site sees the proxy's region** (`full-tunnel`): `direct = "none"` also routes Chinese sites and their DNS through the proxy, so they see the exit region instead of China. Expect Chinese sites to be slower.
+- Verify the region with `--expect-exit JP` (script) or by entering `JP` as the expected exit in the web checker. Set `--home` to where you really are, so the DNS check knows which country counts as a leak.
+- Region pinning fixes the IP and DNS. Time zone, browser language and the history of the account you log in with are separate signals.
 
 ### AI, e-commerce and account management: a fixed exit comes first
 - Use the `chain` preset. Point `ai`, `payment` and similar services at the landing in `[services]`, and set `[check] probe_via = "ai"`.

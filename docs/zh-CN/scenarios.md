@@ -11,6 +11,8 @@
 
 | 场景 | 拓扑 | kill switch 参数 | 检测命令 | 关键注意点 |
 |---|---|---|---|---|
+| 人在海外，想看其他地区的内容 | `overseas` | `up --config auto` | `--expect-exit JP --home US` | 用 `exit` 固定地区；DNS 也从该地区解析 |
+| 人在国内，但不想让网站看到国内 IP | `full-tunnel` | `up --config auto` | `--expect-exit US` | 国内网站经代理会变慢；时区、语言是另外的信号 |
 | 日常上网 | `direct` | `up --config auto` | `airtight_check.py` | 敏感服务固定节点，其余流量自动选择 |
 | AI / 电商 / 账号运营 | `chain` | `up --config auto` | `--expect-exit <落地IP>` | 出口必须恒定；检查 UDP 是否也走落地 |
 | 多账号矩阵 | `multi-landing` | `up --config auto` | 逐个服务改 `probe_via` 验证 | 每个服务对应一个落地，不要混用 |
@@ -23,6 +25,16 @@
 | 公司网络 / 访问内网资源 | 任意，另加自定义 DIRECT 规则 | `--allow-lan-dns`（内网 DNS 必需时） | `doctor` | 放行局域网 DNS 等于接受内网 DNS 能看到你的查询 |
 
 ## 场景详解
+
+### 地区：人在海外，或人在国内但不想被识别为国内
+
+<p align="center"><img src="../images/zh/regions.svg" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
+<p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，kill switch 开启时会被拦截。</sub></p>
+
+- **海外用户访问其他地区的内容**（`overseas`）：`location = "overseas"` 用 Cloudflare / Quad9 解析节点域名，不用国内 DNS；`direct = "none"` 让所有流量经代理；`exit = "JP"` 让前置组只用日本节点。网站看到的是日本 IP，DNS 也经代理发出，CDN 会按日本返回结果。
+- **人在国内，所有网站都看到代理所在地区**（`full-tunnel`）：`direct = "none"` 让国内网站及其 DNS 也经代理，国内网站看到的是出口地区而不是中国。国内网站会变慢。
+- 用 `--expect-exit JP`（脚本）验证地区，或在网页检测页的「预期出口」里填 `JP`。`--home` 填你真实所在的地方，DNS 检测才知道哪个国家算泄漏。
+- 固定地区解决的是 IP 和 DNS。时区、浏览器语言、所登录账号的历史是另外的信号。
 
 ### AI / 电商 / 账号运营：出口恒定是第一要务
 - 用 `chain` 预设，在 `[services]` 里把 `ai`、`payment` 等服务指向落地，并设置 `[check] probe_via = "ai"`。

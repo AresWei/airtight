@@ -1,0 +1,19 @@
+# 全局出境：人在中国，但所有网站（包括国内网站）都应看到代理所在的地区
+# 应用 → TUN → 所选地区的机场节点 → 目标（国内网站也一样）
+# 国内域名的 DNS 也经代理发出，国内 CDN 会按出口地区返回结果。
+lang = "zh"                  # 输出中文组名与注释；英文版见 profiles/*.toml
+topology = "full-tunnel · 人在国内，所有网站都看到美国出口"
+
+[region]
+location = "cn"           # 节点域名用国内 DoH 解析，在国内可用
+direct = "none"           # 国内网站也不直连
+exit = "US"
+
+[front]
+source = "airport"
+strategy = "url-test"
+
+[services]
+ai = "fixed"
+payment = "fixed"
+default = "front"

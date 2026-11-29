@@ -12,9 +12,10 @@ Checks:
 
 Usage:
   python3 airtight_check.py                       # run exit/udp/ipv6/dns/dot
-  python3 airtight_check.py --home CN             # the country you are really in (default CN)
+  python3 airtight_check.py --home US             # the country you are really in (default US, or CN in Chinese)
   sudo python3 airtight_check.py --kill-cmd "pkill -9 mihomo"
   python3 airtight_check.py --expect-exit 203.0.113.50   # chain: the exit must be the landing IP
+  python3 airtight_check.py --expect-exit JP             # pinned region: every exit must be in Japan
   python3 airtight_check.py --json                # machine-readable output
 
 Chain proxies: set [check] probe_via = "ai" in the topology profile so these requests go
@@ -104,13 +105,25 @@ def check_exit(rounds: int, expect: list[str]) -> str | None:
     if not uniq:
         record("exit", FAIL, T("No exit IP at all (is the network down?)", "无法获取任何出口 IP（网络不通？）"))
         return None
+    countries = [e.upper() for e in expect if len(e) == 2 and e.isalpha()]
+    expect = [e for e in expect if not (len(e) == 2 and e.isalpha())]
+    if countries:
+        got = {ip: country_of(ip) or "?" for ip in uniq}
+        bad = {ip: c for ip, c in got.items() if c not in countries}
+        if bad:
+            record("exit", FAIL, T(f"Exit is outside {'/'.join(countries)}: " + ", ".join(f"{ip} ({c})" for ip, c in bad.items())
+                                   + " (is the front group using a node outside the region you pinned?)",
+                                   f"出口不在 {'/'.join(countries)}：" + "，".join(f"{ip}（{c}）" for ip, c in bad.items())
+                                   + "（前置组是否用到了所选地区以外的节点？）"))
+            return uniq[0]
     if expect and any(ip not in expect for ip in uniq):
         record("exit", FAIL, T(f"Exit is not the expected landing IP: got {', '.join(uniq)}, expected {', '.join(expect)} "
                                "(did the landing fail and traffic fall back to the front, or is the probe not routed through the landing group?)",
                                f"出口不是预期的落地 IP：实际 {', '.join(uniq)}，预期 {', '.join(expect)}"
                                "（落地失效后回落到了前置？或探针未走落地组）"))
     elif len(uniq) == 1:
-        tail = T(" (= expected landing)", "（= 预期落地）") if expect else ""
+        tail = T(" (= expected landing)", "（= 预期落地）") if expect else (
+            T(f" (in {'/'.join(countries)})", f"（位于 {'/'.join(countries)}）") if countries else "")
         record("exit", PASS, T(f"{len(ips)}/{rounds} requests, one exit: {uniq[0]}{tail}", f"{len(ips)}/{rounds} 次请求，出口唯一：{uniq[0]}{tail}"))
     else:
         record("exit", FAIL, T(f"Exit IP changes: {len(uniq)} different IPs: {', '.join(uniq)} "
@@ -262,12 +275,15 @@ def check_kill(cmd: str, wait: float) -> None:
 # ---------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser(description=T("Airtight leak check", "Airtight 泄漏检测"))
-    ap.add_argument("--home", default="CN", help=T("country code where you really are (default CN)", "你的真实所在国家代码，默认 CN"))
+    ap.add_argument("--home", default="CN" if ZH else "US",
+                    help=T("country code where you really are (default US; CN when messages are in Chinese)",
+                           "你的真实所在国家代码（默认 CN；英文环境下默认 US）"))
     ap.add_argument("--rounds", type=int, default=12, help=T("number of requests for the exit consistency check", "出口一致性请求次数"))
     ap.add_argument("--kill-cmd", help=T('command that kills the proxy, for example "pkill -9 mihomo"', '杀掉代理进程的命令，例如 "pkill -9 mihomo"'))
     ap.add_argument("--kill-wait", type=float, default=3.0)
     ap.add_argument("--expect-exit", action="append", default=[], metavar="IP",
-                    help=T("expected exit IP (the landing IP of a chain); repeatable", "预期出口 IP（链式代理的落地 IP），可重复"))
+                    help=T("expected exit: an IP (the landing of a chain) or a country code such as JP; repeatable",
+                           "预期出口：IP（链式代理的落地 IP）或国家代码，如 JP；可重复"))
     ap.add_argument("--only", nargs="*", choices=["exit", "udp", "ipv6", "dns", "dot"])
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()

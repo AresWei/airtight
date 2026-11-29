@@ -22,8 +22,8 @@
 ## 目录
 
 ```
-profiles/zh-CN/*.toml               中文拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链），复制一份改成你的
-profiles/*.toml                     同样五种拓扑的英文版（英文组名与注释）
+profiles/zh-CN/*.toml               中文拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链 / 海外 / 全局出境），复制一份改成你的
+profiles/*.toml                     同样这些拓扑的英文版（英文组名与注释）
 tools/airtight_gen.py               拓扑生成器：profile → 完整的 mihomo / Shadowrocket 防泄漏配置
 tools/regen.sh                      重新生成全部预设
 config/zh-CN/topologies/*.yaml      各预设的 mihomo YAML（中文组名）
@@ -38,6 +38,25 @@ check/airtight_check.py             泄漏检测（仅标准库，三端通用�
 docs/                               分系统方案（Windows / macOS / Linux）与场景方案
 ```
 
+## 你在哪里，决定配置怎么写
+
+<p align="center"><img src="docs/images/zh/regions.svg" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
+<p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，kill switch 开启时会被拦截。</sub></p>
+
+profile 里的 `[region]` 说明你在哪里、哪些流量直连：
+
+| 键 | 取值 | 作用 |
+|---|---|---|
+| `location` | `cn`（默认）· `overseas` | 代理启动前用哪个 DNS 解析节点域名：国内 DoH（在国内可用），或 Cloudflare / Quad9（在海外） |
+| `direct` | `cn`（在国内时默认）· `none`（在海外时默认） | `cn`：国内网站直连，国内域名用国内 DoH 解析。`none`：除局域网外全部经代理，DNS 也一样，国内网站看到的也是代理所在地区 |
+| `exit` | `HK` `TW` `JP` `SG` `KR` `US` `UK` `DE` `FR` `CA` `AU`，或列表 | 前置组只用该地区的机场节点（按国旗、中英文名称或代码匹配），出口地区不会漂移 |
+
+对应两个预设：
+- **[`overseas`](profiles/zh-CN/overseas.toml)**：人在海外（比如美国），想通过代理访问其他地区的内容。所有流量走日本节点，DNS 也从日本解析。用 `--expect-exit JP` 验证。
+- **[`full-tunnel`](profiles/zh-CN/full-tunnel.toml)**：人在国内，但所有网站（包括国内网站）都应看到代理所在的地区，而不是中国。用 `--expect-exit US` 验证。
+
+kill switch 会从配置中读取引导 DNS，所以 `overseas` 可以直接配合使用。固定地区解决的是 IP 和 DNS 层面；时区、语言、账号历史是另外的信号，Airtight 不会改动。
+
 ## 选择你的代理结构
 
 <p align="center"><img src="docs/images/zh/topologies.svg" alt="五种代理结构与各自的出口" width="100%"></p>
@@ -50,6 +69,8 @@ docs/                               分系统方案（Windows / macOS / Linux）
 | [`relay`](profiles/zh-CN/relay.toml) | 自建中转 → 落地 → 目标 | 不用机场，全自建 | 落地 IP |
 | [`multi-landing`](profiles/zh-CN/multi-landing.toml) | 机场 → 按服务分配落地 | AI、支付、社交各用不同国家的固定 IP | 每个服务各自的落地 |
 | [`double-chain`](profiles/zh-CN/double-chain.toml) | 机场 → 中间跳 → 住宅落地 | 不希望住宅 IP 服务商看到机场 IP | 住宅 IP |
+| [`overseas`](profiles/zh-CN/overseas.toml) | 机场（仅日本节点）→ 目标 | 人在海外，想访问其他地区的内容 | 所有网站都看到日本机场 IP |
+| [`full-tunnel`](profiles/zh-CN/full-tunnel.toml) | 机场（仅美国节点）→ 目标，国内网站也一样 | 人在国内，但不想让任何网站看到国内 IP | 所有网站都看到美国机场 IP |
 
 每个预设都生成三种格式，按客户端选用：
 
@@ -77,6 +98,11 @@ profile 的写法：
 
 ```toml
 lang = "zh"                 # zh 或 en：输出文件中组名与注释的语言（不写时为 en）
+
+[region]                    # 可选，见「你在哪里，决定配置怎么写」
+location = "cn"             # cn / overseas：代理启动前用哪个 DNS 解析节点域名
+direct = "cn"               # cn = 国内网站直连 / none = 除局域网外全部经代理
+exit = "JP"                 # 前置组只用某个地区的节点（也可写列表，如 ["JP", "SG"]）
 
 [front]                     # 第一跳
 source = "airport"          # airport = 订阅里的全部节点；nodes = 只用 [[front.nodes]]
@@ -135,6 +161,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | `doctor` | 检查本系统特有的泄漏隐患，并给出修复建议 |
 | `up --config auto` | 从运行中的内核读取配置，只放行第一跳节点 |
 | `nodes` | 预览将被放行的地址 |
+| `boot-dns` | 预览将被放行的引导 DNS（从配置的 `default-nameserver` 与 `proxy-server-nameserver` 读取） |
 | `pause 120` | 临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复 |
 | `refresh` / `status` / `down` | 节点变更后重新加载 / 查看状态 / 关闭 |
 | `install` | 开机兜底（Linux systemd、macOS LaunchDaemon；Windows 防火墙规则本身就会持久保存） |
@@ -186,6 +213,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 python3 check/airtight_check.py
 python3 check/airtight_check.py --expect-exit 203.0.113.50            # 链式：出口必须是落地 IP
 sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试进程被杀
+python3 check/airtight_check.py --expect-exit US --home CN            # 固定出口地区：所有出口都在美国；你在国内
 ```
 
 ```
@@ -201,6 +229,7 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试�
 ## 须知
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
+- **kill switch 会拦截内核自己的直连**：如果配置让国内网站直连（默认的 `direct = "cn"`），这些连接由代理内核直接从物理网卡发出，kill switch 开启时会被拦截，国内网站因此打不开。两者都要的话，请使用 `direct = "none"`（如 `full-tunnel`）。`doctor` 会提示这一点。
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
 - **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
 - **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。

@@ -30,6 +30,25 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 
 Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html). It runs in any browser, including Safari on iPhone. The page is a single file, [`docs/check/index.html`](docs/check/index.html), served straight from this repository by raw.githack.com; you can also download it and open it locally.
 
+## Where you are matters
+
+<p align="center"><img src="docs/images/en/regions.svg" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
+<p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, which the kill switch blocks while it is on.</sub></p>
+
+A `[region]` section in the profile says where you are and what should go direct:
+
+| Key | Values | What it does |
+|---|---|---|
+| `location` | `cn` (default) · `overseas` | Which DNS resolves your node domains before the proxy is up: Chinese DoH (works inside China) or Cloudflare / Quad9 (for everyone else) |
+| `direct` | `cn` (default when in China) · `none` (default overseas) | `cn` sends Chinese sites direct, with Chinese DoH for their domains. `none` sends everything except the LAN through the proxy, DNS included, so Chinese sites also see the proxy's region |
+| `exit` | `HK` `TW` `JP` `SG` `KR` `US` `UK` `DE` `FR` `CA` `AU`, or a list | Keeps the front group on provider nodes from that region (matched by flag, Chinese or English name, or code), so the exit region stays put |
+
+Two presets use it:
+- **[`overseas`](profiles/overseas.toml)**: you live outside China (say, in the US) and want another region's content. Everything goes through Japanese nodes, and DNS answers come from Japan too. Check with `--expect-exit JP`.
+- **[`full-tunnel`](profiles/full-tunnel.toml)**: you are in China, but every site, Chinese ones included, should see your proxy's region rather than China. Check with `--expect-exit US`.
+
+The kill switch reads the bootstrap DNS from the config, so `overseas` works with it out of the box. Region pinning fixes the IP and DNS side; time zone, language and account history are separate signals that Airtight does not change.
+
 ## Pick a topology
 
 <p align="center"><img src="docs/images/en/topologies.svg" alt="Five proxy topologies and the exit each one produces" width="100%"></p>
@@ -44,6 +63,8 @@ Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/
 | [`relay`](profiles/relay.toml) | Own relay → landing → site | Fully self-hosted | Landing IP |
 | [`multi-landing`](profiles/multi-landing.toml) | Provider → a landing per service | A fixed IP per country for AI, payments, social | Each service's own landing |
 | [`double-chain`](profiles/double-chain.toml) | Provider → middle hop → residential | Keeping your provider hidden from the residential IP vendor | Residential IP |
+| [`overseas`](profiles/overseas.toml) | Provider (Japan only) → site | Living outside China and wanting another region's content | A Japanese provider IP for every site |
+| [`full-tunnel`](profiles/full-tunnel.toml) | Provider (US only) → site, Chinese sites too | In China, but no site should see a China IP | A US provider IP for every site |
 
 Every preset is generated in three formats:
 
@@ -72,6 +93,11 @@ Clients differ in what they support. The generator writes only what the target c
 
 ```toml
 lang = "en"                 # en (default) or zh: language of group names and comments in the output
+
+[region]                    # optional; see "Where you are matters"
+location = "cn"             # cn / overseas: which DNS resolves node domains before the proxy is up
+direct = "cn"               # cn = Chinese sites direct / none = everything but the LAN through the proxy
+exit = "JP"                 # keep the front group on one region's nodes (or a list, such as ["JP", "SG"])
 
 [front]                     # first hop
 source = "airport"          # airport = every node in your subscription; nodes = only [[front.nodes]]
@@ -121,6 +147,7 @@ The same commands on Linux, macOS and Windows:
 | `doctor` | Checks leak paths specific to this OS and explains how to fix them |
 | `up --config auto` | Reads the config from the running core and allows only first-hop nodes |
 | `nodes` | Previews the addresses that will be allowed |
+| `boot-dns` | Previews the bootstrap DNS servers that will be allowed (read from the config's `default-nameserver` and `proxy-server-nameserver`) |
 | `pause 120` | Allows direct traffic for 120 seconds (hotel Wi-Fi sign-in), then restores protection, also on Ctrl-C |
 | `refresh` / `status` / `down` | Reload after node changes / show status / turn off |
 | `install` | Protect from boot (Linux systemd, macOS LaunchDaemon; Windows Firewall rules persist on their own) |
@@ -162,11 +189,13 @@ On a phone, open the [leak checker](https://raw.githack.com/AresWei/airtight/mai
 python3 check/airtight_check.py
 python3 check/airtight_check.py --expect-exit 203.0.113.50            # chain: exit must be the landing IP
 sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # test the kill switch
+python3 check/airtight_check.py --expect-exit JP --home US            # pinned region: every exit in Japan; you are in the US
 ```
 
 ## Good to know
 
 - **Losing connectivity is by design.** With the kill switch on, nothing reaches the internet unless the proxy is running. Run `down` when you need a direct connection.
+- **The kill switch blocks the core's own direct connections.** If your config sends Chinese sites DIRECT (the default `direct = "cn"`), the core opens those connections on the network card, and the kill switch blocks them, so Chinese sites won't load while it is on. Use `direct = "none"` (such as `full-tunnel`) if you want both. `doctor` warns about this.
 - **Node addresses change.** If the proxy stops connecting after your provider updates nodes, run `refresh`.
 - **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode.
 - **Don't point system DNS at your router.** Those queries bypass the TUN and will be blocked. `doctor` detects this and shows the fix.
