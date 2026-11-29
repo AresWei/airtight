@@ -99,15 +99,19 @@ function Get-Range([string]$Cidr) {
 
 # 计算 0.0.0.0–255.255.255.255 中，除允许地址外的全部区间
 function Get-BlockRanges([string[]]$Allowed) {
-  $ranges = $Allowed | ForEach-Object { Get-Range $_ } | Sort-Object { $_[0] }
+  # 用对象保存区间，避免 PowerShell 在只有一个元素时把数组展开
+  $ranges = @(foreach ($a in $Allowed) {
+      $r = Get-Range $a
+      [pscustomobject]@{ S = [uint64]$r[0]; E = [uint64]$r[1] }
+    }) | Sort-Object S
   $out = New-Object System.Collections.Generic.List[string]
   [uint64]$cursor = 0
-  foreach ($r in $ranges) {
-    if ($r[0] -gt $cursor) { $out.Add("$(ConvertFrom-UInt32 $cursor)-$(ConvertFrom-UInt32 ($r[0] - 1))") }
-    if ($r[1] + 1 -gt $cursor) { $cursor = $r[1] + 1 }
+  foreach ($r in @($ranges)) {
+    if ($r.S -gt $cursor) { $out.Add("$(ConvertFrom-UInt32 $cursor)-$(ConvertFrom-UInt32 ($r.S - 1))") }
+    if ($r.E + 1 -gt $cursor) { $cursor = $r.E + 1 }
   }
   if ($cursor -le 4294967295) { $out.Add("$(ConvertFrom-UInt32 $cursor)-255.255.255.255") }
-  return $out
+  return , $out.ToArray()
 }
 
 function Get-PhysicalAliases {
