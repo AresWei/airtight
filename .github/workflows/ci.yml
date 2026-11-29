@@ -63,7 +63,8 @@ jobs:
           for f in geosite.dat:GeoSite.dat country.mmdb:Country.mmdb geoip.metadb:geoip.metadb; do
             curl -fsSL --retry 5 --retry-all-errors -o "/tmp/mh/${f#*:}" "$R/${f%%:*}"
           done
-          for f in config/topologies/*.yaml config/zh-CN/topologies/*.yaml; do
+          python tools/airtight_gen.py tests/fixtures/home-uk.toml -o /tmp/home-uk.yaml
+          for f in config/topologies/*.yaml config/zh-CN/topologies/*.yaml /tmp/home-uk.yaml; do
             python - "$f" /tmp/mh/config.yaml <<'PY'
           import sys, yaml
           d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))

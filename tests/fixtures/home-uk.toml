@@ -1,0 +1,15 @@
+# Test profile: in the UK, UK sites direct, exit pinned to Germany, plus an extra direct rule
+topology = "test · in the UK, exit in Germany"
+
+[region]
+home = "UK"
+exit = ["DE", "FR"]
+direct_rules = ["DOMAIN-SUFFIX,bbc.co.uk"]
+
+[front]
+source = "airport"
+strategy = "url-test"
+
+[services]
+ai = "fixed"
+default = "front"
