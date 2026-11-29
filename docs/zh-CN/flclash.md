@@ -47,6 +47,8 @@ FlClash 在 Windows 上把运行配置写在 `%APPDATA%\com.follow\clash\config.
 
 链式代理的落地节点会被识别出来，并且**不会**放行直连，只放行机场（第一跳）节点。
 
+kill switch 开启时，直连的网站（所在国家的网站，或人在国内时的国内网站）照常可用：Windows 上 FlClash 通过它的辅助服务启动内核，内核以 SYSTEM 运行，kill switch 会放行。`Doctor` 会确认这一点（显示「代理内核以 SYSTEM 运行」）。
+
 ### 4. 检测
 
 ```powershell

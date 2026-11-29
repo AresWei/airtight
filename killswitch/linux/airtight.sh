@@ -12,7 +12,7 @@
 #   sudo ./airtight.sh doctor                  check this machine for system-level leak paths
 #   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
 #   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
-#        options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward
+#        options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward  --no-core-direct
 #   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
 #   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -28,6 +28,9 @@ STATE_DIR="/etc/airtight"
 ARGS_FILE="$STATE_DIR/linux.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 BOOT_CACHE="$STATE_DIR/boot.resolved"
+MARKS_CACHE="$STATE_DIR/marks"
+LAND_CACHE="$STATE_DIR/landings.resolved"
+LAND_ADDRS=()
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 
 # 用于解析节点域名的国内 DoH（与生成配置的 proxy-server-nameserver 对应）
@@ -38,7 +41,10 @@ LAN_V6=(fe80::/10 fc00::/7 ff00::/8)
 # 常见 mihomo 系内核进程名（Clash Verge Rev / Clash Party / FlClash / 裸 mihomo …）
 CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|FlClashCor)$'
 
-OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes
+OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes OPT_CORE=yes
+# Marks on the proxy core's own sockets (mihomo routing-mark; 0x2024 is sing-tun's auto-redirect output mark).
+# Only privileged processes can set a mark, so ordinary apps cannot use it to get around the kill switch.
+CORE_MARKS=(6666 0x2024)
 
 # Language: English by default, Chinese when AIRTIGHT_LANG or the locale starts with "zh".
 # Under sudo, pass it through: sudo AIRTIGHT_LANG=zh ./airtight.sh ...
@@ -57,7 +63,7 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
   sudo ./airtight.sh doctor                  检查本机的系统级泄漏隐患
   sudo ./airtight.sh up --config auto        自动从运行中的内核读取配置（推荐）
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
-       选项：--tun NAME  --no-lan  --allow-lan-dns  --no-forward
+       选项：--tun NAME  --no-lan  --allow-lan-dns  --no-forward  --no-core-direct
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
   sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行 120 秒（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
@@ -79,7 +85,7 @@ Usage:
   sudo ./airtight.sh doctor                  check this machine for system-level leak paths
   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
-       options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward
+       options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward  --no-core-direct
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -209,6 +215,11 @@ extract_boot() {
   ' "$@" | sort -u
 }
 
+# routing-mark values set in the configs (top-level key)
+extract_marks() {
+  awk '/^routing-mark:[ \t]*[0-9xXa-fA-F]+/ { sub(/^routing-mark:[ \t]*/, ""); sub(/[ \t#].*$/, ""); print }' "$@" | sort -u
+}
+
 # Config files named by --config (auto expands to the running core's configs), one per line
 config_files() {
   while [[ $# -gt 0 ]]; do
@@ -219,6 +230,15 @@ config_files() {
   done
 }
 
+# Landing addresses of chain proxies (resolved). Nothing may reach them directly, not even the core:
+# a landing is only ever reached through the front, so a direct connection would be a config mistake.
+landing_addrs() {
+  local -a files=(); local f line
+  while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  extract_servers landing "${files[@]}" | sort -u | while read -r line; do resolve_host "$line"; done | sort -u
+}
+
 # Use the config's bootstrap DNS when it names any; otherwise keep the built-in list
 load_boot() {
   local -a boot_found=(); local l f
@@ -226,6 +246,12 @@ load_boot() {
   while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
   if [[ ${#files[@]} -gt 0 ]]; then
     while IFS= read -r l; do [[ -n $l ]] && boot_found+=("$l"); done < <(extract_boot "${files[@]}")
+  fi
+  if [[ ${#files[@]} -gt 0 ]]; then
+    local m
+    while IFS= read -r m; do
+      [[ -n $m && " ${CORE_MARKS[*]} " != *" $m "* ]] && CORE_MARKS+=("$m")
+    done < <(extract_marks "${files[@]}")
   fi
   if [[ ${#boot_found[@]} -gt 0 ]]; then
     BOOTSTRAP_V4=("${boot_found[@]}")
@@ -293,6 +319,13 @@ render_ruleset() {
   echo "  set nodes4 { type ipv4_addr; flags interval; auto-merge;$e4 }"
   echo "  set nodes6 { type ipv6_addr; flags interval; auto-merge;$e6 }"
   echo "  set boot4  { type ipv4_addr; elements = { $(join_by "${BOOTSTRAP_V4[@]}") }; }"
+  local l4=() l6=() la
+  for la in ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"}; do if is_ipv6 "$la"; then l6+=("$la"); else l4+=("$la"); fi; done
+  local f4="" f6=""
+  [[ ${#l4[@]} -gt 0 ]] && f4=" elements = { $(join_by "${l4[@]}") };"
+  [[ ${#l6[@]} -gt 0 ]] && f6=" elements = { $(join_by "${l6[@]}") };"
+  echo "  set land4 { type ipv4_addr; flags interval; auto-merge;$f4 }"
+  echo "  set land6 { type ipv6_addr; flags interval; auto-merge;$f6 }"
   echo "  set lan4 { type ipv4_addr; flags interval; elements = { $(join_by "${LAN_V4[@]}") }; }"
   echo "  set lan6 { type ipv6_addr; flags interval; elements = { $(join_by "${LAN_V6[@]}") }; }"
 
@@ -304,6 +337,9 @@ render_ruleset() {
     [[ $chain == output ]] && echo "    oifname \"lo\" accept"
     for t in "${TUN_NAMES[@]}"; do echo "    oifname \"$t\" accept"; done
     echo "    ct direction reply accept            # replies to inbound connections (keeps SSH and port forwards)"
+    [[ $chain == output ]] && echo "    ip daddr @land4 drop                  # landings: only ever through the front, never direct" \
+      && echo "    ip6 daddr @land6 drop"
+    [[ $chain == output && $OPT_CORE == yes ]] && echo "    meta mark { $(join_by "${CORE_MARKS[@]}") } accept   # the proxy core's own connections, DIRECT rules included"
     if [[ $OPT_LAN == yes ]]; then
       if [[ $OPT_LAN_DNS == no ]]; then
         echo "    ip daddr @lan4 meta l4proto { tcp, udp } th dport { 53, 853 } counter drop   # no DNS to the router around the TUN"
@@ -344,6 +380,7 @@ parse_flags() {
       --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
       --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
       --no-forward) OPT_FORWARD=no; PASS+=("$1"); shift ;;
+      --no-core-direct) OPT_CORE=no; PASS+=("$1"); shift ;;
       *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
     esac
   done
@@ -371,6 +408,9 @@ cmd_up() {
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
   printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
+  printf '%s\n' "${CORE_MARKS[@]}" > "$MARKS_CACHE"
+  mapfile -t LAND_ADDRS < <(landing_addrs "${pass[@]}")
+  printf '%s\n' ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"} > "$LAND_CACHE"
   apply_ruleset "${addrs[@]}"
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked); forwarded traffic $([[ $OPT_FORWARD == yes ]] && echo covered || echo not covered)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)；转发流量 $([[ $OPT_FORWARD == yes ]] && echo 受控 || echo 不管)")"
 }
@@ -387,6 +427,8 @@ cmd_boot() {
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
   load_saved_flags
   [[ -s $BOOT_CACHE ]] && mapfile -t BOOTSTRAP_V4 < "$BOOT_CACHE"
+  [[ -s $MARKS_CACHE ]] && mapfile -t CORE_MARKS < "$MARKS_CACHE"
+  [[ -s $LAND_CACHE ]] && mapfile -t LAND_ADDRS < "$LAND_CACHE"
   local -a addrs; mapfile -t addrs < "$NODES_CACHE"
   apply_ruleset "${addrs[@]}"
   info "$(L "Boot rules active (${#addrs[@]} first-hop addresses)" "兜底规则已生效（${#addrs[@]} 个第一跳地址）")"
@@ -477,13 +519,15 @@ cmd_doctor() {
   for fw in ufw firewalld; do
     systemctl is-active -q "$fw" 2>/dev/null && warn_ "$(L "$fw is running: they can coexist, but if its rules accept outbound traffic first, check that Airtight still applies (see counters in status)" "$fw 正在运行：可共存，但若其规则先放行出站，请确认 Airtight 规则仍生效（status 查看计数）")"
   done
-  local cf direct_cfg=""
+  local cf
   while IFS= read -r cf; do
-    [[ -r $cf ]] && grep -qE '(GEOSITE,cn|GEOIP,CN),DIRECT' "$cf" && direct_cfg=$cf
+    [[ -r $cf ]] && grep -qE ',DIRECT' "$cf" || continue
+    if grep -qE '^routing-mark:' "$cf"; then
+      pass_ "$(L "The config sets routing-mark, so the core's direct connections keep working with the kill switch on" "配置设置了 routing-mark，kill switch 开启时内核的直连仍可用")"
+    else
+      warn_ "$(L "$cf has DIRECT rules but no routing-mark: while the kill switch is on, those direct connections (such as your own country's sites) are blocked. Add routing-mark: 6666 (Airtight's generated configs already have it)" "$cf 含有 DIRECT 规则但没有 routing-mark：kill switch 开启时，这些直连（例如本国网站）会被拦截。请加上 routing-mark: 6666（Airtight 生成的配置已包含）")"
+    fi
   done < <(auto_configs | sort -u)
-  if [[ -n $direct_cfg ]]; then
-    warn_ "$(L "Your config sends Chinese sites DIRECT ($direct_cfg). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = \"none\"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$direct_cfg）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = \"none\"），或接受 kill switch 开启期间国内网站打不开")"
-  fi
   echo "== $(L "Result: $ok OK, $warn to look at" "结果：$ok 项正常，$warn 项需要注意")"
 }
 
@@ -538,6 +582,7 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;                    # 预览：将被放行的第一跳地址
   render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则

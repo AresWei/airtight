@@ -12,6 +12,7 @@ log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
+routing-mark: 6666                # Linux：让 kill switch 放行代理内核自己的连接（含直连）；其他系统忽略此项
 
 profile:
   store-selected: true

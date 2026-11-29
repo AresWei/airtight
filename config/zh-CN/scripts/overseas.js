@@ -1,6 +1,6 @@
 // ==============================================================================
 // Airtight · mihomo 防泄漏覆写脚本（由 tools/airtight_gen.py 生成，请勿手改）
-// 拓扑：overseas · 海外用户，出口在日本
+// 拓扑：overseas · 人在美国，美国网站直连，出口在日本
 // 来源：profiles/zh-CN/overseas.toml
 //
 // FlClash：工具 → 进阶配置 → 脚本 → 添加；再在 配置 → 右键订阅 → 扩展 → 脚本 → 扩展脚本 中选择它
@@ -17,6 +17,7 @@ function main(config) {
       "unified-delay": true,
       "tcp-concurrent": true,
       "find-process-mode": "strict",
+      "routing-mark": 6666,
       "profile": {
         "store-selected": true,
         "store-fake-ip": true
@@ -56,7 +57,7 @@ function main(config) {
           "https://8.8.8.8/dns-query"
         ],
         "nameserver-policy": {
-          "geosite:private": [
+          "geosite:private,+.us,+.gov,+.mil,+.edu": [
             "https://1.0.0.1/dns-query",
             "https://9.9.9.9/dns-query"
           ]
@@ -168,6 +169,11 @@ function main(config) {
       "GEOSITE,paypal,💳 支付",
       "GEOSITE,stripe,💳 支付",
       "GEOSITE,category-ai-!cn,🤖 AI 服务",
+      "DOMAIN-SUFFIX,us,DIRECT",
+      "DOMAIN-SUFFIX,gov,DIRECT",
+      "DOMAIN-SUFFIX,mil,DIRECT",
+      "DOMAIN-SUFFIX,edu,DIRECT",
+      "GEOIP,US,DIRECT",
       "MATCH,🌐 默认代理"
     ]
   };

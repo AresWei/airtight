@@ -1,6 +1,6 @@
 # ==============================================================================
 # Airtight · mihomo 防泄漏覆写（由 tools/airtight_gen.py 生成，请勿手改，改 profile 后重新生成）
-# 拓扑：overseas · 海外用户，出口在日本
+# 拓扑：overseas · 人在美国，美国网站直连，出口在日本
 # 来源：profiles/zh-CN/overseas.toml
 #
 # 原则：DNS 单一出口 · 敏感服务出口固定 · 任何组都不含 DIRECT · 进程被杀由 killswitch/ 兜底
@@ -12,6 +12,7 @@ log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
+routing-mark: 6666                # Linux：让 kill switch 放行代理内核自己的连接（含直连）；其他系统忽略此项
 
 profile:
   store-selected: true
@@ -44,8 +45,8 @@ dns:
   nameserver:                     # 默认上游：海外 DoH，经代理发出
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
-  nameserver-policy:              # 仅私有域名在本地解析；其余查询（包括国内网站）全部经代理发出
-    "geosite:private":
+  nameserver-policy:              # 私有域名与你所在国家（US）的域名在本地解析；其余经代理发出
+    "geosite:private,+.us,+.gov,+.mil,+.edu":
       - https://1.0.0.1/dns-query
       - https://9.9.9.9/dns-query
   # 刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏
@@ -115,4 +116,9 @@ rules:
   - "GEOSITE,paypal,💳 支付"
   - "GEOSITE,stripe,💳 支付"
   - "GEOSITE,category-ai-!cn,🤖 AI 服务"
+  - "DOMAIN-SUFFIX,us,DIRECT"
+  - "DOMAIN-SUFFIX,gov,DIRECT"
+  - "DOMAIN-SUFFIX,mil,DIRECT"
+  - "DOMAIN-SUFFIX,edu,DIRECT"
+  - "GEOIP,US,DIRECT"
   - "MATCH,🌐 默认代理"

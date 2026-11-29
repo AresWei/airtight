@@ -18,7 +18,7 @@
   .\airtight.ps1 Detect                      # find the running core, its config and the TUN
   .\airtight.ps1 Doctor                      # check this PC for system-level leak paths
   .\airtight.ps1 Up -Config auto             # read the config from the running core (recommended)
-  .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns]
+  .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns] [-NoCoreDirect]
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
   # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
   .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
@@ -34,6 +34,7 @@ param(
   [string]$NodesFile,
   [switch]$NoLan,
   [switch]$AllowLanDns,
+  [switch]$NoCoreDirect,
   [int]$Seconds = 120,
   [string[]]$Bootstrap = @('223.5.5.5', '223.6.6.6', '1.12.12.12', '120.53.53.53', '119.29.29.29')
 )
@@ -44,6 +45,8 @@ $ErrorActionPreference = 'Stop'
 $script:Zh = $(if ($env:AIRTIGHT_LANG) { $env:AIRTIGHT_LANG } else { (Get-UICulture).Name }) -like 'zh*'
 function L([string]$En, [string]$Cn) { if ($script:Zh) { $Cn } else { $En } }
 $script:BootstrapBound = $PSBoundParameters.ContainsKey('Bootstrap')
+# Security descriptor for "everyone except LocalSystem": a Block rule with it does not apply to SYSTEM processes
+$SkipSystemSddl = 'D:(D;;CC;;;S-1-5-18)(A;;CC;;;WD)'
 $Group    = 'Airtight'
 $StateDir = Join-Path $env:ProgramData 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
@@ -155,7 +158,9 @@ function Get-CoreProcesses {
     Where-Object { $_.Name -match $CoreRe } |
     ForEach-Object {
       $a = Split-CoreCommandLine ([string]$_.CommandLine)
-      [pscustomobject]@{ Pid = $_.ProcessId; Name = $_.Name; Dir = $a.Dir; File = $a.File }
+      $owner = $null
+      try { $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction Stop; $owner = $o.User } catch { }
+      [pscustomobject]@{ Pid = $_.ProcessId; Name = $_.Name; Dir = $a.Dir; File = $a.File; Owner = $owner }
     }
 }
 
@@ -219,6 +224,7 @@ function Get-BootstrapServers([string[]]$Files) {
 }
 
 function Get-FirstHopNodes {
+  $script:LandAddrs = @()
   $files = @(Expand-Config $Config)
   $script:ConfigFiles = $files
   $hosts = @()
@@ -240,6 +246,7 @@ function Get-FirstHopNodes {
       $overlap = @($nodes | Where-Object { $land -contains $_ })
       if ($overlap) { Write-Warning (L "These addresses are both a first hop and a landing, so they are treated as landings (not allowed): $($overlap -join ', ')" "以下地址同时是第一跳与落地，已按落地处理（不放行）：$($overlap -join ', ')") }
       $nodes = @($nodes | Where-Object { $land -notcontains $_ })
+      $script:LandAddrs = @($land | Where-Object { $_ -notmatch ':' })
       Write-Host (L "airtight: found $($land.Count) landing address(es) (chain proxy): only first hops are allowed, landings never go direct" "airtight: 识别到 $($land.Count) 个落地地址（链式代理）：只放行第一跳，落地不允许直连")
     }
   }
@@ -269,8 +276,17 @@ function Invoke-Up {
   Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
   $common = @{ Group = $Group; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; InterfaceAlias = $aliases }
 
-  New-NetFirewallRule -DisplayName 'Airtight · Block non-TUN egress (IPv4)' @common -RemoteAddress $block4 | Out-Null
+  # The proxy core's own connections (to nodes, and DIRECT rules such as your own country's sites) leave on the
+  # physical card too. A core running as SYSTEM (client service mode) is skipped by this rule, so those keep
+  # working; every other process is still blocked. -NoCoreDirect blocks SYSTEM as well.
+  $egress = @{}
+  if (-not $NoCoreDirect) { $egress.LocalUser = $SkipSystemSddl }
+  New-NetFirewallRule -DisplayName 'Airtight · Block non-TUN egress (IPv4)' @common @egress -RemoteAddress $block4 | Out-Null
   # IPv6：节点几乎都是 IPv4，直接阻断物理网卡上的全部全球单播 IPv6
+  # Landings are only ever reached through the front, so nothing, not even the core, may connect to them directly
+  if ($script:LandAddrs) {
+    New-NetFirewallRule -DisplayName 'Airtight · Block direct to landing nodes' @common -RemoteAddress $script:LandAddrs | Out-Null
+  }
   New-NetFirewallRule -DisplayName 'Airtight · Block IPv6 on physical cards' @common -RemoteAddress '2000::/3' | Out-Null
   # 禁止绕过 TUN 直接向路由器/局域网 DNS 查询（Windows 的智能多宿主解析会这样做）
   if (-not $NoLan -and -not $AllowLanDns) {
@@ -284,7 +300,7 @@ function Invoke-Up {
     -Direction Outbound -Action Block -Profile Any -Protocol TCP -RemotePort 853 | Out-Null
 
   New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
-  @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns } |
+  @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect } |
     ConvertTo-Json | Set-Content $ArgsFile
 
   $off = Get-NetFirewallProfile | Where-Object { -not $_.Enabled }
@@ -298,7 +314,7 @@ function Invoke-Detect {
   Write-Host ('== ' + (L 'Running core' '运行中的内核'))
   $procs = @(Get-CoreProcesses)
   if ($procs) {
-    foreach ($p in $procs) { Write-Host "  $($p.Name) (pid $($p.Pid))`n    $(L 'Working dir: ' '工作目录：')$($p.Dir)`n    $(L 'Config file: ' '配置文件：')$($p.File)" }
+    foreach ($p in $procs) { Write-Host "  $($p.Name) (pid $($p.Pid), $(L 'runs as' '运行身份') $($p.Owner))`n    $(L 'Working dir: ' '工作目录：')$($p.Dir)`n    $(L 'Config file: ' '配置文件：')$($p.File)" }
   } else { Write-Host ('  ' + (L 'None found (supported: Clash Verge Rev / Clash Party / FlClash / plain mihomo)' '未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）')) }
   Write-Host ('== ' + (L 'TUN adapter' 'TUN 网卡'))
   $tun = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match $TunRe -or $_.Name -match $TunRe })
@@ -349,9 +365,11 @@ function Invoke-Doctor {
   if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'vEthernet' }) {
     Warn (L 'A Hyper-V virtual switch exists: VMs and containers using NAT may skip these rules, so use a proxy or Airtight inside them too' '存在 Hyper-V 虚拟交换机：虚拟机/容器走 NAT 时可能绕过本机规则，请在虚拟机内也使用代理或 Airtight')
   }
-  $directCfg = @(Get-AutoConfigs | Where-Object { (Test-Path -LiteralPath $_) -and (Select-String -LiteralPath $_ -Pattern '(GEOSITE,cn|GEOIP,CN),DIRECT' -Quiet) })
-  if ($directCfg) {
-    Warn (L "Your config sends Chinese sites DIRECT ($($directCfg[0])). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = `"none`"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$($directCfg[0])）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = `"none`"），或接受 kill switch 开启期间国内网站打不开")
+  $nonSystem = @(Get-CoreProcesses | Where-Object { $_.Owner -and $_.Owner -ne 'SYSTEM' })
+  if ($nonSystem) {
+    Warn (L "The proxy core runs as $($nonSystem[0].Owner), not SYSTEM: while the kill switch is on, its direct connections (DIRECT rules, such as your own country's sites) are blocked. Turn on the client's service mode so the core runs as SYSTEM" "代理内核以 $($nonSystem[0].Owner) 身份运行，而不是 SYSTEM：kill switch 开启时，它的直连（DIRECT 规则，例如本国网站）会被拦截。请在客户端中开启服务模式，让内核以 SYSTEM 运行")
+  } elseif (Get-CoreProcesses) {
+    Pass (L 'The proxy core runs as SYSTEM, so its direct connections keep working with the kill switch on' '代理内核以 SYSTEM 运行，kill switch 开启时直连仍可用')
   }
   Write-Host ('== ' + (L "Result: $script:ok OK, $script:warn to look at" "结果：$script:ok 项正常，$script:warn 项需要注意"))
 }
@@ -372,6 +390,7 @@ switch ($Action) {
     $saved = Get-Content $ArgsFile -Raw | ConvertFrom-Json
     $Config = @($saved.Config | Where-Object { $_ }); $NodesFile = $saved.NodesFile
     $NoLan = [switch][bool]$saved.NoLan; $AllowLanDns = [switch][bool]$saved.AllowLanDns
+    $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
     Invoke-Up
   }
   'Down'    { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Write-Host (L 'airtight: off. Your network is back to normal' 'airtight: 已关闭，网络恢复正常') }

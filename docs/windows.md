@@ -46,6 +46,8 @@ Firewall rules **survive reboots**, so the time between boot and the proxy start
 
 Check the rules at any time with `.\killswitch\windows\airtight.ps1 Status`, or open **Windows Defender Firewall with Advanced Security → Outbound Rules** and filter by group `Airtight`.
 
+**Sites that go direct** (your own country's sites, or Chinese sites when you are in China) are opened by the proxy core itself. The main block rule skips processes running as SYSTEM, so they keep working when the core runs in your client's **service mode**; every other program stays blocked. `Doctor` shows which account the core runs as. `-NoCoreDirect` blocks SYSTEM too. Landing nodes stay blocked for everyone, the core included.
+
 ## Client settings
 
 ### FlClash

@@ -1,11 +1,11 @@
-# Overseas: you live outside China (for example in the US) and want another region's content.
+# Overseas: you live in the US and want another region's content, while US sites stay direct.
 # apps → TUN → provider node in the chosen region → site
-# Everything goes through the proxy, DNS included, so sites see the exit region, not where you are.
-topology = "overseas · outside China, exit in Japan"
+# Everything else goes through the proxy, DNS included, so those sites see the exit region.
+topology = "overseas · in the US, US sites direct, exit in Japan"
 
 [region]
-location = "overseas"     # node domains are resolved with Cloudflare / Quad9, not Chinese DNS
-direct = "none"           # nothing goes direct except LAN
+home = "US"               # where you are: US sites go direct (.us .gov .mil .edu and US GeoIP); node domains use Cloudflare / Quad9
+direct = "home"           # home = your own country's sites go direct; none = everything but the LAN through the proxy
 exit = "JP"               # only provider nodes named for Japan: HK TW JP SG KR US UK DE FR CA AU, or a list
 
 [front]

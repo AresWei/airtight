@@ -45,6 +45,8 @@ Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never 
 
 Check the rules at any time with `sudo ./killswitch/macos/airtight.sh status`, or `sudo pfctl -a com.apple/250.Airtight -sr`.
 
+**Sites that go direct** (your own country's sites, or Chinese sites when you are in China) are opened by the proxy core itself. pf lets root's connections out, so they keep working when the core runs as root (clients start it through a privileged helper when you turn on TUN); your apps run as your user and stay blocked. `doctor` shows which user the core runs as. `--no-core-direct` blocks root too. Landing nodes stay blocked for everyone, the core included.
+
 ## Client settings
 
 ### Clash Verge Rev

@@ -17,6 +17,7 @@ function main(config) {
       "unified-delay": true,
       "tcp-concurrent": true,
       "find-process-mode": "strict",
+      "routing-mark": 6666,
       "profile": {
         "store-selected": true,
         "store-fake-ip": true

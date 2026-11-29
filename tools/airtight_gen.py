@@ -64,12 +64,23 @@ PROBE_DOMAINS = ["api.ipify.org", "api6.ipify.org", "api64.ipify.org", "ipv4.ica
 
 
 # Where you are decides how node domains are resolved before the proxy is up (bootstrap DNS)
+# and how your own country's sites are recognised when they go direct.
 BOOT = {
     "cn":       (["223.5.5.5", "119.29.29.29"], ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]),
     "overseas": (["1.0.0.1", "9.9.9.9"], ["https://1.0.0.1/dns-query", "https://9.9.9.9/dns-query"]),
 }
 CN_DOH = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
 REMOTE_DOH = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
+
+# Home countries other than China: their sites are recognised by country-code TLD and by GeoIP
+# (MaxMind codes, so the UK is GB). China uses the much richer geosite:cn list instead.
+HOMES = {
+    "US": (["us", "gov", "mil", "edu"], "US"), "UK": (["uk"], "GB"), "CA": (["ca"], "CA"),
+    "AU": (["au"], "AU"), "DE": (["de"], "DE"), "FR": (["fr"], "FR"), "JP": (["jp"], "JP"),
+    "KR": (["kr"], "KR"), "SG": (["sg"], "SG"), "HK": (["hk"], "HK"), "TW": (["tw"], "TW"),
+}
+# Lets the kill switch tell the core's own connections apart on Linux (SO_MARK); other systems ignore it
+ROUTING_MARK = 6666
 
 # Exit regions: node names are matched by flag, Chinese and English names (case-insensitive),
 # or by the two-letter code standing alone (case-sensitive, so "US" does not match "Russia")
@@ -96,14 +107,17 @@ def region_regex(codes: list[str]) -> str:
 
 def resolve_region(profile: dict) -> dict:
     r = profile.get("region", {})
-    location = r.get("location", "cn")
-    if location not in BOOT:
-        raise ProfileError(T(f'region.location must be "cn" or "overseas", not {location!r}',
-                             f'region.location 只能是 "cn" 或 "overseas"，而不是 {location!r}'))
-    direct = r.get("direct", "cn" if location == "cn" else "none")
-    if direct not in ("cn", "none"):
-        raise ProfileError(T(f'region.direct must be "cn" or "none", not {direct!r}',
-                             f'region.direct 只能是 "cn" 或 "none"，而不是 {direct!r}'))
+    if "location" in r:
+        raise ProfileError(T('region.location was replaced by region.home: write the country you are in, such as home = "US"',
+                             'region.location 已改为 region.home：请写你所在的国家，如 home = "US"'))
+    home = str(r.get("home", "CN")).upper()
+    if home != "CN" and home not in HOMES:
+        raise ProfileError(T(f"region.home: unknown country {home} (available: CN, {', '.join(HOMES)})",
+                             f"region.home：未知国家 {home}（可用：CN、{'、'.join(HOMES)}）"))
+    direct = r.get("direct", "home")
+    if direct not in ("home", "none"):
+        raise ProfileError(T(f'region.direct must be "home" or "none", not {direct!r}',
+                             f'region.direct 只能是 "home" 或 "none"，而不是 {direct!r}'))
     exit_ = r.get("exit", [])
     codes = [exit_] if isinstance(exit_, str) else list(exit_)
     codes = [c.upper() for c in codes if c]
@@ -111,13 +125,35 @@ def resolve_region(profile: dict) -> dict:
     if bad:
         raise ProfileError(T(f"region.exit: unknown region {', '.join(bad)} (available: {', '.join(REGIONS)})",
                              f"region.exit：未知地区 {', '.join(bad)}（可用：{', '.join(REGIONS)}）"))
-    return {"location": location, "direct": direct, "exit": codes}
+    extra = list(r.get("direct_rules", []))
+    return {"home": home, "location": "cn" if home == "CN" else "overseas", "direct": direct,
+            "exit": codes, "direct_rules": extra}
+
+
+def home_suffixes(region: dict) -> list[str]:
+    return [] if region["home"] == "CN" or region["direct"] != "home" else HOMES[region["home"]][0]
+
+
+def home_rules(region: dict) -> list[str]:
+    """Rules that send your own country's sites direct (mihomo syntax)."""
+    out = [f"{r},DIRECT" for r in region["direct_rules"]]
+    if region["direct"] != "home":
+        return out
+    if region["home"] == "CN":
+        return out + ["GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
+    tlds, geo = HOMES[region["home"]]
+    return out + [f"DOMAIN-SUFFIX,{t},DIRECT" for t in tlds] + [f"GEOIP,{geo},DIRECT"]
 
 
 def dns_servers(region: dict) -> dict:
     plain, boot = BOOT[region["location"]]
-    direct = CN_DOH if region["direct"] == "cn" else boot
-    policy = {"geosite:cn,private": CN_DOH} if region["direct"] == "cn" else {"geosite:private": direct}
+    home_cn = region["home"] == "CN" and region["direct"] == "home"
+    direct = CN_DOH if home_cn else boot
+    if home_cn:
+        policy = {"geosite:cn,private": CN_DOH}
+    else:
+        keys = ",".join(["geosite:private"] + [f"+.{t}" for t in home_suffixes(region)])
+        policy = {keys: direct}
     return {"default-nameserver": plain, "proxy-server-nameserver": boot, "direct-nameserver": direct,
             "nameserver": REMOTE_DOH, "nameserver-policy": policy}
 
@@ -131,9 +167,12 @@ def dns_servers_yaml(region: dict) -> str:
     out += ["  direct-nameserver:"] + [f"    - {u}" for u in d["direct-nameserver"]]
     out += ["  nameserver:                     # " + O("default upstream: overseas DoH, sent through the proxy", "默认上游：海外 DoH，经代理发出")]
     out += [f"    - {u}" for u in d["nameserver"]]
-    if region["direct"] == "cn":
+    if region["direct"] == "home" and region["home"] == "CN":
         out += ["  nameserver-policy:              # " + O("exception: only Chinese and private domains use domestic DoH",
                                                           "白名单例外：仅国内与私有域名使用国内 DoH")]
+    elif region["direct"] == "home":
+        out += ["  nameserver-policy:              # " + O(f"private names and your country's domains ({region['home']}) resolve locally; the rest goes through the proxy",
+                                                          f"私有域名与你所在国家（{region['home']}）的域名在本地解析；其余经代理发出")]
     else:
         out += ["  nameserver-policy:              # " + O("only private names resolve locally; every other query, Chinese sites included, goes through the proxy",
                                                           "仅私有域名在本地解析；其余查询（包括国内网站）全部经代理发出")]
@@ -203,6 +242,7 @@ log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
+routing-mark: 6666                # Linux：让 kill switch 放行代理内核自己的连接（含直连）；其他系统忽略此项
 
 profile:
   store-selected: true
@@ -263,6 +303,7 @@ log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
+routing-mark: 6666                # Linux: lets the kill switch allow the core's own connections, DIRECT ones included; ignored elsewhere
 
 profile:
   store-selected: true
@@ -524,8 +565,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         pname = all_services[probe][0]
         rules += [f"DOMAIN,{d},{pname}" for d in PROBE_DOMAINS]
     rules += udp_rejects + rules_services
-    if region["direct"] == "cn":
-        rules += ["GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
+    rules += home_rules(region)
     if d_udp:
         rules.append("NETWORK,UDP,REJECT")
     rules.append(f"MATCH,{DEFAULT}")
@@ -568,7 +608,7 @@ def render_mihomo(model: dict, source: str) -> str:
 # 与 BASE（YAML 文本）语义完全一致；CI 中用 node 执行 JS，与 YAML 输出逐字段比对
 BASE_DICT = {
     "mode": "rule", "ipv6": False, "log-level": "warning", "unified-delay": True,
-    "tcp-concurrent": True, "find-process-mode": "strict",
+    "tcp-concurrent": True, "find-process-mode": "strict", "routing-mark": ROUTING_MARK,
     "profile": {"store-selected": True, "store-fake-ip": True},
     "dns": {
         "enable": True, "listen": "127.0.0.1:1053", "ipv6": False, "enhanced-mode": "fake-ip",
@@ -692,9 +732,9 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
     dns_mode = sr.get("dns", "strict")
     if dns_mode not in SR_DNS:
         raise ProfileError(T('shadowrocket.dns must be "strict" or "balanced"', 'shadowrocket.dns 只能是 "strict" 或 "balanced"'))
-    if dns_mode == "balanced" and model["region"]["direct"] == "none":
-        raise ProfileError(T('shadowrocket.dns = "balanced" sends queries to Chinese DNS, which defeats region.direct = "none"; use "strict"',
-                             'shadowrocket.dns = "balanced" 会把查询交给国内 DNS，与 region.direct = "none" 冲突，请使用 "strict"'))
+    if dns_mode == "balanced" and not (model["region"]["home"] == "CN" and model["region"]["direct"] == "home"):
+        raise ProfileError(T('shadowrocket.dns = "balanced" uses Chinese DNS, which only fits home = "CN" with direct = "home"; use "strict"',
+                             'shadowrocket.dns = "balanced" 使用国内 DNS，只适用于 home = "CN" 且 direct = "home"，请使用 "strict"'))
     dns, fallback = SR_DNS[dns_mode]
     bypass_system = "true" if sr.get("bypass_system", False) else "false"
 
@@ -776,9 +816,16 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
                     notes.append(T(f"Shadowrocket has no GEOSITE; skipped custom rule: {r}", f"Shadowrocket 不支持 GEOSITE，已跳过自定义规则：{r}"))
                     continue
                 lines.append(f"{r},{svc['name']}")
-    if model["region"]["direct"] == "cn":
+    reg = model["region"]
+    lines += [f"{r},DIRECT" for r in reg["direct_rules"] if r.split(",")[0].upper() != "GEOSITE"]
+    if reg["direct"] == "home" and reg["home"] == "CN":
         lines += [O("# 5) Chinese sites go direct (by domain only, so nothing is resolved locally)", "# 5) 国内直连（仅按域名，不触发本地解析）"),
                   f"RULE-SET,{SR_CN},DIRECT", "GEOIP,CN,DIRECT,no-resolve"]
+    elif reg["direct"] == "home":
+        tlds, geo = HOMES[reg["home"]]
+        lines += [O(f"# 5) Sites in your country ({reg['home']}) go direct: by domain suffix, then by GeoIP",
+                    f"# 5) 你所在国家（{reg['home']}）的网站直连：先按域名后缀，再按 GeoIP")]
+        lines += [f"DOMAIN-SUFFIX,{t},DIRECT" for t in tlds] + [f"GEOIP,{geo},DIRECT"]
     else:
         lines.append(O("# 5) Nothing else goes direct: Chinese sites also see the proxy's exit",
                        "# 5) 除局域网外不直连：国内网站看到的也是代理出口"))

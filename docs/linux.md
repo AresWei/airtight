@@ -41,6 +41,8 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 
 Check the rules at any time with `sudo ./killswitch/linux/airtight.sh status` (it also shows which rules have dropped packets), or `sudo nft list table inet airtight`.
 
+**Sites that go direct** (your own country's sites, or Chinese sites when you are in China) are opened by the proxy core itself. Generated configs set `routing-mark: 6666`, and the kill switch accepts packets with that mark; only privileged processes can set a mark, so ordinary apps stay blocked. If you use your own config, add `routing-mark: 6666`; `doctor` warns when it is missing. `--no-core-direct` turns this off. Landing nodes stay blocked for everyone, the core included.
+
 ## Plain mihomo + systemd (recommended for servers)
 
 ```bash

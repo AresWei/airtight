@@ -41,21 +41,25 @@ docs/                               分系统方案（Windows / macOS / Linux）
 ## 你在哪里，决定配置怎么写
 
 <p align="center"><img src="docs/images/zh/regions.svg" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
-<p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，kill switch 开启时会被拦截。</sub></p>
+<p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，由代理内核自己发出，kill switch 会放行。</sub></p>
 
 profile 里的 `[region]` 说明你在哪里、哪些流量直连：
 
 | 键 | 取值 | 作用 |
 |---|---|---|
-| `location` | `cn`（默认）· `overseas` | 代理启动前用哪个 DNS 解析节点域名：国内 DoH（在国内可用），或 Cloudflare / Quad9（在海外） |
-| `direct` | `cn`（在国内时默认）· `none`（在海外时默认） | `cn`：国内网站直连，国内域名用国内 DoH 解析。`none`：除局域网外全部经代理，DNS 也一样，国内网站看到的也是代理所在地区 |
+| `home` | `CN`（默认）· `US` `UK` `CA` `AU` `DE` `FR` `JP` `KR` `SG` `HK` `TW` | 你所在的国家。`CN`：节点域名用国内 DoH 解析，国内网站按完整的 `geosite:cn` 列表识别。其他国家：用 Cloudflare / Quad9 解析，本地网站按国家域名后缀（美国另含 `.gov` `.mil` `.edu`）和 GeoIP 识别 |
+| `direct` | `home`（默认）· `none` | `home`：所在国家的网站直连，照常可用。`none`：除局域网外全部经代理，DNS 也一样，本地网站看到的也是代理所在地区 |
 | `exit` | `HK` `TW` `JP` `SG` `KR` `US` `UK` `DE` `FR` `CA` `AU`，或列表 | 前置组只用该地区的机场节点（按国旗、中英文名称或代码匹配），出口地区不会漂移 |
+| `direct_rules` | mihomo 规则列表 | 额外需要直连的网站，例如用全球 CDN、GeoIP 判断不了的银行：`"DOMAIN-SUFFIX,chase.com"` |
 
-对应两个预设：
-- **[`overseas`](profiles/zh-CN/overseas.toml)**：人在海外（比如美国），想通过代理访问其他地区的内容。所有流量走日本节点，DNS 也从日本解析。用 `--expect-exit JP` 验证。
+三种情况覆盖大多数人：
+- **人在国内**（默认，不写 `[region]` 的预设都是这种）：国内网站直连，其余经代理。
+- **[`overseas`](profiles/zh-CN/overseas.toml)**：人在美国，想访问其他地区的内容。美国网站直连；其余走日本节点，DNS 也从日本解析。用 `--expect-exit JP --home US` 验证。
 - **[`full-tunnel`](profiles/zh-CN/full-tunnel.toml)**：人在国内，但所有网站（包括国内网站）都应看到代理所在的地区，而不是中国。用 `--expect-exit US` 验证。
 
-kill switch 会从配置中读取引导 DNS，所以 `overseas` 可以直接配合使用。固定地区解决的是 IP 和 DNS 层面；时区、语言、账号历史是另外的信号，Airtight 不会改动。
+**kill switch 开着时，直连网站照常可用。** 这些连接由代理内核自己发出，kill switch 会放行内核，同时继续拦截其他所有程序：Linux 靠生成配置里的 `routing-mark` 识别，macOS 靠内核以 root 运行，Windows 靠内核在客户端的服务模式下以 SYSTEM 运行。`doctor` 会检查这一点。GeoIP 对不在全球 CDN 上的网站最准；其他网站可用 `direct_rules` 补充。
+
+固定地区解决的是 IP 和 DNS 层面；时区、语言、账号历史是另外的信号，Airtight 不会改动。
 
 ## 选择你的代理结构
 
@@ -100,9 +104,10 @@ profile 的写法：
 lang = "zh"                 # zh 或 en：输出文件中组名与注释的语言（不写时为 en）
 
 [region]                    # 可选，见「你在哪里，决定配置怎么写」
-location = "cn"             # cn / overseas：代理启动前用哪个 DNS 解析节点域名
-direct = "cn"               # cn = 国内网站直连 / none = 除局域网外全部经代理
+home = "CN"                 # 你所在的国家（默认 CN），该国网站直连
+direct = "home"             # home = 所在国家的网站直连 / none = 除局域网外全部经代理
 exit = "JP"                 # 前置组只用某个地区的节点（也可写列表，如 ["JP", "SG"]）
+direct_rules = ["DOMAIN-SUFFIX,example.cn"]   # 额外需要直连的网站
 
 [front]                     # 第一跳
 source = "airport"          # airport = 订阅里的全部节点；nodes = 只用 [[front.nodes]]
@@ -229,7 +234,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 ## 须知
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
-- **kill switch 会拦截内核自己的直连**：如果配置让国内网站直连（默认的 `direct = "cn"`），这些连接由代理内核直接从物理网卡发出，kill switch 开启时会被拦截，国内网站因此打不开。两者都要的话，请使用 `direct = "none"`（如 `full-tunnel`）。`doctor` 会提示这一点。
+- **直连网站要求内核可被识别**：macOS 上内核以 root 运行、Windows 上内核在服务模式下以 SYSTEM 运行、Linux 上配置设置了 `routing-mark`（生成的配置已包含）时，kill switch 会放行代理内核自己的连接，所在国家的网站照常可用。做不到时 `doctor` 会提示。加 `--no-core-direct` / `-NoCoreDirect` 可连这些也一并拦截。
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
 - **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
 - **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。

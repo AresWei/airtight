@@ -44,6 +44,8 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 
 随时可以用 `sudo ./killswitch/macos/airtight.sh status` 查看规则，或执行 `sudo pfctl -a com.apple/250.Airtight -sr`。
 
+**直连的网站**（所在国家的网站，或人在国内时的国内网站）由代理内核自己打开。pf 放行 root 发出的连接，只要内核以 root 运行（开启 TUN 时客户端会通过特权辅助程序启动它），这些网站照常可用；你的应用以普通用户运行，仍被拦截。`doctor` 会显示内核以哪个用户运行。`--no-core-direct` 连 root 也拦截。落地节点对所有程序（包括内核）始终拦截。
+
 ## 客户端设置要点
 
 ### Clash Verge Rev

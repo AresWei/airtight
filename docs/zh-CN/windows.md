@@ -46,6 +46,8 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 
 随时可以用 `.\killswitch\windows\airtight.ps1 Status` 查看规则，或打开 **高级安全 Windows Defender 防火墙 → 出站规则**，按组 `Airtight` 筛选。
 
+**直连的网站**（所在国家的网站，或人在国内时的国内网站）由代理内核自己打开。主拦截规则会跳过以 SYSTEM 运行的进程，所以只要内核在客户端的**服务模式**下运行，这些网站照常可用，其他程序仍被拦截。`Doctor` 会显示内核以哪个账户运行。`-NoCoreDirect` 连 SYSTEM 也拦截。落地节点对所有程序（包括内核）始终拦截。
+
 ## 客户端设置要点
 
 ### Clash Verge Rev

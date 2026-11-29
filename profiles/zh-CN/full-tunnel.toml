@@ -5,8 +5,8 @@ lang = "zh"                  # 输出中文组名与注释；英文版见 profil
 topology = "full-tunnel · 人在国内，所有网站都看到美国出口"
 
 [region]
-location = "cn"           # 节点域名用国内 DoH 解析，在国内可用
-direct = "none"           # 国内网站也不直连
+home = "CN"               # 你所在的国家：节点域名用国内 DoH 解析，在国内可用
+direct = "none"           # 国内网站也不直连，看到的是出口地区
 exit = "US"
 
 [front]

@@ -78,3 +78,27 @@ jobs:
       - name: airtight.ps1 parse + unit tests
         shell: pwsh
         run: ./tests/test_windows.ps1
+      - name: Windows PowerShell 5.1 parses airtight.ps1
+        shell: powershell
+        run: |
+          $t = $null; $e = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\killswitch\windows\airtight.ps1", [ref]$t, [ref]$e) | Out-Null
+          if ($e) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          'parsed OK'
+      - name: a Block rule that skips SYSTEM blocks other users and spares SYSTEM
+        shell: pwsh
+        run: ./tests/test_windows_firewall.ps1
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: pf rules parse (pfctl -n)
+        run: |
+          bash killswitch/macos/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/a.pf
+          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/a.pf
+          bash killswitch/macos/airtight.sh render --no-core-direct --no-lan 203.0.113.8 > /tmp/b.pf
+          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/b.pf
+          echo pf OK
+      - name: kill switch parsing on bash 3.2
+        run: TEST_OS=macos BASH_BIN=/bin/bash /bin/bash tests/test_parsing.sh

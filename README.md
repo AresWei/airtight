@@ -33,21 +33,25 @@ Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/
 ## Where you are matters
 
 <p align="center"><img src="docs/images/en/regions.svg" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
-<p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, which the kill switch blocks while it is on.</sub></p>
+<p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, made by the proxy core itself, which the kill switch lets through.</sub></p>
 
 A `[region]` section in the profile says where you are and what should go direct:
 
 | Key | Values | What it does |
 |---|---|---|
-| `location` | `cn` (default) · `overseas` | Which DNS resolves your node domains before the proxy is up: Chinese DoH (works inside China) or Cloudflare / Quad9 (for everyone else) |
-| `direct` | `cn` (default when in China) · `none` (default overseas) | `cn` sends Chinese sites direct, with Chinese DoH for their domains. `none` sends everything except the LAN through the proxy, DNS included, so Chinese sites also see the proxy's region |
+| `home` | `CN` (default) · `US` `UK` `CA` `AU` `DE` `FR` `JP` `KR` `SG` `HK` `TW` | The country you are in. `CN` resolves node domains with Chinese DoH and recognises Chinese sites with the full `geosite:cn` list. Any other country uses Cloudflare / Quad9 and recognises local sites by country-code domains (for the US also `.gov` `.mil` `.edu`) and by GeoIP |
+| `direct` | `home` (default) · `none` | `home` sends your own country's sites direct, so they work as usual. `none` sends everything except the LAN through the proxy, DNS included, so even local sites see the proxy's region |
 | `exit` | `HK` `TW` `JP` `SG` `KR` `US` `UK` `DE` `FR` `CA` `AU`, or a list | Keeps the front group on provider nodes from that region (matched by flag, Chinese or English name, or code), so the exit region stays put |
+| `direct_rules` | a list of mihomo rules | Extra sites to send direct, such as `"DOMAIN-SUFFIX,chase.com"` for a bank on a global CDN that GeoIP can't place |
 
-Two presets use it:
-- **[`overseas`](profiles/overseas.toml)**: you live outside China (say, in the US) and want another region's content. Everything goes through Japanese nodes, and DNS answers come from Japan too. Check with `--expect-exit JP`.
+Three setups cover most people:
+- **In China** (the default, every preset without `[region]`): Chinese sites go direct, everything else through the proxy.
+- **[`overseas`](profiles/overseas.toml)**: you live in the US and want another region's content. US sites go direct; everything else goes through Japanese nodes, with DNS answered from Japan. Check with `--expect-exit JP --home US`.
 - **[`full-tunnel`](profiles/full-tunnel.toml)**: you are in China, but every site, Chinese ones included, should see your proxy's region rather than China. Check with `--expect-exit US`.
 
-The kill switch reads the bootstrap DNS from the config, so `overseas` works with it out of the box. Region pinning fixes the IP and DNS side; time zone, language and account history are separate signals that Airtight does not change.
+**Direct sites keep working with the kill switch on.** Those connections come from the proxy core itself, and the kill switch lets the core through while still blocking every other program: by the `routing-mark` the generated configs set (Linux), by the core running as root (macOS) or as SYSTEM in the client's service mode (Windows). `doctor` checks this. GeoIP works best for sites that are not on a global CDN; add others with `direct_rules`.
+
+Region pinning fixes the IP and DNS side; time zone, language and account history are separate signals that Airtight does not change.
 
 ## Pick a topology
 
@@ -95,9 +99,10 @@ Clients differ in what they support. The generator writes only what the target c
 lang = "en"                 # en (default) or zh: language of group names and comments in the output
 
 [region]                    # optional; see "Where you are matters"
-location = "cn"             # cn / overseas: which DNS resolves node domains before the proxy is up
-direct = "cn"               # cn = Chinese sites direct / none = everything but the LAN through the proxy
+home = "US"                 # the country you are in (default CN); its sites go direct
+direct = "home"             # home = your country's sites direct / none = everything but the LAN through the proxy
 exit = "JP"                 # keep the front group on one region's nodes (or a list, such as ["JP", "SG"])
+direct_rules = ["DOMAIN-SUFFIX,chase.com"]   # extra sites to send direct
 
 [front]                     # first hop
 source = "airport"          # airport = every node in your subscription; nodes = only [[front.nodes]]
@@ -195,7 +200,7 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 ## Good to know
 
 - **Losing connectivity is by design.** With the kill switch on, nothing reaches the internet unless the proxy is running. Run `down` when you need a direct connection.
-- **The kill switch blocks the core's own direct connections.** If your config sends Chinese sites DIRECT (the default `direct = "cn"`), the core opens those connections on the network card, and the kill switch blocks them, so Chinese sites won't load while it is on. Use `direct = "none"` (such as `full-tunnel`) if you want both. `doctor` warns about this.
+- **Direct sites need the core to be recognisable.** The kill switch lets the proxy core's own connections through (so your country's sites still load) when the core runs as root on macOS or as SYSTEM in service mode on Windows, and on Linux when the config sets `routing-mark` (generated configs do). `doctor` tells you if it can't. Add `--no-core-direct` / `-NoCoreDirect` to block those too.
 - **Node addresses change.** If the proxy stops connecting after your provider updates nodes, run `refresh`.
 - **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode.
 - **Don't point system DNS at your router.** Those queries bypass the TUN and will be blocked. `doctor` detects this and shows the fix.

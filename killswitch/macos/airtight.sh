@@ -11,7 +11,7 @@
 #   sudo ./airtight.sh detect                  find the running core, its config and utun
 #   sudo ./airtight.sh doctor                  check this Mac for system-level leak paths
 #   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
-#   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
+#   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
 #   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
 #   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -27,6 +27,8 @@ STATE_DIR="/Library/Application Support/Airtight"
 ARGS_FILE="$STATE_DIR/macos.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 BOOT_CACHE="$STATE_DIR/boot.resolved"
+LAND_CACHE="$STATE_DIR/landings.resolved"
+LAND_ADDRS=()
 TOKEN_FILE="$STATE_DIR/pf.token"
 PLIST="/Library/LaunchDaemons/dev.airtight.killswitch.plist"
 
@@ -34,7 +36,7 @@ BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 LAN=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255 fe80::/10 fc00::/7 ff00::/8)
 CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)$'
 
-OPT_LAN=yes OPT_LAN_DNS=no
+OPT_LAN=yes OPT_LAN_DNS=no OPT_CORE=yes
 
 # Language: English by default, Chinese when AIRTIGHT_LANG or the locale starts with "zh".
 # Under sudo, pass it through: sudo AIRTIGHT_LANG=zh ./airtight.sh ...
@@ -52,7 +54,7 @@ Airtight kill switch · macOS（pf）
   sudo ./airtight.sh detect                  识别运行中的客户端/内核、配置文件、utun
   sudo ./airtight.sh doctor                  检查本机的系统级泄漏隐患
   sudo ./airtight.sh up --config auto        自动从运行中的内核读取配置（推荐）
-  sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
+  sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
   sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
@@ -73,7 +75,7 @@ Usage:
   sudo ./airtight.sh detect                  find the running core, its config and utun
   sudo ./airtight.sh doctor                  check this Mac for system-level leak paths
   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
-  sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
+  sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -204,6 +206,14 @@ config_files() {
   done
 }
 
+# Landing addresses of chain proxies (resolved). Nothing may reach them directly, not even the core.
+landing_addrs() {
+  local -a files=(); local f line
+  while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  extract_servers landing "${files[@]}" | sort -u | while read -r line; do resolve_host "$line"; done | sort -u
+}
+
 # Use the config's bootstrap DNS when it names any; otherwise keep the built-in list
 load_boot() {
   local -a boot_found=(); local l f
@@ -266,15 +276,20 @@ render_rules() {
   echo "table <airtight_nodes> persist { $* }"
   echo "table <airtight_boot> persist { ${BOOTSTRAP_V4[*]} }"
   echo "table <airtight_lan> persist { ${LAN[*]} }"
+  echo "table <airtight_land> persist { ${LAND_ADDRS[*]+${LAND_ADDRS[*]}} }"
   echo "set skip on lo0"
   echo "pass in all keep state                      # replies to inbound connections"
   echo "pass out quick on utun all keep state       # utun interface group: every TUN"
+  echo "block drop out quick to <airtight_land>     # landings: only ever through the front, never direct"
   if [[ $OPT_LAN == yes ]]; then
     if [[ $OPT_LAN_DNS == no ]]; then
       echo "block drop out quick proto { tcp udp } to <airtight_lan> port { 53 853 }   # no DNS to the router around the TUN"
     fi
     echo "pass out quick to <airtight_lan> keep state"
   fi
+  # The proxy core runs as root (client service mode or helper) and makes its own connections,
+  # DIRECT rules included, on the physical interface. Apps run as your user and stay blocked.
+  [[ $OPT_CORE == yes ]] && echo "pass out quick proto { tcp udp } user root keep state   # the proxy core's own connections, DIRECT rules included"
   echo "pass out quick proto udp from any port 68 to any port 67"
   echo "pass out quick to <airtight_nodes> keep state"
   echo "pass out quick proto { tcp udp } to <airtight_boot> port { 53 443 } keep state"
@@ -307,6 +322,7 @@ parse_flags() {
       --config|--nodes) need_val "$@"; PASS+=("$1" "$2"); shift 2 ;;
       --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
       --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
+      --no-core-direct) OPT_CORE=no; PASS+=("$1"); shift ;;
       *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
     esac
   done
@@ -332,6 +348,8 @@ cmd_up() {
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
   printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
+  LAND_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && LAND_ADDRS+=("$l"); done < <(landing_addrs "${pass[@]}")
+  printf '%s\n' ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"} > "$LAND_CACHE"
   apply_rules "${addrs[@]}"
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)")"
 }
@@ -346,6 +364,9 @@ cmd_boot() {
   need_root
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
   load_saved_flags
+  if [[ -s $LAND_CACHE ]]; then
+    LAND_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && LAND_ADDRS+=("$l"); done < "$LAND_CACHE"
+  fi
   if [[ -s $BOOT_CACHE ]]; then
     BOOTSTRAP_V4=(); while IFS= read -r l; do [[ -n $l ]] && BOOTSTRAP_V4+=("$l"); done < "$BOOT_CACHE"
   fi
@@ -422,13 +443,15 @@ cmd_doctor() {
     warn_ "$(L "IPv6 is set to Automatic on: $v6. Before the kill switch is on, IPv6 may go direct (with it on, it is blocked). You can set IPv6 to Link-local only in Network settings" "这些网络服务开启了 IPv6 自动配置：$v6。kill switch 启用前 IPv6 可能直连（启用后会被拦截）；可在网络设置中将 IPv6 设为「仅本地链接」")"
   else pass_ "$(L "IPv6 automatic configuration is off" "IPv6 自动配置已关闭")"; fi
   echo "  [INFO] $(L "Check by hand that iCloud Private Relay is off: it sends Safari traffic out through Apple relays, so the exit differs from your proxy" "请手动确认已关闭 iCloud 专用代理（Private Relay）：它会让 Safari 流量从 Apple 中继出网，出口与代理不一致")"
-  local cf direct_cfg=""
-  while IFS= read -r cf; do
-    [[ -r $cf ]] && grep -qE '(GEOSITE,cn|GEOIP,CN),DIRECT' "$cf" && direct_cfg=$cf
-  done < <(auto_configs | sort -u)
-  if [[ -n $direct_cfg ]]; then
-    warn_ "$(L "Your config sends Chinese sites DIRECT ($direct_cfg). The proxy core makes those connections itself on the network card, so with the kill switch on they are blocked: use a full-tunnel preset (region.direct = \"none\"), or expect Chinese sites to fail while it is on" "当前配置让国内网站直连（$direct_cfg）。这类连接由代理内核直接从物理网卡发出，kill switch 启用时会被拦截：请改用全局出境预设（region.direct = \"none\"），或接受 kill switch 开启期间国内网站打不开")"
-  fi
+  local cpid cname cuid
+  while read -r cpid cname; do
+    cuid=$(ps -o uid= -p "$cpid" 2>/dev/null | tr -d ' ')
+    if [[ $cuid == 0 ]]; then
+      pass_ "$(L "$cname runs as root, so its direct connections keep working with the kill switch on" "$cname 以 root 运行，kill switch 开启时直连仍可用")"
+    elif [[ -n $cuid ]]; then
+      warn_ "$(L "$cname runs as uid $cuid, not root: while the kill switch is on, its direct connections (DIRECT rules, such as your own country's sites) are blocked. Use the client's service mode or helper so the core runs as root" "$cname 以 uid $cuid 运行而不是 root：kill switch 开启时，它的直连（DIRECT 规则，例如本国网站）会被拦截。请使用客户端的服务模式或辅助程序，让内核以 root 运行")"
+    fi
+  done < <(core_processes)
   echo "== $(L "Result: $ok OK, $warn to look at" "结果：$ok 项正常，$warn 项需要注意")"
 }
 
@@ -474,6 +497,7 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;
   render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则

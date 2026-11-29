@@ -41,6 +41,8 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 
 随时可以用 `sudo ./killswitch/linux/airtight.sh status` 查看规则（会同时列出拦截过数据包的规则），或执行 `sudo nft list table inet airtight`。
 
+**直连的网站**（所在国家的网站，或人在国内时的国内网站）由代理内核自己打开。生成的配置设置了 `routing-mark: 6666`，kill switch 放行带这个标记的数据包；只有特权进程能设置标记，普通应用仍被拦截。使用自己的配置时请加上 `routing-mark: 6666`，缺少时 `doctor` 会提示。`--no-core-direct` 可关闭这项放行。落地节点对所有程序（包括内核）始终拦截。
+
 ## 裸 mihomo + systemd（服务器推荐）
 
 ```bash

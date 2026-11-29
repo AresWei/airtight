@@ -50,6 +50,8 @@ On Windows, FlClash writes its running config to `%APPDATA%\com.follow\clash\con
 
 Landing nodes in a chain are recognised and **never** allowed direct; only your provider's first-hop nodes are.
 
+Sites that go direct (your own country's, or Chinese sites when you are in China) keep working with the kill switch on: on Windows FlClash starts the core through its helper service, so the core runs as SYSTEM, which the kill switch lets through. `Doctor` confirms it ("The proxy core runs as SYSTEM").
+
 ### 4. Check
 
 ```powershell

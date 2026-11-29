@@ -4,8 +4,8 @@
 topology = "full-tunnel · in China, every site sees the US exit"
 
 [region]
-location = "cn"           # node domains are resolved with Chinese DoH, which works inside China
-direct = "none"           # Chinese sites do not go direct either
+home = "CN"               # where you are: node domains use Chinese DoH, which works inside China
+direct = "none"           # Chinese sites do not go direct either, so they see the exit region
 exit = "US"
 
 [front]

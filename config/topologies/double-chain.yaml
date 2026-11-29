@@ -12,6 +12,7 @@ log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
+routing-mark: 6666                # Linux: lets the kill switch allow the core's own connections, DIRECT ones included; ignored elsewhere
 
 profile:
   store-selected: true
