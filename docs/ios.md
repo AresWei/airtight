@@ -7,13 +7,13 @@
 First, the limits of iOS: **apps can't install firewall rules, so iOS has no hard kill switch that cuts traffic the moment the proxy dies.** The one system mechanism that comes close (`includeAllNetworks` in a VPN profile) can only be turned on by the app developer, has known problems, and mainstream proxy apps don't expose it. On iPhone, Airtight relies on three layers instead: **a configuration that closes the leak paths, On Demand to shorten any gap, and the leak checker to verify the result.**
 
 <p align="center"><img src="images/en/shadowrocket-setup-en.png" alt="Shadowrocket Config, Home and Settings screens with the eight setup steps marked" width="100%"></p>
-<p align="center"><sub>Real Shadowrocket screens (Chinese UI) with subscription names and usage blurred. Chinese labels are shown in brackets; to switch the app to English, use Settings → Language (语言).</sub></p>
+<p align="center"><sub>Real Shadowrocket screens (English UI) with subscription names and usage blurred. The app follows the system language; change it under Settings → Language.</sub></p>
 
 ## 1. Import the configuration
 
 Pick a topology in [`config/shadowrocket/`](../config/shadowrocket/) and copy the file's **Raw** URL on GitHub.
 
-> **Config** tab (配置) → **+** in the top right → paste the URL → download → tap the config → **Use Config**. A ✓ marks the config in use.
+> **Config** tab → **+** in the top right → paste the URL → download → tap the config → **Use Config**. A ✓ marks the config in use.
 
 Or generate one from your own profile:
 
@@ -25,9 +25,9 @@ python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf
 
 Shadowrocket sets proxy chains in the app, not in the config file. The generator writes the exact steps at the end of the `.conf` file, for example:
 
-1. Add the landing node (for example a residential socks5) with **+** on the **Home** tab (首页). **Its remark must match the name in the config**, such as `🏠 Landing-US`.
-2. Tap the node's info icon → **Proxy Via** (代理通过) → choose `🛫 Front`.
-3. On the Home tab, set **Global Routing** (全局路由) to **Config** (配置). With **Proxy** (代理), every rule in the config is ignored, including the landing routes and leak protections.
+1. Add the landing node (for example a residential socks5) with **+** on the **Home** tab. **Its remark must match the name in the config**, such as `🏠 Landing-US`.
+2. Tap the node's info icon → **Proxy Via** → choose `🛫 Front`.
+3. On the Home tab, set **Global Routing** to **Config**. With **Proxy**, every rule in the config is ignored, including the landing routes and leak protections.
 
 If the remark doesn't match, the service group can't find the node and falls back to `REJECT`: you lose access, but nothing leaks.
 
@@ -59,9 +59,9 @@ dns = "balanced"   # local DoH: faster local sites, but the local DNS provider s
 
 | Where | Setting | Why |
 |---|---|---|
-| Home → **Global Routing** (全局路由) | **Config** (配置) | Any other mode bypasses the rules in the config |
-| Settings → Tunnel section → **On Demand** (按需求连接) | On | The closest thing to a kill switch on iOS: Shadowrocket reconnects as soon as possible |
-| Settings → Tunnel section → **Proxy** (代理) | Proxy type `None` (TUN) | Only full TUN covers apps that ignore HTTP proxy settings |
+| Home → **Global Routing** | **Config** | Any other mode bypasses the rules in the config |
+| Settings → Tunnel section → **On Demand** | On | The closest thing to a kill switch on iOS: Shadowrocket reconnects as soon as possible |
+| Settings → Tunnel section → **Proxy** | Proxy type `None` (TUN) | Only full TUN covers apps that ignore HTTP proxy settings |
 | Settings → Tunnel section → **UDP** | Forwarding on only if the landing supports UDP | Otherwise leave it off and let `REJECT` in the config handle UDP |
 | Apple ID → iCloud → **Private Relay** | Off | Safari traffic would exit through Apple's relay instead of your proxy |
 | Wi-Fi details → **Limit IP Address Tracking** | Off | Same reason |
