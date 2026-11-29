@@ -20,7 +20,7 @@
 <p align="center"><sub><b>工作原理。</b>左：代理正常运行，应用流量经 TUN 进入内核，再从第一跳节点出去。右：内核被杀，TUN 随之消失。没有 Airtight 时，应用会回落到物理网卡、暴露真实 IP；有 Airtight 时，网卡上的防火墙不放任何流量出去。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ```bash
-# 1. 在客户端中导入 config/topologies/ 下你选的拓扑，开启 TUN，然后：
+# 1. 在客户端中导入 config/zh-CN/topologies/ 下你选的拓扑，开启 TUN，然后：
 sudo ./killswitch/macos/airtight.sh detect     # 确认识别到内核、配置文件
 sudo ./killswitch/macos/airtight.sh doctor     # 先看系统层面有哪些隐患
 

@@ -1,0 +1,37 @@
+# 多层链：机场 → 中间跳（自建 VPS）→ 住宅 IP
+# 应用 → TUN → 机场 → 中间跳 → 住宅落地 → 目标
+# 住宅 IP 服务商只能看到中间跳 VPS 的 IP，看不到机场，也看不到你。
+lang = "zh"                  # 输出中文组名与注释；英文版见 profiles/*.toml
+topology = "double-chain · 机场 → 中间跳 → 住宅落地"
+
+[front]
+source = "airport"
+strategy = "url-test"
+
+[[landing]]
+name = "🪜 中间跳-JP"
+type = "ss"
+server = "203.0.113.90"
+port = 8388
+cipher = "aes-256-gcm"
+password = "CHANGE_ME"
+udp = true
+via = "front"
+
+[[landing]]
+name = "🏠 住宅-US"
+type = "socks5"
+server = "203.0.113.50"
+port = 1080
+username = "CHANGE_ME"
+password = "CHANGE_ME"
+udp = false
+via = "🪜 中间跳-JP"       # 经中间跳拨号
+
+[services]
+ai = "🏠 住宅-US"
+payment = "🏠 住宅-US"
+default = "front"
+
+[check]
+probe_via = "ai"

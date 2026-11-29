@@ -45,7 +45,7 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 
 ```bash
 sudo install -d /etc/mihomo
-python3 tools/airtight_gen.py profiles/chain.toml -o /etc/mihomo/airtight.yaml
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml -o /etc/mihomo/airtight.yaml
 # 把机场订阅写成 proxy-providers，或直接把 proxies 合并进 /etc/mihomo/config.yaml
 ```
 

@@ -6,8 +6,8 @@ FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持
 
 | 方式 | 文件 | 适合 |
 |---|---|---|
-| **覆写脚本**（推荐） | [`config/scripts/<拓扑>.js`](../../config/scripts/) | 已有机场订阅，希望订阅自动更新 |
-| 导入 YAML | [`config/topologies/<拓扑>.yaml`](../../config/topologies/) | 把节点直接写进配置的进阶用户 |
+| **覆写脚本**（推荐） | [`config/zh-CN/scripts/<拓扑>.js`](../../config/scripts/) | 已有机场订阅，希望订阅自动更新 |
+| 导入 YAML | [`config/zh-CN/topologies/<拓扑>.yaml`](../../config/topologies/) | 把节点直接写进配置的进阶用户 |
 
 两种方式的效果完全一致：CI 会实际执行 JS 脚本，并与 YAML 版本逐字段比对。
 

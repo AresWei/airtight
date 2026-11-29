@@ -22,17 +22,20 @@
 ## 目录
 
 ```
-profiles/*.toml                 拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链），复制一份改成你的
-tools/airtight_gen.py           拓扑生成器：profile → 完整的 mihomo 防泄漏覆写
-config/topologies/*.yaml        各预设的 mihomo YAML
-config/scripts/*.js             各预设的 mihomo 覆写脚本（FlClash / Verge）
-config/shadowrocket/*.conf      各预设的 Shadowrocket 配置
-config/mihomo-airtight.yaml     默认配置（= 直连单跳）
-killswitch/linux/airtight.sh    nftables，支持 systemd 开机兜底
-killswitch/macos/airtight.sh    pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
-killswitch/windows/airtight.ps1 Windows Defender 防火墙，规则持久化
-check/airtight_check.py         泄漏检测（仅标准库，三端通用）
-docs/                           分系统方案（Windows / macOS / Linux）与场景方案
+profiles/zh-CN/*.toml               中文拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链），复制一份改成你的
+profiles/*.toml                     同样五种拓扑的英文版（英文组名与注释）
+tools/airtight_gen.py               拓扑生成器：profile → 完整的 mihomo / Shadowrocket 防泄漏配置
+tools/regen.sh                      重新生成全部预设
+config/zh-CN/topologies/*.yaml      各预设的 mihomo YAML（中文组名）
+config/zh-CN/scripts/*.js           各预设的 mihomo 覆写脚本（FlClash / Verge）
+config/zh-CN/shadowrocket/*.conf    各预设的 Shadowrocket 配置
+config/zh-CN/mihomo-airtight.yaml   默认配置（= 直连单跳）
+config/…                            以上配置的英文版
+killswitch/linux/airtight.sh        nftables，支持 systemd 开机兜底
+killswitch/macos/airtight.sh        pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
+killswitch/windows/airtight.ps1     Windows Defender 防火墙，规则持久化
+check/airtight_check.py             泄漏检测（仅标准库，三端通用）
+docs/                               分系统方案（Windows / macOS / Linux）与场景方案
 ```
 
 ## 选择你的代理结构
@@ -42,27 +45,30 @@ docs/                           分系统方案（Windows / macOS / Linux）与�
 
 | 预设 | 链路 | 适合 | 出口 |
 |---|---|---|---|
-| [`direct`](profiles/direct.toml) | 机场 → 目标 | 只有机场订阅 | 机场节点（敏感服务手动固定） |
-| [`chain`](profiles/chain.toml) | 机场 → 落地 → 目标 | 机场 + 住宅 IP / 自建 VPS，AI 与账号风控 | **落地 IP，前置怎么切换都不变** |
-| [`relay`](profiles/relay.toml) | 自建中转 → 落地 → 目标 | 不用机场，全自建 | 落地 IP |
-| [`multi-landing`](profiles/multi-landing.toml) | 机场 → 按服务分配落地 | AI、支付、社交各用不同国家的固定 IP | 每个服务各自的落地 |
-| [`double-chain`](profiles/double-chain.toml) | 机场 → 中间跳 → 住宅落地 | 不希望住宅 IP 服务商看到机场 IP | 住宅 IP |
+| [`direct`](profiles/zh-CN/direct.toml) | 机场 → 目标 | 只有机场订阅 | 机场节点（敏感服务手动固定） |
+| [`chain`](profiles/zh-CN/chain.toml) | 机场 → 落地 → 目标 | 机场 + 住宅 IP / 自建 VPS，AI 与账号风控 | **落地 IP，前置怎么切换都不变** |
+| [`relay`](profiles/zh-CN/relay.toml) | 自建中转 → 落地 → 目标 | 不用机场，全自建 | 落地 IP |
+| [`multi-landing`](profiles/zh-CN/multi-landing.toml) | 机场 → 按服务分配落地 | AI、支付、社交各用不同国家的固定 IP | 每个服务各自的落地 |
+| [`double-chain`](profiles/zh-CN/double-chain.toml) | 机场 → 中间跳 → 住宅落地 | 不希望住宅 IP 服务商看到机场 IP | 住宅 IP |
 
 每个预设都生成三种格式，按客户端选用：
 
 | 客户端 | 格式 | 目录 |
 |---|---|---|
-| Clash Verge Rev / Clash Party / FlClash（导入） | mihomo YAML | [`config/topologies/`](config/topologies/) |
-| **FlClash** / Verge（覆写脚本，订阅照常更新） | mihomo JS | [`config/scripts/`](config/scripts/) |
-| **Shadowrocket**（iPhone / iPad / Mac） | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
+| Clash Verge Rev / Clash Party / FlClash（导入） | mihomo YAML | [`config/zh-CN/topologies/`](config/zh-CN/topologies/) |
+| **FlClash** / Verge（覆写脚本，订阅照常更新） | mihomo JS | [`config/zh-CN/scripts/`](config/zh-CN/scripts/) |
+| **Shadowrocket**（iPhone / iPad / Mac） | `.conf` | [`config/zh-CN/shadowrocket/`](config/zh-CN/shadowrocket/) |
+
+以上是中文组名（如「🛫 前置节点」「🤖 AI 服务」）的版本；英文组名的同款预设在 [`config/`](config/) 下，由 [`profiles/`](profiles/) 生成。
 
 替换其中的 `CHANGE_ME` 和示例 IP 即可使用；或者复制一份 profile 修改后生成：
 
 ```bash
-python3 tools/airtight_gen.py profiles/chain.toml -o my.yaml                     # mihomo YAML
-python3 tools/airtight_gen.py profiles/chain.toml -t mihomo-js -o my.js          # FlClash / Verge 覆写脚本
-python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf     # Shadowrocket
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml -o my.yaml                     # mihomo YAML
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml -t mihomo-js -o my.js          # FlClash / Verge 覆写脚本
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml -t shadowrocket -o my.conf     # Shadowrocket
 python3 tools/airtight_gen.py --list-services                                    # 查看可分流的服务
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml --lang en -o my.yaml           # 输出英文组名与注释
 ```
 
 客户端能力不同，生成器只写入目标客户端真正支持的设置，并在终端里提示缺了哪些防护、哪些步骤需要在 App 内手动完成（例如 Shadowrocket 的代理链）。
@@ -70,6 +76,8 @@ python3 tools/airtight_gen.py --list-services                                   
 profile 的写法：
 
 ```toml
+lang = "zh"                 # zh 或 en：输出文件中组名与注释的语言（不写时为 en）
+
 [front]                     # 第一跳
 source = "airport"          # airport = 订阅里的全部节点；nodes = 只用 [[front.nodes]]
 strategy = "url-test"       # url-test / select / fallback

@@ -1,14 +1,14 @@
-# 多层链：机场 → 中间跳（自建 VPS）→ 住宅 IP
-# 应用 → TUN → 机场 → 中间跳 → 住宅落地 → 目标
-# 住宅 IP 服务商只能看到中间跳 VPS 的 IP，看不到机场，也看不到你。
-topology = "double-chain · 机场 → 中间跳 → 住宅落地"
+# Double chain: provider → middle hop (own VPS) → residential IP
+# apps → TUN → provider → middle hop → residential landing → site
+# The residential IP vendor only sees the middle hop's IP: not your provider, and not you.
+topology = "double-chain · provider → middle hop → residential"
 
 [front]
 source = "airport"
 strategy = "url-test"
 
 [[landing]]
-name = "🪜 中间跳-JP"
+name = "🪜 Hop-JP"
 type = "ss"
 server = "203.0.113.90"
 port = 8388
@@ -18,18 +18,18 @@ udp = true
 via = "front"
 
 [[landing]]
-name = "🏠 住宅-US"
+name = "🏠 Residential-US"
 type = "socks5"
 server = "203.0.113.50"
 port = 1080
 username = "CHANGE_ME"
 password = "CHANGE_ME"
 udp = false
-via = "🪜 中间跳-JP"       # 经中间跳拨号
+via = "🪜 Hop-JP"          # dial through the middle hop
 
 [services]
-ai = "🏠 住宅-US"
-payment = "🏠 住宅-US"
+ai = "🏠 Residential-US"
+payment = "🏠 Residential-US"
 default = "front"
 
 [check]

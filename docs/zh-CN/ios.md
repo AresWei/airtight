@@ -11,14 +11,14 @@
 
 ## 1. 导入配置
 
-在 [`config/shadowrocket/`](../../config/shadowrocket/) 中选择拓扑，复制该文件在 GitHub 上的 **Raw** 地址：
+在 [`config/zh-CN/shadowrocket/`](../../config/shadowrocket/) 中选择拓扑，复制该文件在 GitHub 上的 **Raw** 地址：
 
 > **配置** 页 → 右上角 ＋ → 粘贴地址 → 下载 → 点击该配置 → **使用配置**。出现 ✓ 表示正在使用。
 
 也可以用自己的 profile 生成：
 
 ```bash
-python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf
+python3 tools/airtight_gen.py profiles/zh-CN/chain.toml -t shadowrocket -o my.conf
 ```
 
 ## 2. 在 App 中完成代理链（链式拓扑必做）

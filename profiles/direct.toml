@@ -1,12 +1,12 @@
-# 直连单跳：机场节点直接出网
-# 应用 → TUN → 机场节点 → 目标
-topology = "direct · 机场单跳"
+# Direct: provider node straight to the site
+# apps → TUN → provider node → site
+topology = "direct · provider, one hop"
 
 [front]
-source = "airport"        # 使用订阅里的全部节点
-strategy = "url-test"     # 普通流量自动选最快
+source = "airport"        # every node in your provider subscription
+strategy = "url-test"     # ordinary traffic picks the fastest node
 
 [services]
-ai = "fixed"              # AI 走手动固定节点，不跟随自动切换
+ai = "fixed"              # AI uses a node you pin by hand, not the auto-switching one
 payment = "fixed"
-default = "fixed"         # 默认出口也固定，需要时可在面板切到「🛫 前置节点」
+default = "fixed"         # the default exit is pinned too; switch to "🛫 Front" in the dashboard if you like

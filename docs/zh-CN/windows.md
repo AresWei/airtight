@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `-Config auto` | 需安装「服务模式」才能开启 TUN |
 | Clash Party（原 Mihomo Party） | mihomo | 覆写（YAML），设为全局 | `-Config auto` | 同样需要以服务或管理员方式运行 TUN |
-| **FlClash** | mihomo | **覆写脚本**（`config/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
+| **FlClash** | mihomo | **覆写脚本**（`config/zh-CN/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
 | v2rayN | Xray / sing-box | ✗（配置格式不同） | `-NodesFile` | 只能用 kill switch 与检测脚本，DNS 需在 v2rayN 内自行配置 |
 
 ## 三步上手
@@ -23,7 +23,7 @@
 # 0. 允许本次会话运行脚本
 Set-ExecutionPolicy -Scope Process Bypass
 
-# 1. 在客户端中导入 config/topologies/ 下你选的拓扑，开启 TUN，然后：
+# 1. 在客户端中导入 config/zh-CN/topologies/ 下你选的拓扑，开启 TUN，然后：
 .\killswitch\windows\airtight.ps1 Detect      # 确认识别到内核、配置文件和 TUN 网卡
 .\killswitch\windows\airtight.ps1 Doctor      # 先看系统层面有哪些隐患
 

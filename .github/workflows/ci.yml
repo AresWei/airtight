@@ -10,7 +10,7 @@ jobs:
         with: {python-version: "3.12"}
 
       - name: shellcheck
-        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh
+        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh tools/regen.sh
 
       - name: kill switch parsing (first hop vs landing)
         run: bash tests/test_parsing.sh
@@ -34,18 +34,11 @@ jobs:
           python -m py_compile check/airtight_check.py tools/airtight_gen.py tools/make_diagrams.py
           python check/airtight_check.py --help > /dev/null
 
-      - name: generated configs are up to date
+      - name: generated configs are up to date (EN and ZH)
         run: |
-          for p in profiles/*.toml; do
-            n=$(basename "$p" .toml)
-            python tools/airtight_gen.py "$p" -o "/tmp/$n.yaml" 2>/dev/null
-            python tools/airtight_gen.py "$p" -t mihomo-js -o "/tmp/$n.js" 2>/dev/null
-            python tools/airtight_gen.py "$p" -t shadowrocket -o "/tmp/$n.conf" 2>/dev/null
-            diff -u "config/topologies/$n.yaml" "/tmp/$n.yaml"
-            diff -u "config/scripts/$n.js" "/tmp/$n.js"
-            diff -u "config/shadowrocket/$n.conf" "/tmp/$n.conf"
-          done
-          diff -u config/topologies/direct.yaml config/mihomo-airtight.yaml
+          bash tools/regen.sh
+          git add -N config
+          git diff --exit-code -- config
 
       - name: JS override == YAML (node)
         run: |
@@ -54,7 +47,7 @@ jobs:
 
       - name: shadowrocket configs never route to DIRECT except LAN/CN
         run: |
-          for f in config/shadowrocket/*.conf; do
+          for f in config/shadowrocket/*.conf config/zh-CN/shadowrocket/*.conf; do
             sed -n '/^\[Proxy Group\]/,/^\[Rule\]/p' "$f" | grep -E '[=,] *DIRECT(,|$)' && { echo "DIRECT in group: $f"; exit 1; }
             grep -q '^close-if-proxy-chain-missing = true' "$f"
             grep -q '^udp-policy-not-supported-behaviour = REJECT' "$f"
@@ -66,7 +59,7 @@ jobs:
           curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m
           mkdir -p /tmp/mh
-          for f in config/topologies/*.yaml; do
+          for f in config/topologies/*.yaml config/zh-CN/topologies/*.yaml; do
             python - "$f" /tmp/mh/config.yaml <<'PY'
           import sys, yaml
           d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))

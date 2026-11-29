@@ -1,0 +1,28 @@
+# 链式：机场（前置，可自动切换）→ 落地（住宅 IP / 自建 VPS，出口固定）
+# 应用 → TUN → 机场节点 → 落地 → 目标
+# 前置怎么切换，目标网站看到的永远是落地 IP。
+lang = "zh"                  # 输出中文组名与注释；英文版见 profiles/*.toml
+topology = "chain · 机场 → 落地"
+
+[front]
+source = "airport"
+strategy = "url-test"
+tolerance = 150
+
+[[landing]]
+name = "🏠 落地-US"
+type = "socks5"
+server = "203.0.113.50"   # 务必写 IP：域名会经本地 DNS 解析，暴露你在连接该落地
+port = 1080
+username = "CHANGE_ME"
+password = "CHANGE_ME"
+udp = false               # 住宅 socks5 通常不转发 UDP → 生成器会自动封锁走该落地服务的 UDP
+via = "front"             # 经前置组拨号
+
+[services]
+ai = "🏠 落地-US"
+payment = "🏠 落地-US"
+default = "front"         # 其余流量直接走机场，不占落地带宽
+
+[check]
+probe_via = "ai"          # 让检测脚本的出口探针走 AI 组，验证真实落地出口

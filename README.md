@@ -53,6 +53,8 @@ Every preset is generated in three formats:
 | **FlClash** / Verge (override script, subscription keeps updating) | mihomo JS | [`config/scripts/`](config/scripts/) |
 | **Shadowrocket** (iPhone / iPad / Mac) | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
 
+These presets use English group names such as `🛫 Front` and `🤖 AI`. The same presets with Chinese group names and comments are in [`config/zh-CN/`](config/zh-CN/) (from [`profiles/zh-CN/`](profiles/zh-CN/)).
+
 Replace `CHANGE_ME` and the example IPs, or copy a profile and generate your own:
 
 ```bash
@@ -60,6 +62,7 @@ python3 tools/airtight_gen.py profiles/chain.toml -o my.yaml                    
 python3 tools/airtight_gen.py profiles/chain.toml -t mihomo-js -o my.js         # FlClash / Verge script
 python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf    # Shadowrocket
 python3 tools/airtight_gen.py --list-services                                   # services you can route
+python3 tools/airtight_gen.py profiles/chain.toml --lang zh -o my.yaml          # Chinese group names and comments
 ```
 
 Clients differ in what they support. The generator writes only what the target client can enforce and tells you what is missing or must be done by hand in the app (for example, Shadowrocket's proxy chain).
@@ -68,6 +71,8 @@ Clients differ in what they support. The generator writes only what the target c
 <summary>Profile format</summary>
 
 ```toml
+lang = "en"                 # en (default) or zh: language of group names and comments in the output
+
 [front]                     # first hop
 source = "airport"          # airport = every node in your subscription; nodes = only [[front.nodes]]
 strategy = "url-test"       # url-test / select / fallback
