@@ -1,22 +1,26 @@
-<#
+﻿<#
 .SYNOPSIS
-  Airtight kill switch · Windows (Windows Defender 防火墙)
+  Airtight kill switch for Windows (Windows Defender Firewall)
 
 .DESCRIPTION
-  模型：物理网卡出站白名单。
-  在所有物理网卡上添加「阻止」规则，目标地址 = 全部地址 − (局域网 ∪ 第一跳节点 ∪ 引导 DNS)。
-  Windows 防火墙中「阻止」优先于任何「允许」，因此其他程序的放行规则也无法绕过。
-  TUN（Wintun）不是物理网卡，不受影响；代理进程被杀 → TUN 消失 → 全部断网。
-  防火墙规则重启后依然有效，天然具备开机兜底能力。
+  Adds Block rules on every physical network card whose destination is
+  everything except the LAN, first-hop proxy nodes and bootstrap DNS.
+  In Windows Firewall a Block rule beats any Allow rule, so other programs'
+  allow rules cannot get around it. The TUN (Wintun) is not a physical card,
+  so it is unaffected: if the proxy dies, the TUN goes with it and nothing gets out.
+  Firewall rules persist across reboots, so the time before the proxy starts is covered.
+
+  Messages are in English by default and in Chinese when the Windows display
+  language is Chinese or $env:AIRTIGHT_LANG = 'zh'.
 
 .EXAMPLE
-  # 以管理员身份运行 PowerShell
-  .\airtight.ps1 Detect                      # 识别运行中的客户端/内核、配置文件、TUN 网卡
-  .\airtight.ps1 Doctor                      # 检查本机的系统级泄漏隐患
-  .\airtight.ps1 Up -Config auto             # 自动从运行中的内核读取配置（推荐）
+  # Run in an administrator PowerShell
+  .\airtight.ps1 Detect                      # find the running core, its config and the TUN
+  .\airtight.ps1 Doctor                      # check this PC for system-level leak paths
+  .\airtight.ps1 Up -Config auto             # read the config from the running core (recommended)
   .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns]
-  .\airtight.ps1 Nodes -Config auto          # 预览将被放行的第一跳地址
-  .\airtight.ps1 Pause -Seconds 120          # 临时放行（酒店 Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
+  .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
+  .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
   .\airtight.ps1 Refresh | Status | Down
 #>
 #Requires -RunAsAdministrator
@@ -34,6 +38,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Language: English by default, Chinese for a Chinese Windows display language or AIRTIGHT_LANG=zh
+$script:Zh = $(if ($env:AIRTIGHT_LANG) { $env:AIRTIGHT_LANG } else { (Get-UICulture).Name }) -like 'zh*'
+function L([string]$En, [string]$Cn) { if ($script:Zh) { $Cn } else { $En } }
 $Group    = 'Airtight'
 $StateDir = Join-Path $env:ProgramData 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
@@ -49,7 +57,7 @@ $TunRe   = 'Wintun|Meta|Mihomo|Clash|sing-box|FlClash'
 function Get-Servers([string[]]$Files, [ValidateSet('First', 'Landing')][string]$Mode = 'First') {
   $serverRe = '[\s{,]server:\s*["'']?([^"'',}\s]+)'
   foreach ($f in $Files) {
-    if (-not (Test-Path -LiteralPath $f)) { throw "无法读取配置：$f" }
+    if (-not (Test-Path -LiteralPath $f)) { throw (L "Cannot read config: $f" "无法读取配置：$f") }
     $items = New-Object System.Collections.Generic.List[string]
     $inList = $false; $indent = -1; $cur = $null
     foreach ($line in Get-Content -LiteralPath $f -Encoding UTF8) {
@@ -80,7 +88,7 @@ function Resolve-Node([string]$HostName) {
   try {
     Resolve-DnsName -Name $HostName -Type A -DnsOnly -ErrorAction Stop |
       Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress }
-  } catch { Write-Warning "解析失败：$HostName" }
+  } catch { Write-Warning (L "Cannot resolve: $HostName" "解析失败：$HostName") }
 }
 
 function ConvertTo-UInt32([string]$Ip) {
@@ -184,8 +192,8 @@ function Expand-Config([string[]]$Paths) {
   foreach ($c in $Paths) {
     if ($c -eq 'auto') {
       $auto = @(Get-AutoConfigs)
-      if (-not $auto) { throw '未自动识别到配置：请先启动代理客户端，或用 -Config 指定文件' }
-      Write-Host "airtight: 自动识别到 $($auto.Count) 个配置文件"
+      if (-not $auto) { throw (L 'No config found automatically: start your proxy client first, or pass -Config FILE' '未自动识别到配置：请先启动代理客户端，或用 -Config 指定文件') }
+      Write-Host (L "airtight: found $($auto.Count) config file(s)" "airtight: 自动识别到 $($auto.Count) 个配置文件")
       $out += $auto
     } else { $out += $c }
   }
@@ -199,7 +207,7 @@ function Get-FirstHopNodes {
   if ($files.Count) { $hosts += Get-Servers $files 'First' }
   if ($NodesFile)   { $hosts += Get-Content $NodesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' } }
   $hosts = $hosts | ForEach-Object { $_.Trim() } | Sort-Object -Unique
-  if (-not $hosts) { throw '至少提供 -Config（可用 auto）或 -NodesFile' }
+  if (-not $hosts) { throw (L 'Give at least -Config (auto works) or -NodesFile' '至少提供 -Config（可用 auto）或 -NodesFile') }
   $nodes = @($hosts | ForEach-Object { Resolve-Node $_ } | Where-Object { $_ -notmatch ':' } | Sort-Object -Unique)
 
   # 链式代理：落地地址排除出白名单
@@ -208,13 +216,13 @@ function Get-FirstHopNodes {
     if ($landHosts) {
       foreach ($h in $landHosts) {
         $tmp = $null
-        if (-not [System.Net.IPAddress]::TryParse($h, [ref]$tmp)) { Write-Warning "落地节点 $h 使用域名，解析会经过本地 DNS（建议改写为 IP）" }
+        if (-not [System.Net.IPAddress]::TryParse($h, [ref]$tmp)) { Write-Warning (L "Landing node $h is a domain, so resolving it goes through local DNS (use an IP instead)" "落地节点 $h 使用域名，解析会经过本地 DNS（建议改写为 IP）") }
       }
       $land = @($landHosts | ForEach-Object { Resolve-Node $_ } | Sort-Object -Unique)
       $overlap = @($nodes | Where-Object { $land -contains $_ })
-      if ($overlap) { Write-Warning "以下地址同时是第一跳与落地，已按落地处理（不放行）：$($overlap -join ', ')" }
+      if ($overlap) { Write-Warning (L "These addresses are both a first hop and a landing, so they are treated as landings (not allowed): $($overlap -join ', ')" "以下地址同时是第一跳与落地，已按落地处理（不放行）：$($overlap -join ', ')") }
       $nodes = @($nodes | Where-Object { $land -notcontains $_ })
-      Write-Host "airtight: 识别到 $($land.Count) 个落地地址（链式代理）：只放行第一跳，落地不允许直连"
+      Write-Host (L "airtight: found $($land.Count) landing address(es) (chain proxy): only first hops are allowed, landings never go direct" "airtight: 识别到 $($land.Count) 个落地地址（链式代理）：只放行第一跳，落地不允许直连")
     }
   }
   $nodes
@@ -223,30 +231,30 @@ function Get-FirstHopNodes {
 # ------------------------------------------------------------------ 命令
 function Invoke-Up {
   $nodes = @(Get-FirstHopNodes)
-  if (-not $nodes) { throw '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）' }
+  if (-not $nodes) { throw (L 'No IPv4 first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)' '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）') }
 
   $allowed = @($nodes) + $Bootstrap
   if (-not $NoLan) { $allowed += $Lan4 }
   $block4 = Get-BlockRanges $allowed
 
   $aliases = @(Get-PhysicalAliases)
-  if (-not $aliases) { throw '未找到物理网卡' }
+  if (-not $aliases) { throw (L 'No physical network card found' '未找到物理网卡') }
 
   Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
   $common = @{ Group = $Group; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; InterfaceAlias = $aliases }
 
-  New-NetFirewallRule -DisplayName 'Airtight · 阻止非 TUN 出站 (IPv4)' @common -RemoteAddress $block4 | Out-Null
+  New-NetFirewallRule -DisplayName 'Airtight · Block non-TUN egress (IPv4)' @common -RemoteAddress $block4 | Out-Null
   # IPv6：节点几乎都是 IPv4，直接阻断物理网卡上的全部全球单播 IPv6
-  New-NetFirewallRule -DisplayName 'Airtight · 阻止物理网卡 IPv6 出站' @common -RemoteAddress '2000::/3' | Out-Null
+  New-NetFirewallRule -DisplayName 'Airtight · Block IPv6 on physical cards' @common -RemoteAddress '2000::/3' | Out-Null
   # 禁止绕过 TUN 直接向路由器/局域网 DNS 查询（Windows 的智能多宿主解析会这样做）
   if (-not $NoLan -and -not $AllowLanDns) {
     foreach ($proto in 'UDP', 'TCP') {
-      New-NetFirewallRule -DisplayName "Airtight · 阻止局域网 DNS ($proto)" @common `
+      New-NetFirewallRule -DisplayName "Airtight · Block LAN DNS ($proto)" @common `
         -RemoteAddress $LanDns4 -Protocol $proto -RemotePort 53, 853 | Out-Null
     }
   }
   # DoT（853）：防止系统/浏览器绕开 TUN 的 DNS 劫持
-  New-NetFirewallRule -DisplayName 'Airtight · 阻止 DoT 853' -Group $Group `
+  New-NetFirewallRule -DisplayName 'Airtight · Block DoT 853' -Group $Group `
     -Direction Outbound -Action Block -Profile Any -Protocol TCP -RemotePort 853 | Out-Null
 
   New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
@@ -254,27 +262,27 @@ function Invoke-Up {
     ConvertTo-Json | Set-Content $ArgsFile
 
   $off = Get-NetFirewallProfile | Where-Object { -not $_.Enabled }
-  if ($off) { Write-Warning "防火墙在以下配置文件中被禁用，规则不会生效：$($off.Name -join ', ')" }
+  if ($off) { Write-Warning (L "Windows Firewall is off for these profiles, so the rules have no effect: $($off.Name -join ', ')" "防火墙在以下配置文件中被禁用，规则不会生效：$($off.Name -join ', ')") }
 
-  Write-Host "airtight: 已启用 · 网卡 [$($aliases -join ', ')] · 放行 $($nodes.Count) 个第一跳地址 · 局域网 DNS $(if ($AllowLanDns) { '放行' } else { '封锁' })"
-  Write-Host 'airtight: 规则持久化，重启后仍然有效。新增网卡（USB 共享、扩展坞）或机场换 IP 后请执行 Refresh。'
+  Write-Host (L "airtight: on · cards [$($aliases -join ', ')] · $($nodes.Count) first-hop addresses allowed · LAN DNS $(if ($AllowLanDns) { 'allowed' } else { 'blocked' })" "airtight: 已启用 · 网卡 [$($aliases -join ', ')] · 放行 $($nodes.Count) 个第一跳地址 · 局域网 DNS $(if ($AllowLanDns) { '放行' } else { '封锁' })")
+  Write-Host (L 'airtight: the rules persist across reboots. Run Refresh after adding a network card (USB tethering, a dock) or when your provider changes node IPs.' 'airtight: 规则持久化，重启后仍然有效。新增网卡（USB 共享、扩展坞）或机场换 IP 后请执行 Refresh。')
 }
 
 function Invoke-Detect {
-  Write-Host '== 运行中的内核'
+  Write-Host ('== ' + (L 'Running core' '运行中的内核'))
   $procs = @(Get-CoreProcesses)
   if ($procs) {
-    foreach ($p in $procs) { Write-Host "  $($p.Name) (pid $($p.Pid))`n    工作目录：$($p.Dir)`n    配置文件：$($p.File)" }
-  } else { Write-Host '  未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）' }
-  Write-Host '== TUN 网卡'
+    foreach ($p in $procs) { Write-Host "  $($p.Name) (pid $($p.Pid))`n    $(L 'Working dir: ' '工作目录：')$($p.Dir)`n    $(L 'Config file: ' '配置文件：')$($p.File)" }
+  } else { Write-Host ('  ' + (L 'None found (supported: Clash Verge Rev / Clash Party / FlClash / plain mihomo)' '未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）')) }
+  Write-Host ('== ' + (L 'TUN adapter' 'TUN 网卡'))
   $tun = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match $TunRe -or $_.Name -match $TunRe })
   if ($tun) { $tun | ForEach-Object { Write-Host "  $($_.Name) · $($_.InterfaceDescription) · $($_.Status)" } }
-  else { Write-Host '  未发现（请在客户端中安装服务模式并开启 TUN）' }
-  Write-Host '== 物理网卡（规则作用对象）'
+  else { Write-Host ('  ' + (L 'None found (install service mode in your client and turn on TUN)' '未发现（请在客户端中安装服务模式并开启 TUN）')) }
+  Write-Host ('== ' + (L 'Physical network cards (where the rules apply)' '物理网卡（规则作用对象）'))
   Get-PhysicalAliases | ForEach-Object { Write-Host "  $_" }
-  Write-Host '== 可用于 -Config auto 的配置'
+  Write-Host ('== ' + (L 'Configs that -Config auto will use' '可用于 -Config auto 的配置'))
   Get-AutoConfigs | ForEach-Object { Write-Host "  $_" }
-  Write-Host '== 建议命令'
+  Write-Host ('== ' + (L 'Suggested command' '建议命令'))
   Write-Host '  .\airtight.ps1 Up -Config auto'
 }
 
@@ -282,65 +290,65 @@ function Invoke-Doctor {
   $script:ok = 0; $script:warn = 0
   function Pass($m) { Write-Host "  [OK]   $m"; $script:ok++ }
   function Warn($m) { Write-Host "  [WARN] $m" -ForegroundColor Yellow; $script:warn++ }
-  Write-Host '== Windows 防泄漏体检'
+  Write-Host ('== ' + (L 'Windows leak check' 'Windows 防泄漏体检'))
 
   $off = @(Get-NetFirewallProfile | Where-Object { -not $_.Enabled })
-  if ($off) { Warn "防火墙在 $($off.Name -join ', ') 配置文件中被禁用：kill switch 规则不会生效" } else { Pass '防火墙已在所有配置文件中启用' }
-  if (Get-CoreProcesses) { Pass '代理内核正在运行' } else { Warn '未发现代理内核进程' }
+  if ($off) { Warn (L "Windows Firewall is off for $($off.Name -join ', '): the kill switch rules have no effect" "防火墙在 $($off.Name -join ', ') 配置文件中被禁用：kill switch 规则不会生效") } else { Pass (L 'Windows Firewall is on for every profile' '防火墙已在所有配置文件中启用') }
+  if (Get-CoreProcesses) { Pass (L 'Proxy core is running' '代理内核正在运行') } else { Warn (L 'No proxy core process found' '未发现代理内核进程') }
   if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match $TunRe -and $_.Status -eq 'Up' }) {
-    Pass 'TUN 网卡已启用' } else { Warn '没有活动的 TUN 网卡：不认系统代理的程序会直连（客户端需安装服务模式并开启 TUN）' }
-  if (Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue) { Pass 'kill switch 已启用' } else { Warn 'kill switch 未启用' }
+    Pass (L 'TUN adapter is up' 'TUN 网卡已启用') } else { Warn (L 'No active TUN adapter: programs that ignore the system proxy go direct (install service mode in the client and turn on TUN)' '没有活动的 TUN 网卡：不认系统代理的程序会直连（客户端需安装服务模式并开启 TUN）') }
+  if (Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue) { Pass (L 'Kill switch is on' 'kill switch 已启用') } else { Warn (L 'Kill switch is off' 'kill switch 未启用') }
 
   $v6 = @(Get-NetAdapterBinding -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue |
           Where-Object { $_.Enabled -and (Get-PhysicalAliases) -contains $_.Name })
-  if ($v6) { Warn "物理网卡启用了 IPv6（$($v6.Name -join ', ')）：kill switch 启用前可能直连（启用后会被拦截）" } else { Pass '物理网卡未启用 IPv6' }
+  if ($v6) { Warn (L "IPv6 is on for physical cards ($($v6.Name -join ', ')): before the kill switch is on it may go direct (with it on, it is blocked)" "物理网卡启用了 IPv6（$($v6.Name -join ', ')）：kill switch 启用前可能直连（启用后会被拦截）") } else { Pass (L 'IPv6 is off on physical cards' '物理网卡未启用 IPv6') }
 
   try {
     $teredo = (Get-NetTeredoConfiguration -ErrorAction Stop).Type
-    if ($teredo -ne 'Disabled') { Warn "Teredo 隧道为 $teredo：可能形成绕过代理的 IPv6 通道（建议：netsh interface teredo set state disabled）" } else { Pass 'Teredo 已禁用' }
+    if ($teredo -ne 'Disabled') { Warn (L "Teredo is $($teredo): it can open an IPv6 path around the proxy (fix: netsh interface teredo set state disabled)" "Teredo 隧道为 $($teredo)：可能形成绕过代理的 IPv6 通道（建议：netsh interface teredo set state disabled）") } else { Pass (L 'Teredo is disabled' 'Teredo 已禁用') }
   } catch { }
 
   $smart = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' -Name DisableSmartNameResolution -ErrorAction SilentlyContinue
-  if ($smart.DisableSmartNameResolution -eq 1) { Pass '已禁用智能多宿主名称解析' }
-  else { Warn '智能多宿主名称解析未禁用：Windows 会同时向所有网卡的 DNS 发查询（Airtight 已封锁发往局域网的 DNS；也可在组策略中关闭）' }
+  if ($smart.DisableSmartNameResolution -eq 1) { Pass (L 'Smart multi-homed name resolution is off' '已禁用智能多宿主名称解析') }
+  else { Warn (L 'Smart multi-homed name resolution is on: Windows asks the DNS of every network card at once (Airtight blocks DNS to the LAN; you can also turn it off in Group Policy)' '智能多宿主名称解析未禁用：Windows 会同时向所有网卡的 DNS 发查询（Airtight 已封锁发往局域网的 DNS；也可在组策略中关闭）') }
 
   if (Get-Command wsl.exe -ErrorAction SilentlyContinue) {
     $wslcfg = Join-Path $env:USERPROFILE '.wslconfig'
     if ((Test-Path $wslcfg) -and (Select-String -Path $wslcfg -Pattern '^\s*networkingMode\s*=\s*mirrored' -Quiet)) {
-      Pass 'WSL 使用 mirrored 网络模式（受 Windows 防火墙与 TUN 管辖）'
+      Pass (L 'WSL uses mirrored networking (covered by Windows Firewall and the TUN)' 'WSL 使用 mirrored 网络模式（受 Windows 防火墙与 TUN 管辖）')
     } else {
-      Warn 'WSL 使用默认 NAT 网络：WSL 流量经 Hyper-V NAT 转发，可能不受防火墙出站规则约束。建议在 .wslconfig 中设置 networkingMode=mirrored'
+      Warn (L 'WSL uses the default NAT networking: its traffic is forwarded by Hyper-V NAT and may skip outbound firewall rules. Set networkingMode=mirrored in .wslconfig' 'WSL 使用默认 NAT 网络：WSL 流量经 Hyper-V NAT 转发，可能不受防火墙出站规则约束。建议在 .wslconfig 中设置 networkingMode=mirrored')
     }
   }
   if (Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'vEthernet' }) {
-    Warn '存在 Hyper-V 虚拟交换机：虚拟机/容器走 NAT 时可能绕过本机规则，请在虚拟机内也使用代理或 Airtight'
+    Warn (L 'A Hyper-V virtual switch exists: VMs and containers using NAT may skip these rules, so use a proxy or Airtight inside them too' '存在 Hyper-V 虚拟交换机：虚拟机/容器走 NAT 时可能绕过本机规则，请在虚拟机内也使用代理或 Airtight')
   }
-  Write-Host "== 结果：$script:ok 项正常，$script:warn 项需要注意"
+  Write-Host ('== ' + (L "Result: $script:ok OK, $script:warn to look at" "结果：$script:ok 项正常，$script:warn 项需要注意"))
 }
 
 function Invoke-Pause {
   $rules = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
-  if (-not $rules) { throw 'kill switch 未启用，无需暂停' }
+  if (-not $rules) { throw (L 'The kill switch is off; nothing to pause' 'kill switch 未启用，无需暂停') }
   Disable-NetFirewallRule -Group $Group
-  Write-Host "airtight: 已临时放行 $Seconds 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。"
+  Write-Host (L "airtight: direct traffic allowed for $Seconds seconds: finish the Wi-Fi sign-in. Protection returns when time runs out or on Ctrl-C." "airtight: 已临时放行 $Seconds 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。")
   try { Start-Sleep -Seconds $Seconds }
-  finally { Enable-NetFirewallRule -Group $Group; Write-Host 'airtight: 已恢复防护' }
+  finally { Enable-NetFirewallRule -Group $Group; Write-Host (L 'airtight: protection restored' 'airtight: 已恢复防护') }
 }
 
 switch ($Action) {
   'Up'      { Invoke-Up }
   'Refresh' {
-    if (-not (Test-Path $ArgsFile)) { throw '没有历史参数，请先执行 Up' }
+    if (-not (Test-Path $ArgsFile)) { throw (L 'No saved options: run Up first' '没有历史参数，请先执行 Up') }
     $saved = Get-Content $ArgsFile -Raw | ConvertFrom-Json
     $Config = @($saved.Config | Where-Object { $_ }); $NodesFile = $saved.NodesFile
     $NoLan = [switch][bool]$saved.NoLan; $AllowLanDns = [switch][bool]$saved.AllowLanDns
     Invoke-Up
   }
-  'Down'    { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Write-Host 'airtight: 已关闭，网络恢复正常' }
+  'Down'    { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Write-Host (L 'airtight: off. Your network is back to normal' 'airtight: 已关闭，网络恢复正常') }
   'Status'  {
     $rules = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
-    if ($rules) { Write-Host 'airtight: 状态：已启用'; $rules | Format-Table DisplayName, Enabled, Action -AutoSize }
-    else        { Write-Host 'airtight: 状态：未启用' }
+    if ($rules) { Write-Host (L 'airtight: status: on' 'airtight: 状态：已启用'); $rules | Format-Table DisplayName, Enabled, Action -AutoSize }
+    else        { Write-Host (L 'airtight: status: off' 'airtight: 状态：未启用') }
   }
   'Detect'  { Invoke-Detect }
   'Doctor'  { Invoke-Doctor }

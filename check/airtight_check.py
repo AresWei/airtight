@@ -1,25 +1,26 @@
-#!/usr/bin/env python3
 """
-Airtight 泄漏检测（仅依赖 Python 3.8+ 标准库，Linux / macOS / Windows 通用）
+Airtight leak check (Python 3.8+ standard library only; Linux / macOS / Windows)
 
-检测项：
-  exit      出口一致性：多次、多源请求出口 IP，必须只有一个（--expect-exit 可断言等于落地 IP）
-  udp       UDP 出口：用 STUN 获取 UDP 实际出口，必须与 TCP 出口一致（链式代理最常见的漏洞）
-  ipv6      IPv6 泄漏：IPv6 出口不能暴露本地运营商 / 与 IPv4 出口国家不一致
-  dns       DNS 泄漏：通过 bash.ws 观测实际向权威服务器发起查询的解析器
-  dot       DNS 旁路：DoT(853) 必须不可达
-  kill      进程被杀（需 --kill-cmd）：杀掉代理后，任何出站都必须失败
+Checks:
+  exit      exit consistency: many requests to several sources must see exactly one exit IP
+            (--expect-exit asserts it equals your landing IP)
+  udp       UDP exit: the exit seen through STUN must match the TCP exit (the most common chain leak)
+  ipv6      IPv6 leak: the IPv6 exit must not reveal your ISP or sit in another country than IPv4
+  dns       DNS leak: bash.ws shows which resolvers actually query the authoritative servers
+  dot       DNS bypass: DoT (853) must be unreachable
+  kill      proxy killed (needs --kill-cmd): after killing the proxy, every outbound attempt must fail
 
-用法：
-  python3 airtight_check.py                       # 运行 exit/ipv6/dns/dot
-  python3 airtight_check.py --home CN             # 指定你的真实所在国家（默认 CN）
+Usage:
+  python3 airtight_check.py                       # run exit/udp/ipv6/dns/dot
+  python3 airtight_check.py --home CN             # the country you are really in (default CN)
   sudo python3 airtight_check.py --kill-cmd "pkill -9 mihomo"
-  python3 airtight_check.py --expect-exit 203.0.113.50   # 链式：出口必须是落地 IP
-  python3 airtight_check.py --json                # 机器可读输出
+  python3 airtight_check.py --expect-exit 203.0.113.50   # chain: the exit must be the landing IP
+  python3 airtight_check.py --json                # machine-readable output
 
-链式代理提示：在拓扑 profile 中设置 [check] probe_via = "ai"，检测请求就会走该服务组，
-验证的就是落地链路的真实出口。
-退出码：存在 FAIL 时为 1。
+Chain proxies: set [check] probe_via = "ai" in the topology profile so these requests go
+through that service group, and you test the landing path's real exit.
+Exit code is 1 when any check FAILs. Output is English by default and Chinese when
+AIRTIGHT_LANG=zh or the system language is Chinese.
 """
 from __future__ import annotations
 
@@ -44,6 +45,26 @@ GEO = "https://ipinfo.io/{ip}/json"
 STUN_SERVERS = [("stun.cloudflare.com", 3478), ("stun.l.google.com", 19302)]
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
+
+
+def _is_zh() -> bool:
+    v = (os.environ.get("AIRTIGHT_LANG") or os.environ.get("LC_ALL")
+         or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "")
+    if not v and sys.platform == "win32":
+        try:
+            import ctypes
+            return (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x04  # LANG_CHINESE
+        except Exception:
+            return False
+    return v.lower().startswith("zh")
+
+
+ZH = _is_zh()
+
+
+def T(en: str, zh: str) -> str:
+    """English by default, Chinese when AIRTIGHT_LANG or the system language is Chinese."""
+    return zh if ZH else en
 results: list[dict] = []
 
 
@@ -81,17 +102,21 @@ def check_exit(rounds: int, expect: list[str]) -> str | None:
         ips = [ip for ip in ex.map(try_get, urls) if ip]
     uniq = sorted(set(ips))
     if not uniq:
-        record("exit", FAIL, "无法获取任何出口 IP（网络不通？）")
+        record("exit", FAIL, T("No exit IP at all (is the network down?)", "无法获取任何出口 IP（网络不通？）"))
         return None
     if expect and any(ip not in expect for ip in uniq):
-        record("exit", FAIL, f"出口不是预期的落地 IP：实际 {', '.join(uniq)}，预期 {', '.join(expect)}"
-                             "（落地失效后回落到了前置？或探针未走落地组）")
+        record("exit", FAIL, T(f"Exit is not the expected landing IP: got {', '.join(uniq)}, expected {', '.join(expect)} "
+                               "(did the landing fail and traffic fall back to the front, or is the probe not routed through the landing group?)",
+                               f"出口不是预期的落地 IP：实际 {', '.join(uniq)}，预期 {', '.join(expect)}"
+                               "（落地失效后回落到了前置？或探针未走落地组）"))
     elif len(uniq) == 1:
-        tail = "（= 预期落地）" if expect else ""
-        record("exit", PASS, f"{len(ips)}/{rounds} 次请求，出口唯一：{uniq[0]}{tail}")
+        tail = T(" (= expected landing)", "（= 预期落地）") if expect else ""
+        record("exit", PASS, T(f"{len(ips)}/{rounds} requests, one exit: {uniq[0]}{tail}", f"{len(ips)}/{rounds} 次请求，出口唯一：{uniq[0]}{tail}"))
     else:
-        record("exit", FAIL, f"出口不一致，出现 {len(uniq)} 个 IP：{', '.join(uniq)}"
-                             "（检查是否使用了 url-test / load-balance 且未固定节点）")
+        record("exit", FAIL, T(f"Exit IP changes: {len(uniq)} different IPs: {', '.join(uniq)} "
+                               "(check for url-test / load-balance groups without a pinned node)",
+                               f"出口不一致，出现 {len(uniq)} 个 IP：{', '.join(uniq)}"
+                               "（检查是否使用了 url-test / load-balance 且未固定节点）"))
     return uniq[0]
 
 
@@ -126,28 +151,30 @@ def stun_mapped(host: str, port: int, timeout: float = 4.0) -> str | None:
 def check_udp(tcp_exit: str | None) -> None:
     udp_ips = sorted({ip for ip in (stun_mapped(h, p) for h, p in STUN_SERVERS) if ip})
     if not udp_ips:
-        record("udp", PASS, "UDP 无出口（被封锁或不可用）——不会从别处泄漏")
+        record("udp", PASS, T("No UDP exit (blocked or unavailable), so UDP cannot leak elsewhere", "UDP 无出口（被封锁或不可用）——不会从别处泄漏"))
         return
     if tcp_exit and udp_ips == [tcp_exit]:
-        record("udp", PASS, f"UDP 出口 {udp_ips[0]}，与 TCP 一致")
+        record("udp", PASS, T(f"UDP exit {udp_ips[0]}, same as TCP", f"UDP 出口 {udp_ips[0]}，与 TCP 一致"))
     else:
-        record("udp", FAIL, f"UDP 出口 {', '.join(udp_ips)} ≠ TCP 出口 {tcp_exit}："
-                            "UDP（QUIC/WebRTC）走了别的出口。落地不支持 UDP 时请封锁该服务的 UDP")
+        record("udp", FAIL, T(f"UDP exit {', '.join(udp_ips)} ≠ TCP exit {tcp_exit}: "
+                              "UDP (QUIC/WebRTC) leaves somewhere else. If the landing can't carry UDP, block UDP for that service",
+                              f"UDP 出口 {', '.join(udp_ips)} ≠ TCP 出口 {tcp_exit}："
+                              "UDP（QUIC/WebRTC）走了别的出口。落地不支持 UDP 时请封锁该服务的 UDP"))
 
 
 def check_ipv6(v4: str | None, home: str) -> None:
     v6 = next((ip for ip in (try_get(u, 5) for u in IP_V6) if ip and ":" in ip), None)
     if not v6:
-        record("ipv6", PASS, "无 IPv6 出口")
+        record("ipv6", PASS, T("No IPv6 exit", "无 IPv6 出口"))
         return
     c6 = country_of(v6)
     c4 = country_of(v4) if v4 else None
     if c6 and c6 == home and c4 != home:
-        record("ipv6", FAIL, f"IPv6 直连泄漏：{v6}（{c6}），IPv4 出口在 {c4}")
+        record("ipv6", FAIL, T(f"IPv6 leaks directly: {v6} ({c6}), while the IPv4 exit is in {c4}", f"IPv6 直连泄漏：{v6}（{c6}），IPv4 出口在 {c4}"))
     elif c4 and c6 and c4 != c6:
-        record("ipv6", WARN, f"IPv4（{c4}）与 IPv6（{c6}）出口国家不一致：{v6}")
+        record("ipv6", WARN, T(f"IPv4 ({c4}) and IPv6 ({c6}) exits are in different countries: {v6}", f"IPv4（{c4}）与 IPv6（{c6}）出口国家不一致：{v6}"))
     else:
-        record("ipv6", PASS, f"IPv6 出口 {v6}（{c6 or '?'}），与 IPv4 一致")
+        record("ipv6", PASS, T(f"IPv6 exit {v6} ({c6 or '?'}), consistent with IPv4", f"IPv6 出口 {v6}（{c6 or '?'}），与 IPv4 一致"))
 
 
 def _probe_host(host: str) -> None:
@@ -165,7 +192,7 @@ def _probe_host(host: str) -> None:
 def check_dns(v4: str | None, home: str) -> None:
     test_id = try_get("https://bash.ws/id")
     if not test_id or not test_id.isdigit():
-        record("dns", SKIP, "bash.ws 不可用，跳过（可手动访问 https://browserleaks.com/dns ）")
+        record("dns", SKIP, T("bash.ws unavailable, skipped (check by hand at https://browserleaks.com/dns )", "bash.ws 不可用，跳过（可手动访问 https://browserleaks.com/dns ）"))
         return
     hosts = [f"{i}.{test_id}.bash.ws" for i in range(1, 11)]
     with cf.ThreadPoolExecutor(max_workers=10) as ex:
@@ -178,15 +205,15 @@ def check_dns(v4: str | None, home: str) -> None:
         entries = []
     servers = [e for e in entries if e.get("type") == "dns"]
     if not servers:
-        record("dns", SKIP, "未观测到解析器（可能被缓存），请稍后重试")
+        record("dns", SKIP, T("No resolver seen (possibly cached); try again later", "未观测到解析器（可能被缓存），请稍后重试"))
         return
     desc = "; ".join(f"{s.get('ip')} {s.get('country_name', '')} {s.get('asn', '')}".strip() for s in servers)
     exit_country = country_of(v4) if v4 else None
     leaked = [s for s in servers if (s.get("country_name") or "") and _is_home(s, home)]
     if leaked and exit_country != home:
-        record("dns", FAIL, f"DNS 泄漏：解析器位于本地（{home}）→ {desc}")
+        record("dns", FAIL, T(f"DNS leak: a resolver is in your home country ({home}) → {desc}", f"DNS 泄漏：解析器位于本地（{home}）→ {desc}"))
     else:
-        record("dns", PASS, f"解析器：{desc}")
+        record("dns", PASS, T(f"Resolvers: {desc}", f"解析器：{desc}"))
 
 
 def _is_home(server: dict, home: str) -> bool:
@@ -205,42 +232,42 @@ def check_dot() -> None:
         except Exception:
             pass
     if open_targets:
-        record("dot", WARN, f"DoT 可达：{', '.join(open_targets)}（系统/浏览器可能绕过 TUN DNS）")
+        record("dot", WARN, T(f"DoT reachable: {', '.join(open_targets)} (the system or browser may bypass the TUN DNS)", f"DoT 可达：{', '.join(open_targets)}（系统/浏览器可能绕过 TUN DNS）"))
     else:
-        record("dot", PASS, "DoT(853) 已被阻断")
+        record("dot", PASS, T("DoT (853) is blocked", "DoT(853) 已被阻断"))
 
 
 def check_kill(cmd: str, wait: float) -> None:
-    print(f"→ 执行：{cmd}")
+    print(T(f"→ running: {cmd}", f"→ 执行：{cmd}"))
     subprocess.run(cmd, shell=True, check=False)  # noqa: S602 (user-supplied, intentional)
     time.sleep(wait)
     leaks = []
     ip = next((x for x in (try_get(u, 5) for u in IP_V4[:2]) if x), None)
     if ip:
-        leaks.append(f"HTTP 仍可出网，出口 {ip}")
+        leaks.append(T(f"HTTP still gets out, exit {ip}", f"HTTP 仍可出网，出口 {ip}"))
     for target in (("1.1.1.1", 443), ("223.5.5.5", 443)):
         try:
             socket.create_connection(target, timeout=4).close()
             if target[0] != "223.5.5.5":  # 223.5.5.5 属于引导 DNS 白名单，允许
-                leaks.append(f"TCP 直连 {target[0]}:{target[1]} 成功")
+                leaks.append(T(f"direct TCP to {target[0]}:{target[1]} succeeded", f"TCP 直连 {target[0]}:{target[1]} 成功"))
         except OSError:
             pass
     if leaks:
-        record("kill", FAIL, "进程被杀后仍有出站：" + "；".join(leaks))
+        record("kill", FAIL, T("Traffic still gets out after the proxy is killed: ", "进程被杀后仍有出站：") + T("; ", "；").join(leaks))
     else:
-        record("kill", PASS, "代理进程被杀后所有出站均失败（kill switch 生效）")
-    print("→ 检测完毕，请重新启动代理客户端。")
+        record("kill", PASS, T("Every outbound attempt failed after the proxy was killed (the kill switch works)", "代理进程被杀后所有出站均失败（kill switch 生效）"))
+    print(T("→ done. Start your proxy client again.", "→ 检测完毕，请重新启动代理客户端。"))
 
 
 # ---------------------------------------------------------------- main
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Airtight 泄漏检测")
-    ap.add_argument("--home", default="CN", help="你的真实所在国家代码，默认 CN")
-    ap.add_argument("--rounds", type=int, default=12, help="出口一致性请求次数")
-    ap.add_argument("--kill-cmd", help='杀掉代理进程的命令，例如 "pkill -9 mihomo"')
+    ap = argparse.ArgumentParser(description=T("Airtight leak check", "Airtight 泄漏检测"))
+    ap.add_argument("--home", default="CN", help=T("country code where you really are (default CN)", "你的真实所在国家代码，默认 CN"))
+    ap.add_argument("--rounds", type=int, default=12, help=T("number of requests for the exit consistency check", "出口一致性请求次数"))
+    ap.add_argument("--kill-cmd", help=T('command that kills the proxy, for example "pkill -9 mihomo"', '杀掉代理进程的命令，例如 "pkill -9 mihomo"'))
     ap.add_argument("--kill-wait", type=float, default=3.0)
     ap.add_argument("--expect-exit", action="append", default=[], metavar="IP",
-                    help="预期出口 IP（链式代理的落地 IP），可重复")
+                    help=T("expected exit IP (the landing IP of a chain); repeatable", "预期出口 IP（链式代理的落地 IP），可重复"))
     ap.add_argument("--only", nargs="*", choices=["exit", "udp", "ipv6", "dns", "dot"])
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
@@ -257,7 +284,7 @@ def main() -> int:
         check_dot()
     if a.kill_cmd:
         check_kill(a.kill_cmd, a.kill_wait)
-    record("webrtc", SKIP, "需浏览器检测：https://browserleaks.com/webrtc（公网 IP 只应出现代理出口）")
+    record("webrtc", SKIP, T("Needs a browser: https://browserleaks.com/webrtc (the only public IP should be your proxy exit)", "需浏览器检测：https://browserleaks.com/webrtc（公网 IP 只应出现代理出口）"))
 
     if a.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))

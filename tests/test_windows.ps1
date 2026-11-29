@@ -1,4 +1,4 @@
-# Windows kill switch：语法解析 + 节点识别 + 区间计算 单元测试
+﻿# Windows kill switch：语法解析 + 节点识别 + 区间计算 单元测试
 $ErrorActionPreference = 'Stop'
 $path = Join-Path $PSScriptRoot '..\killswitch\windows\airtight.ps1'
 $tokens = $null; $errs = $null
@@ -24,3 +24,6 @@ Assert-Eq 'cmdline-dir'  @($a.Dir)  @('C:\Users\a b\AppData\Roaming\io.github.cl
 Assert-Eq 'cmdline-file' @($a.File) @('C:\Users\a b\AppData\Roaming\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml')
 $b = Split-CoreCommandLine 'mihomo.exe -d C:\mihomo -f config.yaml'
 Assert-Eq 'cmdline-rel'  @($b.File) @('C:\mihomo\config.yaml')
+$script:Zh = $false; Assert-Eq 'lang-en' @(L 'Status: on' '状态：已启用') @('Status: on')
+$script:Zh = $true;  Assert-Eq 'lang-zh' @(L 'Status: on' '状态：已启用') @('状态：已启用')
+$script:Zh = $false

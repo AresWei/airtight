@@ -82,6 +82,8 @@ WantedBy=multi-user.target
 
 ## Everyday commands
 
+Messages are in English. For Chinese, use a `zh_*` locale or run `sudo AIRTIGHT_LANG=zh ./airtight.sh …`.
+
 | Situation | Command |
 |---|---|
 | Provider changed node IPs | `sudo ./airtight.sh refresh` |

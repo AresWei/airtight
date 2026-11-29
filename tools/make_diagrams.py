@@ -142,7 +142,7 @@ L = {
             ("本机回环与 TUN 虚拟网卡", "allow", ["oifname lo / TUN", "pass on utun", "规则只加在物理网卡上"]),
             ("入站连接的回包", "allow", ["ct direction reply", "pass in keep state", "防火墙默认有状态"]),
             ("局域网设备：打印机、NAS、投屏", "allow", ["@lan4 / @lan6", "<airtight_lan>", "不在阻止范围内"]),
-            ("发往局域网的 DNS（53、853）", "block", ["先于局域网放行丢弃", "block … port {53 853}", "阻止局域网 DNS（TCP/UDP）"]),
+            ("发往局域网的 DNS（53、853）", "block", ["先于局域网放行丢弃", "block … port {53 853}", "Block LAN DNS (TCP/UDP)"]),
             ("第一跳代理节点", "allow", ["@nodes4 / @nodes6", "<airtight_nodes>", "不在阻止范围内"]),
             ("引导用 DNS 服务器", "allow", ["tcp 53/443、udp 53", "tcp/udp 53、443", "不在阻止范围内"]),
             ("链式代理的落地节点", "block", ["永不进入 @nodes", "永不进入 <airtight_nodes>", "永不放行"]),

@@ -83,6 +83,8 @@ Airtight generates mihomo configs, which v2rayN can't load. To combine them:
 
 ## Everyday commands
 
+Messages are in English, or in Chinese when the Windows display language is Chinese. To force Chinese, run `$env:AIRTIGHT_LANG='zh'` first.
+
 | Situation | Command |
 |---|---|
 | Provider changed node IPs and the proxy won't connect | `.\airtight.ps1 Refresh` |

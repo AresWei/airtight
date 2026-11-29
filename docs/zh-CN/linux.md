@@ -82,6 +82,8 @@ WantedBy=multi-user.target
 
 ## 日常操作
 
+系统语言为中文（`zh_*` 区域设置）时提示自动显示中文；否则可执行 `sudo AIRTIGHT_LANG=zh ./airtight.sh …`。
+
 | 场景 | 命令 |
 |---|---|
 | 机场更新了节点 IP | `sudo ./airtight.sh refresh` |

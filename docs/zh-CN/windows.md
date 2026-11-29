@@ -83,6 +83,8 @@ Airtight 生成的是 mihomo 配置，v2rayN 不能直接使用。可以这样�
 
 ## 日常操作
 
+Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$env:AIRTIGHT_LANG='zh'` 强制中文。
+
 | 场景 | 命令 |
 |---|---|
 | 机场更新了节点 IP，代理连不上 | `.\airtight.ps1 Refresh` |

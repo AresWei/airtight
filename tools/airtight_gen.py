@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import re
 import sys
 import tomllib
@@ -51,7 +52,29 @@ PROBE_DOMAINS = ["api.ipify.org", "api6.ipify.org", "api64.ipify.org", "ipv4.ica
 DOH_BLOCK = ["dns.google", "cloudflare-dns.com", "doh.opendns.com", "dns.quad9.net", "dns.nextdns.io",
              "dns.adguard-dns.com", "doh.dns.sb", "dns.alidns.com", "doh.pub", "doh.360.cn"]
 
-UDP_CAPABLE_HINT = "socks5/http 落地通常不转发 UDP；如落地支持请显式写 udp = true"
+def _is_zh() -> bool:
+    v = (os.environ.get("AIRTIGHT_LANG") or os.environ.get("LC_ALL")
+         or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "")
+    if not v and sys.platform == "win32":
+        try:
+            import ctypes
+            return (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x04  # LANG_CHINESE
+        except Exception:
+            return False
+    return v.lower().startswith("zh")
+
+
+ZH = _is_zh()
+
+
+def T(en: str, zh: str) -> str:
+    """Messages: English by default, Chinese when AIRTIGHT_LANG or the system language is Chinese.
+    Generated config files are not affected, so the outputs stay the same everywhere."""
+    return zh if ZH else en
+
+
+UDP_CAPABLE_HINT = T("socks5/http landings usually don't carry UDP; if yours does, set udp = true",
+                     "socks5/http 落地通常不转发 UDP；如落地支持请显式写 udp = true")
 
 BASE = """\
 # ==============================================================================
@@ -204,15 +227,15 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     front_source = front.get("source", "airport")
     strategy = front.get("strategy", "url-test")
     if strategy not in ("url-test", "select", "fallback"):
-        raise ProfileError(f"front.strategy 只能是 url-test / select / fallback，而不是 {strategy}")
+        raise ProfileError(T(f"front.strategy must be url-test, select or fallback, not {strategy}", f"front.strategy 只能是 url-test / select / fallback，而不是 {strategy}"))
 
     front_nodes = front.get("nodes", [])
     landings = profile.get("landing", [])
     names = [n["name"] for n in front_nodes] + [l["name"] for l in landings]
     if len(names) != len(set(names)):
-        raise ProfileError("节点名称重复")
+        raise ProfileError(T("Duplicate node names", "节点名称重复"))
     if front_source == "nodes" and not front_nodes:
-        raise ProfileError("front.source = \"nodes\" 时需要提供 [[front.nodes]]")
+        raise ProfileError(T("front.source = \"nodes\" needs [[front.nodes]]", "front.source = \"nodes\" 时需要提供 [[front.nodes]]"))
     landing_by_name = {l["name"]: l for l in landings}
 
     # --- 落地节点：via → dialer-proxy
@@ -221,10 +244,12 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         proxies.append({k: v for k, v in n.items()})
     for l in landings:
         if "server" not in l:
-            raise ProfileError(f"落地 {l['name']} 缺少 server")
+            raise ProfileError(T(f"Landing {l['name']} has no server", f"落地 {l['name']} 缺少 server"))
         if not is_ip(str(l["server"])):
-            warnings.append(f"落地 {l['name']} 的 server 是域名（{l['server']}）：解析会经过本地 DNS，"
-                            "暴露你在连接该落地；建议改写为 IP")
+            warnings.append(T(f"Landing {l['name']} uses a domain ({l['server']}): resolving it goes through local DNS "
+                              "and shows that you connect to this landing; use an IP instead",
+                              f"落地 {l['name']} 的 server 是域名（{l['server']}）：解析会经过本地 DNS，"
+                              "暴露你在连接该落地；建议改写为 IP"))
         via = l.get("via", "front")
         p = {k: v for k, v in l.items() if k != "via"}
         if via == "front":
@@ -232,13 +257,13 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         elif via == "fixed":
             p["dialer-proxy"] = FIXED
         elif via == "none":
-            warnings.append(f"落地 {l['name']} via = \"none\"：它将作为第一跳直连，kill switch 会放行它")
+            warnings.append(T(f"Landing {l['name']} has via = \"none\": it becomes a first hop that connects directly, and the kill switch will allow it", f"落地 {l['name']} via = \"none\"：它将作为第一跳直连，kill switch 会放行它"))
         elif via in names:
             if via == l["name"]:
-                raise ProfileError(f"落地 {l['name']} 不能 via 自己")
+                raise ProfileError(T(f"Landing {l['name']} cannot go via itself", f"落地 {l['name']} 不能 via 自己"))
             p["dialer-proxy"] = via
         else:
-            raise ProfileError(f"落地 {l['name']} 的 via = {via!r} 不存在")
+            raise ProfileError(T(f"Landing {l['name']}: via = {via!r} does not exist", f"落地 {l['name']} 的 via = {via!r} 不存在"))
         proxies.append(p)
     _check_cycles(landings)
 
@@ -252,7 +277,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     elif front_source == "nodes":
         pool = {"proxies": [n["name"] for n in front_nodes]}
     else:
-        raise ProfileError("front.source 只能是 airport 或 nodes")
+        raise ProfileError(T("front.source must be airport or nodes", "front.source 只能是 airport 或 nodes"))
 
     front_group = {"name": FRONT, "type": strategy, **pool}
     if strategy in ("url-test", "fallback"):
@@ -286,14 +311,14 @@ def compile_profile(profile: dict, strict: bool) -> dict:
             elif t in [n["name"] for n in front_nodes]:
                 out.append(t)
             else:
-                raise ProfileError(f"服务 {svc} 指向不存在的目标 {t!r}")
+                raise ProfileError(T(f"Service {svc} points at a target that does not exist: {t!r}", f"服务 {svc} 指向不存在的目标 {t!r}"))
         gtype = "fallback" if len(out) > 1 else "select"
         return out, gtype, need_udp_block
 
     all_services = {k: (SERVICES[k][0], SERVICES[k][1]) for k in SERVICES if k in services}
     unknown = [k for k in services if k not in SERVICES]
     if unknown:
-        raise ProfileError(f"未知服务：{', '.join(unknown)}（可用：{', '.join(SERVICES)}；或使用 custom_services）")
+        raise ProfileError(T(f"Unknown service: {', '.join(unknown)} (available: {', '.join(SERVICES)}; or use custom_services)", f"未知服务：{', '.join(unknown)}（可用：{', '.join(SERVICES)}；或使用 custom_services）"))
     for key, spec in custom.items():
         all_services[key] = (spec.get("name", key), spec["rules"])
         services[key] = spec["via"]
@@ -306,7 +331,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         g = {"name": gname, "type": gtype, "proxies": members}
         if gtype == "fallback":
             g.update({"url": TEST_URL, "interval": 120, "lazy": False})
-            warnings.append(f"服务 {key} 配置了多个落地，作为同地区备份使用；不同地区会导致出口国家变化")
+            warnings.append(T(f"Service {key} has several landings; they are used as same-region backups, and mixing regions changes the exit country", f"服务 {key} 配置了多个落地，作为同地区备份使用；不同地区会导致出口国家变化"))
         groups.append(g)
         resolved.append({"key": key, "name": gname, "members": members, "type": gtype, "udp_block": udp_block})
         if udp_block:
@@ -316,13 +341,15 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         rules_services += [f"{m},{gname}" for m in matchers]
 
     if udp_blocked:
-        warnings.append(f"服务 {', '.join(udp_blocked)} 的落地未声明 udp = true，已封锁其 UDP，"
-                        "防止 UDP 绕开落地从前置出网。" + UDP_CAPABLE_HINT)
+        warnings.append(T(f"The landing of {', '.join(udp_blocked)} doesn't declare udp = true, so UDP is blocked for it "
+                          "to stop UDP from skipping the landing and leaving from the front. ",
+                          f"服务 {', '.join(udp_blocked)} 的落地未声明 udp = true，已封锁其 UDP，"
+                          "防止 UDP 绕开落地从前置出网。") + UDP_CAPABLE_HINT)
     d_members, _, d_udp = resolve_target("default", default_target)
     groups.append({"name": DEFAULT, "type": "select",
                    "proxies": d_members + [x for x in (FIXED, FRONT) if x not in d_members]})
     if d_udp:
-        warnings.append("默认出口是不支持 UDP 的落地：全局 UDP 将被封锁")
+        warnings.append(T("The default exit is a landing without UDP: all UDP will be blocked", "默认出口是不支持 UDP 的落地：全局 UDP 将被封锁"))
 
     # --- 规则
     rules = ["DST-PORT,853,REJECT"] + [f"DOMAIN-SUFFIX,{d},REJECT" for d in DOH_BLOCK]
@@ -330,7 +357,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     probe = profile.get("check", {}).get("probe_via")
     if probe:
         if probe not in all_services:
-            raise ProfileError(f"check.probe_via = {probe!r} 不是已启用的服务")
+            raise ProfileError(T(f"check.probe_via = {probe!r} is not an enabled service", f"check.probe_via = {probe!r} 不是已启用的服务"))
         pname = all_services[probe][0]
         rules += [f"DOMAIN,{d},{pname}" for d in PROBE_DOMAINS]
     rules += udp_rejects + rules_services
@@ -340,7 +367,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     rules.append(f"MATCH,{DEFAULT}")
 
     if strict and warnings:
-        raise ProfileError("strict 模式：\n  - " + "\n  - ".join(warnings))
+        raise ProfileError(T("strict mode:", "strict 模式：") + "\n  - " + "\n  - ".join(warnings))
 
     body = {}
     if proxies:
@@ -462,7 +489,7 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
     sr = model["sr"]
     dns_mode = sr.get("dns", "strict")
     if dns_mode not in SR_DNS:
-        raise ProfileError('shadowrocket.dns 只能是 "strict" 或 "balanced"')
+        raise ProfileError(T('shadowrocket.dns must be "strict" or "balanced"', 'shadowrocket.dns 只能是 "strict" 或 "balanced"'))
     dns, fallback = SR_DNS[dns_mode]
     bypass_system = "true" if sr.get("bypass_system", False) else "false"
 
@@ -539,7 +566,7 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
         else:
             for r in model["custom"][svc["key"]]["rules"]:
                 if r.split(",")[0].upper() in ("GEOSITE",):
-                    notes.append(f"Shadowrocket 不支持 GEOSITE，已跳过自定义规则：{r}")
+                    notes.append(T(f"Shadowrocket has no GEOSITE; skipped custom rule: {r}", f"Shadowrocket 不支持 GEOSITE，已跳过自定义规则：{r}"))
                     continue
                 lines.append(f"{r},{svc['name']}")
     lines += ["# 5) 国内直连（仅按域名，不触发本地解析）", f"RULE-SET,{SR_CN},DIRECT",
@@ -549,15 +576,20 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
 
     # 手动步骤：Shadowrocket 的节点与代理链只能在 App 内设置
     steps = []
+    steps_en = []
     for l in model["landings"]:
         via = {"front": FRONT, "fixed": FIXED}.get(l["via"], l["via"])
         step = f"添加 {l['type']} 节点 {l['server']}，备注名必须为「{l['name']}」"
+        step_en = f"add a {l['type']} server {l['server']} with the remark \"{l['name']}\""
         if l["via"] != "none":
             step += f"；点 ⓘ →「代理通过」选择「{via}」"
+            step_en += f"; tap ⓘ → Proxy Pass → choose \"{via}\""
         steps.append(step)
+        steps_en.append(step_en)
     if model["front_source"] == "nodes":
         for n in model["front_nodes"]:
             steps.insert(0, f"添加中转节点，备注名必须为「{n}」")
+            steps_en.insert(0, f"add your relay server with the remark \"{n}\"")
     if True:  # 每种拓扑都需要「全局路由 → 配置」
         lines += ["# ------------------------------------------------------------------------------",
                   "# 导入后必须在 App 内完成："]
@@ -565,11 +597,14 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
         lines += [f"#   {len(steps) + 1}. 首页 → 全局路由：选「配置」（选「代理」时本配置的规则全部不生效）",
                   "#   * 节点备注名与上面完全一致，否则对应的组会失效",
                   "#   * 设置 → 隧道 → 按需求连接：开启（iOS 没有系统级 kill switch，这是最接近的保障）"]
-        notes += [f"App 内操作 {i}：{s}" for i, s in enumerate(steps, 1)]
-    notes.append("首页 → 全局路由：选「配置」，否则配置里的规则全部不生效")
-    notes.append("iOS 没有系统级 kill switch：请开启「设置 → 按需求连接」，并用网页检测页验证")
+        notes += [T(f"In the app, step {i}: {e}", f"App 内操作 {i}：{z}") for i, (e, z) in enumerate(zip(steps_en, steps), 1)]
+    notes.append(T("Home → Global Routing: choose Config, or none of the rules in this config apply",
+                   "首页 → 全局路由：选「配置」，否则配置里的规则全部不生效"))
+    notes.append(T("iOS has no system-level kill switch: turn on Settings → On Demand and verify with the web checker",
+                   "iOS 没有系统级 kill switch：请开启「设置 → 按需求连接」，并用网页检测页验证"))
     if dns_mode == "strict":
-        notes.append("DNS 为 strict 模式：全部查询走海外 DoH；国内网站若变慢，可在 profile 中设置 [shadowrocket] dns = \"balanced\"")
+        notes.append(T("DNS is in strict mode: every query goes to overseas DoH. If Chinese sites get slow, set [shadowrocket] dns = \"balanced\" in the profile",
+                       "DNS 为 strict 模式：全部查询走海外 DoH；国内网站若变慢，可在 profile 中设置 [shadowrocket] dns = \"balanced\""))
     return "\n".join(lines) + "\n", notes
 
 
@@ -579,19 +614,21 @@ def _check_cycles(landings: list[dict]) -> None:
         seen, cur = set(), start
         while cur in via:
             if cur in seen:
-                raise ProfileError(f"链路成环：{start}")
+                raise ProfileError(T(f"The chain loops back on itself: {start}", f"链路成环：{start}"))
             seen.add(cur)
             cur = via[cur]
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Airtight 拓扑生成器")
-    ap.add_argument("profile", nargs="?", help="TOML 拓扑描述文件")
-    ap.add_argument("-o", "--output", help="输出文件（默认打印到标准输出）")
-    ap.add_argument("--strict", action="store_true", help="把警告视为错误")
+    ap = argparse.ArgumentParser(description=T("Airtight topology generator", "Airtight 拓扑生成器"))
+    ap.add_argument("profile", nargs="?", help=T("TOML topology profile", "TOML 拓扑描述文件"))
+    ap.add_argument("-o", "--output", help=T("output file (default: standard output)", "输出文件（默认打印到标准输出）"))
+    ap.add_argument("--strict", action="store_true", help=T("treat warnings as errors", "把警告视为错误"))
     ap.add_argument("-t", "--target", default="mihomo", choices=["mihomo", "mihomo-js", "shadowrocket"],
-                    help="mihomo = YAML（Clash Verge Rev / Clash Party / FlClash 导入）；"
-                         "mihomo-js = 覆写脚本（FlClash / Verge 全局扩展脚本）；shadowrocket = 小火箭 .conf")
+                    help=T("mihomo = YAML (import into Clash Verge Rev / Clash Party / FlClash); "
+                           "mihomo-js = override script (FlClash / Verge global extend script); shadowrocket = .conf",
+                           "mihomo = YAML（Clash Verge Rev / Clash Party / FlClash 导入）；"
+                           "mihomo-js = 覆写脚本（FlClash / Verge 全局扩展脚本）；shadowrocket = 小火箭 .conf"))
     ap.add_argument("--list-services", action="store_true")
     a = ap.parse_args()
 
@@ -600,7 +637,7 @@ def main() -> int:
             print(f"{k:<10} {name:<10} {', '.join(m)}")
         return 0
     if not a.profile:
-        ap.error("需要 profile 文件")
+        ap.error(T("a profile file is required", "需要 profile 文件"))
 
     path = Path(a.profile)
     try:
@@ -615,15 +652,15 @@ def main() -> int:
         else:
             text, notes = render_shadowrocket(model, path.as_posix())
     except (ProfileError, tomllib.TOMLDecodeError, KeyError) as e:
-        print(f"airtight-gen: 错误：{e}", file=sys.stderr)
+        print(T(f"airtight-gen: error: {e}", f"airtight-gen: 错误：{e}"), file=sys.stderr)
         return 2
     for w in warnings:
-        print(f"airtight-gen: 警告：{w}", file=sys.stderr)
+        print(T(f"airtight-gen: warning: {w}", f"airtight-gen: 警告：{w}"), file=sys.stderr)
     for n in notes:
-        print(f"airtight-gen: 提示：{n}", file=sys.stderr)
+        print(T(f"airtight-gen: note: {n}", f"airtight-gen: 提示：{n}"), file=sys.stderr)
     if a.output:
         Path(a.output).write_text(text, encoding="utf-8")
-        print(f"airtight-gen: 已生成 {a.output}", file=sys.stderr)
+        print(T(f"airtight-gen: wrote {a.output}", f"airtight-gen: 已生成 {a.output}"), file=sys.stderr)
     else:
         sys.stdout.write(text)
     return 0

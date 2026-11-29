@@ -197,6 +197,7 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试�
 - **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
 - **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。
 - **WebRTC** 需在浏览器侧限制（如 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
+- **提示信息的语言**：kill switch、检测脚本和生成器默认输出英文；系统语言为中文，或设置 `AIRTIGHT_LANG=zh` 时输出中文（sudo 下写成 `sudo AIRTIGHT_LANG=zh ./airtight.sh …`；PowerShell 中先执行 `$env:AIRTIGHT_LANG='zh'`）。生成的配置文件不受影响。
 - **这不是匿名工具**。Airtight 解决的是技术性泄漏；时区、语言、浏览器指纹、账号关联不在范围内。
 - 本项目仅用于网络技术研究与个人隐私保护，请遵守所在地法律法规。
 

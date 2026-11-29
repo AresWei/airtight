@@ -71,6 +71,8 @@ Check the rules at any time with `sudo ./killswitch/macos/airtight.sh status`, o
 
 ## Everyday commands
 
+Messages are in English. For Chinese, use a `zh_*` locale or run `sudo AIRTIGHT_LANG=zh ./airtight.sh …`.
+
 | Situation | Command |
 |---|---|
 | Provider changed node IPs | `sudo ./airtight.sh refresh` |

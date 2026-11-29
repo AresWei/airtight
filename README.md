@@ -166,6 +166,7 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # test the
 - **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode.
 - **Don't point system DNS at your router.** Those queries bypass the TUN and will be blocked. `doctor` detects this and shows the fix.
 - **iOS has no system-level kill switch.** See the [iPhone guide](docs/ios.md) for what Airtight does instead.
+- **Messages are in English** for the kill switch, the checker and the generator. They switch to Chinese when the system language is Chinese or `AIRTIGHT_LANG=zh` is set (with sudo: `sudo AIRTIGHT_LANG=zh ./airtight.sh …`; in PowerShell: `$env:AIRTIGHT_LANG='zh'`). Generated config files are the same either way.
 - **This is not an anonymity tool.** Airtight fixes technical leaks. Time zone, language, browser fingerprinting and account linking are out of scope.
 - For network research and personal privacy. Follow the laws where you live.
 

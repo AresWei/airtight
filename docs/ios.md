@@ -25,12 +25,12 @@ python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf
 
 Shadowrocket sets proxy chains in the app, not in the config file. The generator writes the exact steps at the end of the `.conf` file, for example:
 
-1. Add the landing node (for example a residential socks5) with **+** on the **Home** tab. **Its remark must match the name in the config**, such as `🏠 Landing-US`.
-2. Tap the ⓘ next to the node to open **Edit Server**, scroll down to **Proxy Pass**, choose `🛫 Front` under **Proxy Group**, then tap **Save**.
+1. Add the landing node (for example a residential socks5) with **+** on the **Home** tab. **Its remark must match the name in the config** exactly. The presets use `🏠 落地-US` ("Landing-US"); the generator prints the exact names when it writes your `.conf`.
+2. Tap the ⓘ next to the node to open **Edit Server**, scroll down to **Proxy Pass**, choose the front group `🛫 前置节点` ("Front") under **Proxy Group**, then tap **Save**.
 3. On the Home tab, set **Global Routing** to **Config**. With **Proxy**, every rule in the config is ignored, including the landing routes and leak protections.
 
 <p align="center"><img src="images/en/shadowrocket-chain-en.png" width="640" alt="Shadowrocket Edit Server and Proxy Pass screens with the four chain steps marked"></p>
-<p align="center"><sub><b>Proxy chain in Shadowrocket.</b> Left: Edit Server for your landing node. Right: the Proxy Pass list, where proxy groups from the config in use appear at the top (the groups shown are from the author's own config; with an Airtight config you will see 🛫 Front). Subscription names and usage are blurred.</sub></p>
+<p align="center"><sub><b>Proxy chain in Shadowrocket.</b> Left: Edit Server for your landing node. Right: the Proxy Pass list, where proxy groups from the config in use appear at the top (the groups shown are from the author's own config; with an Airtight config you will see 🛫 前置节点, the front group). Subscription names and usage are blurred.</sub></p>
 
 If the remark doesn't match, the service group can't find the node and falls back to `REJECT`: you lose access, but nothing leaks.
 
