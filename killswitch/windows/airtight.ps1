@@ -36,11 +36,33 @@ $ArgsFile  = Join-Path $StateDir 'windows.args.json'
 
 $Lan4 = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255/32')
 
-function Get-Servers([string[]]$Files) {
+# 解析 proxies 列表，区分第一跳与落地（带 dialer-proxy 的节点）
+# 落地只能经由链路访问，绝不放行直连 —— 否则配置失误会把真实 IP 暴露给落地服务商
+function Get-Servers([string[]]$Files, [ValidateSet('First', 'Landing')][string]$Mode = 'First') {
+  $serverRe = '[\s{,]server:\s*["'']?([^"'',}\s]+)'
   foreach ($f in $Files) {
     if (-not (Test-Path $f)) { throw "无法读取配置：$f" }
-    Select-String -Path $f -Pattern '(?:^|[\s,{])server:\s*["'']?([^"'',}\s]+)' -AllMatches |
-      ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }
+    $items = New-Object System.Collections.Generic.List[string]
+    $inList = $false; $indent = -1; $cur = $null
+    foreach ($line in Get-Content -LiteralPath $f -Encoding UTF8) {
+      if ($line -match '^[^\s#-]') {
+        if ($cur) { $items.Add($cur); $cur = $null }
+        $inList = $line -match '^proxies:\s*$'; $indent = -1; continue
+      }
+      if (-not $inList) { continue }
+      if ($line -match '^( *- )') {
+        $len = $Matches[1].Length
+        if ($indent -lt 0) { $indent = $len }
+        if ($len -eq $indent) { if ($cur) { $items.Add($cur) }; $cur = " $line"; continue }
+      }
+      if ($null -ne $cur) { $cur += " $line" }
+    }
+    if ($cur) { $items.Add($cur) }
+    foreach ($it in $items) {
+      $isLanding = $it -match 'dialer-proxy:\s*[^\s,}]'
+      if (($Mode -eq 'Landing') -ne $isLanding) { continue }
+      if ($it -match $serverRe) { $Matches[1] }
+    }
   }
 }
 
@@ -96,13 +118,29 @@ function Get-PhysicalAliases {
 
 function Invoke-Up {
   $hosts = @()
-  if ($Config.Count) { $hosts += Get-Servers $Config }
+  if ($Config.Count) { $hosts += Get-Servers $Config 'First' }
   if ($NodesFile)    { $hosts += Get-Content $NodesFile | Where-Object { $_ -and $_ -notmatch '^\s*#' } }
   $hosts = $hosts | ForEach-Object { $_.Trim() } | Sort-Object -Unique
   if (-not $hosts) { throw '至少提供 -Config 或 -NodesFile' }
 
-  $nodes = $hosts | ForEach-Object { Resolve-Node $_ } | Where-Object { $_ -notmatch ':' } | Sort-Object -Unique
-  if (-not $nodes) { throw '没有解析到任何 IPv4 节点地址，拒绝启用（否则代理也会被挡住）' }
+  $nodes = @($hosts | ForEach-Object { Resolve-Node $_ } | Where-Object { $_ -notmatch ':' } | Sort-Object -Unique)
+
+  # 链式代理：落地地址排除出白名单
+  if ($Config.Count) {
+    $landHosts = @(Get-Servers $Config 'Landing' | Sort-Object -Unique)
+    if ($landHosts) {
+      foreach ($h in $landHosts) {
+        $tmp = $null
+        if (-not [System.Net.IPAddress]::TryParse($h, [ref]$tmp)) { Write-Warning "落地节点 $h 使用域名，解析会经过本地 DNS（建议改写为 IP）" }
+      }
+      $land = @($landHosts | ForEach-Object { Resolve-Node $_ } | Sort-Object -Unique)
+      $overlap = @($nodes | Where-Object { $land -contains $_ })
+      if ($overlap) { Write-Warning "以下地址同时是第一跳与落地，已按落地处理（不放行）：$($overlap -join ', ')" }
+      $nodes = @($nodes | Where-Object { $land -notcontains $_ })
+      Write-Host "airtight: 识别到 $($land.Count) 个落地地址（链式代理）：只放行第一跳，落地不允许直连"
+    }
+  }
+  if (-not $nodes) { throw '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）' }
 
   $allowed = @($nodes) + $Bootstrap
   if (-not $NoLan) { $allowed += $Lan4 }

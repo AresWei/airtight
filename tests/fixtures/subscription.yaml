@@ -1,0 +1,20 @@
+mixed-port: 7890
+proxies:
+  - name: "HK 01"
+    type: vmess
+    server: 198.51.100.21
+    port: 443
+    alpn:
+      - h2
+      - http/1.1
+    ws-opts:
+      path: /x
+  - {name: "JP 02", type: ss, server: '198.51.100.22', port: 8388, cipher: aes-128-gcm, password: x}
+  - name: "SG same-as-landing"
+    type: trojan
+    server: 203.0.113.50
+    port: 443
+proxy-groups:
+  - name: x
+    type: select
+    proxies: [HK 01]

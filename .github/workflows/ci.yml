@@ -1,24 +1,63 @@
 name: ci
 on: [push, pull_request]
+
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+
       - name: shellcheck
-        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh
+        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh
+
+      - name: kill switch parsing (first hop vs landing)
+        run: bash tests/test_parsing.sh
+
       - name: nft ruleset syntax
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq nftables
           bash killswitch/linux/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/at.nft
           sudo nft -c -f /tmp/at.nft
+
       - name: python
-        run: python3 -m py_compile check/airtight_check.py && python3 check/airtight_check.py --help
-      - name: mihomo config
         run: |
+          python -m py_compile check/airtight_check.py tools/airtight_gen.py
+          python check/airtight_check.py --help > /dev/null
+
+      - name: generated configs are up to date
+        run: |
+          for p in profiles/*.toml; do
+            n=$(basename "$p" .toml)
+            python tools/airtight_gen.py "$p" -o "/tmp/$n.yaml" 2>/dev/null
+            diff -u "config/topologies/$n.yaml" "/tmp/$n.yaml"
+          done
+          diff -u config/topologies/direct.yaml config/mihomo-airtight.yaml
+
+      - name: mihomo loads every topology
+        run: |
+          pip install -q pyyaml
           V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
           curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m
-          mkdir -p /tmp/mh && printf 'proxies:\n  - {name: demo, type: ss, server: 203.0.113.8, port: 8388, cipher: aes-128-gcm, password: x}\n' > /tmp/mh/p.yaml
-          cat config/mihomo-airtight.yaml /tmp/mh/p.yaml > /tmp/mh/config.yaml
-          ./m -t -d /tmp/mh -f /tmp/mh/config.yaml
+          mkdir -p /tmp/mh
+          for f in config/topologies/*.yaml; do
+            python - "$f" /tmp/mh/config.yaml <<'PY'
+          import sys, yaml
+          d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+          demo = {"name": "demo-airport", "type": "ss", "server": "198.51.100.1", "port": 8388,
+                  "cipher": "aes-128-gcm", "password": "x"}
+          d["proxies"] = [demo] + d.get("proxies", [])
+          yaml.safe_dump(d, open(sys.argv[2], "w", encoding="utf-8"), allow_unicode=True, sort_keys=False)
+          PY
+            echo "== $f"; ./m -t -d /tmp/mh -f /tmp/mh/config.yaml
+          done
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: airtight.ps1 parse + unit tests
+        shell: pwsh
+        run: ./tests/test_windows.ps1

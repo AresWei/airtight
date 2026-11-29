@@ -31,6 +31,8 @@ LAN_V6=(fe80::/10 fc00::/7 ff00::/8)
 
 die()  { echo "airtight: $*" >&2; exit 1; }
 info() { echo "airtight: $*"; }
+note() { echo "airtight: $*" >&2; }
+is_ip_any() { is_ipv4 "$1" || is_ipv6 "$1"; }
 
 need_root() { [[ $EUID -eq 0 ]] || die "需要 root 权限（sudo）"; }
 need_nft()  { command -v nft >/dev/null || die "未找到 nft，请安装 nftables"; }
@@ -38,13 +40,39 @@ need_nft()  { command -v nft >/dev/null || die "未找到 nft，请安装 nftabl
 is_ipv4() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ ]]; }
 is_ipv6() { [[ $1 == *:* ]]; }
 
-# 从 mihomo 配置 / provider 文件中提取 server 字段（同时支持块状与行内写法）
+# 解析 proxies 列表：按条目拆分，区分「第一跳」与「落地」（带 dialer-proxy 的节点）
+# 落地节点只能经由链路访问，绝不放行直连 —— 否则配置失误时会暴露真实 IP 给落地服务商
+AWK_PROG=$(cat <<'AWK'
+function flush(   s, land) {
+  if (item == "") return
+  land = (item ~ /dialer-proxy:[ \t]*[^ \t,}]/)
+  if ((mode == "first" && !land) || (mode == "landing" && land)) {
+    if (match(item, /[ \t{,]server:[ \t]*["']?[^"',} \t]+/)) {
+      s = substr(item, RSTART + 1, RLENGTH - 1)
+      sub(/^server:[ \t]*["']?/, "", s)
+      print s
+    }
+  }
+  item = ""
+}
+/^[^ \t#-]/ { flush(); inlist = ($0 ~ /^proxies:[ \t]*$/); itemindent = -1; next }
+inlist {
+  if (match($0, /^[ ]*- /)) {
+    if (itemindent < 0) itemindent = RLENGTH
+    if (RLENGTH == itemindent) { flush(); item = " " $0; next }
+  }
+  item = item " " $0
+}
+END { flush() }
+AWK
+)
+
+# extract_servers first|landing file...
 extract_servers() {
-  local f
+  local mode=$1 f; shift
   for f in "$@"; do
     [[ -r $f ]] || die "无法读取配置：$f"
-    grep -oE '(^|[[:space:],{])server:[[:space:]]*["'\'']?[^"'\'',}[:space:]]+' "$f" \
-      | sed -E 's/.*server:[[:space:]]*["'\'']?//' || true
+    awk -v mode="$mode" "$AWK_PROG" "$f"
   done
 }
 
@@ -55,7 +83,7 @@ resolve_host() {
 }
 
 collect_nodes() {
-  local -a configs=() ; local nodes_file="" line
+  local -a configs=(); local nodes_file="" line
   while [[ $# -gt 0 ]]; do
     case $1 in
       --config) configs+=("$2"); shift 2 ;;
@@ -63,13 +91,32 @@ collect_nodes() {
       *) shift ;;
     esac
   done
-  {
-    [[ ${#configs[@]} -gt 0 ]] && extract_servers "${configs[@]}"
+  local first land
+  first=$({
+    [[ ${#configs[@]} -gt 0 ]] && extract_servers first "${configs[@]}"
     if [[ -n $nodes_file ]]; then
       [[ -r $nodes_file ]] || die "无法读取节点列表：$nodes_file"
       grep -vE '^[[:space:]]*(#|$)' "$nodes_file"
     fi
-  } | sort -u | while read -r line; do resolve_host "$line"; done | sort -u
+  } | sort -u | while read -r line; do resolve_host "$line"; done | sort -u)
+  land=""
+  if [[ ${#configs[@]} -gt 0 ]]; then
+    local hosts; hosts=$(extract_servers landing "${configs[@]}" | sort -u)
+    if [[ -n $hosts ]]; then
+      while read -r line; do
+        is_ip_any "$line" || note "警告：落地节点 $line 使用域名，解析会经过本地 DNS（建议改写为 IP）"
+      done <<< "$hosts"
+      land=$(while read -r line; do resolve_host "$line"; done <<< "$hosts" | sort -u)
+      note "识别到 $(grep -c . <<< "$land") 个落地地址（链式代理）：只放行第一跳，落地不允许直连"
+    fi
+  fi
+  if [[ -n $land ]]; then
+    local both; both=$(comm -12 <(echo "$first") <(echo "$land"))
+    [[ -n $both ]] && note "警告：以下地址同时是第一跳与落地，已按落地处理（不放行）：$(echo "$both" | tr '\n' ' ')"
+    comm -23 <(echo "$first") <(echo "$land") | grep . || true
+  else
+    echo "$first" | grep . || true
+  fi
 }
 
 join_by() { local IFS=","; echo "$*"; }
@@ -221,6 +268,7 @@ case ${1:-} in
   status)    cmd_status ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  nodes)     shift; collect_nodes "$@" ;;      # 预览：将被放行的第一跳地址
   render)    shift; render_ruleset yes "$@" ;;   # 调试：仅打印规则
   *) sed -n '2,20p' "$0"; exit 1 ;;
 esac

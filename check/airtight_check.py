@@ -3,7 +3,8 @@
 Airtight 泄漏检测（仅依赖 Python 3.8+ 标准库，Linux / macOS / Windows 通用）
 
 检测项：
-  exit      出口一致性：多次、多源请求出口 IP，必须只有一个
+  exit      出口一致性：多次、多源请求出口 IP，必须只有一个（--expect-exit 可断言等于落地 IP）
+  udp       UDP 出口：用 STUN 获取 UDP 实际出口，必须与 TCP 出口一致（链式代理最常见的漏洞）
   ipv6      IPv6 泄漏：IPv6 出口不能暴露本地运营商 / 与 IPv4 出口国家不一致
   dns       DNS 泄漏：通过 bash.ws 观测实际向权威服务器发起查询的解析器
   dot       DNS 旁路：DoT(853) 必须不可达
@@ -13,7 +14,11 @@ Airtight 泄漏检测（仅依赖 Python 3.8+ 标准库，Linux / macOS / Window
   python3 airtight_check.py                       # 运行 exit/ipv6/dns/dot
   python3 airtight_check.py --home CN             # 指定你的真实所在国家（默认 CN）
   sudo python3 airtight_check.py --kill-cmd "pkill -9 mihomo"
+  python3 airtight_check.py --expect-exit 203.0.113.50   # 链式：出口必须是落地 IP
   python3 airtight_check.py --json                # 机器可读输出
+
+链式代理提示：在拓扑 profile 中设置 [check] probe_via = "ai"，检测请求就会走该服务组，
+验证的就是落地链路的真实出口。
 退出码：存在 FAIL 时为 1。
 """
 from __future__ import annotations
@@ -21,9 +26,11 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import random
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
@@ -34,6 +41,7 @@ IP_V4 = ["https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfi
          "https://checkip.amazonaws.com"]
 IP_V6 = ["https://api6.ipify.org", "https://ipv6.icanhazip.com"]
 GEO = "https://ipinfo.io/{ip}/json"
+STUN_SERVERS = [("stun.cloudflare.com", 3478), ("stun.l.google.com", 19302)]
 
 PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
 results: list[dict] = []
@@ -67,7 +75,7 @@ def country_of(ip: str) -> str | None:
 
 
 # ---------------------------------------------------------------- checks
-def check_exit(rounds: int) -> str | None:
+def check_exit(rounds: int, expect: list[str]) -> str | None:
     urls = [random.choice(IP_V4) for _ in range(rounds)]
     with cf.ThreadPoolExecutor(max_workers=6) as ex:
         ips = [ip for ip in ex.map(try_get, urls) if ip]
@@ -75,12 +83,56 @@ def check_exit(rounds: int) -> str | None:
     if not uniq:
         record("exit", FAIL, "无法获取任何出口 IP（网络不通？）")
         return None
-    if len(uniq) == 1:
-        record("exit", PASS, f"{len(ips)}/{rounds} 次请求，出口唯一：{uniq[0]}")
+    if expect and any(ip not in expect for ip in uniq):
+        record("exit", FAIL, f"出口不是预期的落地 IP：实际 {', '.join(uniq)}，预期 {', '.join(expect)}"
+                             "（落地失效后回落到了前置？或探针未走落地组）")
+    elif len(uniq) == 1:
+        tail = "（= 预期落地）" if expect else ""
+        record("exit", PASS, f"{len(ips)}/{rounds} 次请求，出口唯一：{uniq[0]}{tail}")
     else:
         record("exit", FAIL, f"出口不一致，出现 {len(uniq)} 个 IP：{', '.join(uniq)}"
                              "（检查是否使用了 url-test / load-balance 且未固定节点）")
     return uniq[0]
+
+
+def stun_mapped(host: str, port: int, timeout: float = 4.0) -> str | None:
+    """发送 STUN Binding Request，返回 XOR-MAPPED-ADDRESS（UDP 实际出口 IP）"""
+    magic = 0x2112A442
+    tid = os.urandom(12)
+    req = struct.pack("!HHI12s", 0x0001, 0, magic, tid)
+    try:
+        addr = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(timeout)
+            s.sendto(req, addr)
+            data, _ = s.recvfrom(2048)
+    except OSError:
+        return None
+    if len(data) < 20 or data[8:20] != tid:
+        return None
+    i = 20
+    while i + 4 <= len(data):
+        atype, alen = struct.unpack("!HH", data[i:i + 4])
+        val = data[i + 4:i + 4 + alen]
+        if atype in (0x0020, 0x0001) and len(val) >= 8 and val[1] == 0x01:
+            raw = struct.unpack("!I", val[4:8])[0]
+            if atype == 0x0020:
+                raw ^= magic
+            return socket.inet_ntoa(struct.pack("!I", raw))
+        i += 4 + alen + (-alen % 4)
+    return None
+
+
+def check_udp(tcp_exit: str | None) -> None:
+    udp_ips = sorted({ip for ip in (stun_mapped(h, p) for h, p in STUN_SERVERS) if ip})
+    if not udp_ips:
+        record("udp", PASS, "UDP 无出口（被封锁或不可用）——不会从别处泄漏")
+        return
+    if tcp_exit and udp_ips == [tcp_exit]:
+        record("udp", PASS, f"UDP 出口 {udp_ips[0]}，与 TCP 一致")
+    else:
+        record("udp", FAIL, f"UDP 出口 {', '.join(udp_ips)} ≠ TCP 出口 {tcp_exit}："
+                            "UDP（QUIC/WebRTC）走了别的出口。落地不支持 UDP 时请封锁该服务的 UDP")
 
 
 def check_ipv6(v4: str | None, home: str) -> None:
@@ -187,12 +239,16 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=12, help="出口一致性请求次数")
     ap.add_argument("--kill-cmd", help='杀掉代理进程的命令，例如 "pkill -9 mihomo"')
     ap.add_argument("--kill-wait", type=float, default=3.0)
-    ap.add_argument("--only", nargs="*", choices=["exit", "ipv6", "dns", "dot"])
+    ap.add_argument("--expect-exit", action="append", default=[], metavar="IP",
+                    help="预期出口 IP（链式代理的落地 IP），可重复")
+    ap.add_argument("--only", nargs="*", choices=["exit", "udp", "ipv6", "dns", "dot"])
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
 
-    todo = set(a.only or ["exit", "ipv6", "dns", "dot"])
-    v4 = check_exit(a.rounds) if "exit" in todo or todo & {"ipv6", "dns"} else None
+    todo = set(a.only or ["exit", "udp", "ipv6", "dns", "dot"])
+    v4 = check_exit(a.rounds, a.expect_exit) if todo & {"exit", "udp", "ipv6", "dns"} else None
+    if "udp" in todo:
+        check_udp(v4)
     if "ipv6" in todo:
         check_ipv6(v4, a.home)
     if "dns" in todo:

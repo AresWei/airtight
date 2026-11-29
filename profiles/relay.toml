@@ -1,0 +1,36 @@
+# 中转：自建中转（国内/近端 VPS）→ 落地，不依赖机场
+# 应用 → TUN → 自建中转 → 落地 → 目标
+topology = "relay · 自建中转 → 落地"
+
+[front]
+source = "nodes"          # 前置只用下面定义的中转节点
+strategy = "select"
+
+[[front.nodes]]
+name = "🔁 中转-HK"
+type = "ss"
+server = "198.51.100.10"
+port = 8388
+cipher = "2022-blake3-aes-128-gcm"
+password = "CHANGE_ME_BASE64_KEY"
+udp = true
+udp-over-tcp = true
+
+[[landing]]
+name = "🏠 落地-JP"
+type = "vless"
+server = "203.0.113.60"
+port = 443
+uuid = "00000000-0000-0000-0000-000000000000"
+network = "tcp"
+tls = true
+servername = "example.com"
+udp = true                # vless 支持 UDP（xudp），UDP 也走落地
+via = "front"
+
+[services]
+ai = "🏠 落地-JP"
+default = "🏠 落地-JP"     # 全部流量都从落地出
+
+[check]
+probe_via = "ai"

@@ -1,37 +1,27 @@
 # ==============================================================================
-# Airtight · mihomo 防泄漏覆写
+# Airtight · mihomo 防泄漏覆写（由 tools/airtight_gen.py 生成，请勿手改，改 profile 后重新生成）
+# 拓扑：direct · 机场单跳
+# 来源：profiles/direct.toml
 #
-# 用法：
-#   - Clash Verge Rev：订阅 → 全局扩展配置（Merge），粘贴本文件
-#   - Mihomo Party / FlClash：作为覆写（YAML）导入
-#   - 裸 mihomo：把机场的 proxies / proxy-providers 合并进来即可
-#
-# 设计原则：
-#   1. DNS 只有一个出口：默认上游为海外 DoH（经代理发出），国内 DoH 仅作白名单例外
-#   2. 出口一致：敏感服务固定节点，不自动漂移；DNS 交给远端解析，地理位置与出口一致
-#   3. 断连不回落：任何代理组都不含 DIRECT，节点全挂 = 请求失败，而不是直连
-#   4. 进程被杀的兜底不在这里，见 killswitch/（系统防火墙层）
+# 原则：DNS 单一出口 · 敏感服务出口固定 · 任何组都不含 DIRECT · 进程被杀由 killswitch/ 兜底
 # ==============================================================================
 
 mode: rule
-ipv6: false                      # 节点普遍不支持 IPv6；彻底关闭，避免 v4 走代理、v6 直连
+ipv6: false
 log-level: warning
 unified-delay: true
 tcp-concurrent: true
 find-process-mode: strict
 
 profile:
-  store-selected: true           # 重启后保持所选节点，防止出口变化
+  store-selected: true
   store-fake-ip: true
 
-# ------------------------------------------------------------------------------
-# DNS
-# ------------------------------------------------------------------------------
 dns:
   enable: true
-  listen: 127.0.0.1:1053         # TUN 劫持 53 端口后交给内置 DNS，不必占用系统 53
+  listen: 127.0.0.1:1053
   ipv6: false
-  enhanced-mode: fake-ip         # 应用拿到假 IP，真实解析在代理远端完成 → DNS 地域 = 出口地域
+  enhanced-mode: fake-ip          # 真实解析在代理远端完成：DNS 地域 = 出口地域（链式下 = 落地地域）
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter:
     - "+.lan"
@@ -43,128 +33,81 @@ dns:
     - "+.pool.ntp.org"
     - "time.*.com"
     - "time.*.gov"
-
-  respect-rules: true            # DNS 查询本身也走分流规则：海外 DoH → 代理，国内 DoH → 直连
-
-  # 只用于解析 DoH 服务器自身域名（下面全部使用 IP 形式，几乎不会被用到）
-  default-nameserver:
-    - 223.5.5.5
-    - 119.29.29.29
-
-  # 只用于解析「节点服务器域名」（必须直连，否则鸡生蛋）
-  proxy-server-nameserver:
+  respect-rules: true             # DNS 查询本身也按规则分流
+  default-nameserver: [223.5.5.5, 119.29.29.29]
+  proxy-server-nameserver:        # 仅解析第一跳节点域名（落地请写 IP，见 README「链式代理」）
     - https://223.5.5.5/dns-query
     - https://1.12.12.12/dns-query
-
-  # DIRECT 出站连接使用的解析
   direct-nameserver:
     - https://223.5.5.5/dns-query
     - https://1.12.12.12/dns-query
-
-  # 默认上游：海外 DoH，经代理发出（respect-rules 生效）
-  nameserver:
+  nameserver:                     # 默认上游：海外 DoH，经代理发出
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
-
-  # 白名单例外：只有国内与私有域名才用国内 DoH
-  nameserver-policy:
+  nameserver-policy:              # 白名单例外：仅国内与私有域名使用国内 DoH
     "geosite:cn,private":
       - https://223.5.5.5/dns-query
       - https://1.12.12.12/dns-query
+  # 刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏
 
-  # 注意：刻意不使用 fallback / fallback-filter。
-  # fallback 会并发查询国内与海外上游，本身就是一种泄漏。
-
-# ------------------------------------------------------------------------------
-# TUN：接管全部流量（包括不认系统代理的程序）
-# ------------------------------------------------------------------------------
 tun:
   enable: true
   stack: mixed
   auto-route: true
   auto-detect-interface: true
-  strict-route: true             # 阻止流量绕过 TUN 走其他网卡
-  dns-hijack:
-    - any:53
-    - tcp://any:53
+  strict-route: true
+  dns-hijack: ["any:53", "tcp://any:53"]
 
-# ------------------------------------------------------------------------------
-# 嗅探：把 IP 连接还原为域名，交给远端解析，保证出口与 DNS 一致
-# ------------------------------------------------------------------------------
 sniffer:
   enable: true
   force-dns-mapping: true
   parse-pure-ip: true
   override-destination: true
   sniff:
-    HTTP:
-      ports: [80, 8080-8880]
-    TLS:
-      ports: [443, 8443]
-    QUIC:
-      ports: [443, 8443]
-  skip-domain:
-    - "+.push.apple.com"
+    HTTP: {ports: [80, 8080-8880]}
+    TLS: {ports: [443, 8443]}
+    QUIC: {ports: [443, 8443]}
+  skip-domain: ["+.push.apple.com"]
 
-# ------------------------------------------------------------------------------
-# 代理组：没有任何一个组包含 DIRECT
-# ------------------------------------------------------------------------------
 proxy-groups:
-  - name: "🔒 固定出口"
-    type: select
+  - name: "🛫 前置节点"
+    type: "url-test"
     include-all: true
     exclude-filter: "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
-
-  - name: "⚡ 自动选择"
-    type: url-test
-    include-all: true
-    exclude-filter: "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
-    url: https://www.gstatic.com/generate_204
+    url: "https://www.gstatic.com/generate_204"
     interval: 300
-    tolerance: 150               # 容差调大，避免节点频繁切换导致出口漂移
     lazy: true
-
-  # AI / 支付 / 账号类服务：必须固定出口，不参与自动切换
-  - name: "🤖 AI 服务"
-    type: select
-    proxies: ["🔒 固定出口"]
+    tolerance: 150
+  - name: "🔒 固定出口"
+    type: "select"
     include-all: true
     exclude-filter: "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
-
+  - name: "💳 支付"
+    type: "select"
+    proxies: ["🔒 固定出口"]
+  - name: "🤖 AI 服务"
+    type: "select"
+    proxies: ["🔒 固定出口"]
   - name: "🌐 默认代理"
-    type: select
-    proxies: ["🔒 固定出口", "⚡ 自动选择"]
-
-# ------------------------------------------------------------------------------
-# 规则
-# ------------------------------------------------------------------------------
+    type: "select"
+    proxies: ["🔒 固定出口", "🛫 前置节点"]
 rules:
-  # 1) 封堵 DNS 旁路：DoT 与浏览器内置 DoH。被拒后浏览器回落系统 DNS → 被 TUN 劫持
-  - DST-PORT,853,REJECT
-  - DOMAIN-SUFFIX,dns.google,REJECT
-  - DOMAIN-SUFFIX,cloudflare-dns.com,REJECT
-  - DOMAIN-SUFFIX,doh.opendns.com,REJECT
-  - DOMAIN-SUFFIX,dns.quad9.net,REJECT
-  - DOMAIN-SUFFIX,dns.nextdns.io,REJECT
-  - DOMAIN-SUFFIX,dns.adguard-dns.com,REJECT
-  - DOMAIN-SUFFIX,doh.dns.sb,REJECT
-  - DOMAIN-SUFFIX,dns.alidns.com,REJECT
-  - DOMAIN-SUFFIX,doh.pub,REJECT
-  - DOMAIN-SUFFIX,doh.360.cn,REJECT
-
-  # 可选：封 QUIC，迫使走 TCP（部分节点 UDP 质量差时有用）
-  # - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
-
-  # 2) 局域网
-  - GEOSITE,private,DIRECT
-  - GEOIP,private,DIRECT,no-resolve
-
-  # 3) 敏感服务固定出口
-  - GEOSITE,category-ai-!cn,🤖 AI 服务
-
-  # 4) 国内直连
-  - GEOSITE,cn,DIRECT
-  - GEOIP,CN,DIRECT,no-resolve
-
-  # 5) 其余全部代理
-  - MATCH,🌐 默认代理
+  - "DST-PORT,853,REJECT"
+  - "DOMAIN-SUFFIX,dns.google,REJECT"
+  - "DOMAIN-SUFFIX,cloudflare-dns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.opendns.com,REJECT"
+  - "DOMAIN-SUFFIX,dns.quad9.net,REJECT"
+  - "DOMAIN-SUFFIX,dns.nextdns.io,REJECT"
+  - "DOMAIN-SUFFIX,dns.adguard-dns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.dns.sb,REJECT"
+  - "DOMAIN-SUFFIX,dns.alidns.com,REJECT"
+  - "DOMAIN-SUFFIX,doh.pub,REJECT"
+  - "DOMAIN-SUFFIX,doh.360.cn,REJECT"
+  - "GEOSITE,private,DIRECT"
+  - "GEOIP,private,DIRECT,no-resolve"
+  - "GEOSITE,paypal,💳 支付"
+  - "GEOSITE,stripe,💳 支付"
+  - "GEOSITE,category-ai-!cn,🤖 AI 服务"
+  - "GEOSITE,cn,DIRECT"
+  - "GEOIP,CN,DIRECT,no-resolve"
+  - "MATCH,🌐 默认代理"
