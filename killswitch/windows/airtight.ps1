@@ -56,9 +56,9 @@ $LanDns4 = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
 $CoreRe  = '^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)(\.exe)?$'
 $TunRe   = 'Wintun|Meta|Mihomo|Clash|sing-box|FlClash'
 
-# ------------------------------------------------------------------ 节点解析
-# 解析 proxies 列表，区分第一跳与落地（带 dialer-proxy 的节点）
-# 落地只能经由链路访问，绝不放行直连 —— 否则配置失误会把真实 IP 暴露给落地服务商
+# ------------------------------------------------------------------ node parsing
+# Parse the proxies list, telling first hops from landings (nodes with dialer-proxy)
+# Landings are reached only through the chain and never allowed direct: a config mistake would show the landing provider your real IP
 function Get-Servers([string[]]$Files, [ValidateSet('First', 'Landing')][string]$Mode = 'First') {
   $serverRe = '[\s{,]server:\s*["'']?([^"'',}\s]+)'
   foreach ($f in $Files) {
@@ -108,7 +108,7 @@ function ConvertFrom-UInt32([uint64]$N) {
   return ([System.Net.IPAddress]::new($b)).ToString()
 }
 
-# CIDR / 单个 IPv4 → [start, end]
+# CIDR or a single IPv4 → [start, end]
 function Get-Range([string]$Cidr) {
   $parts = $Cidr -split '/'
   $base  = ConvertTo-UInt32 $parts[0]
@@ -118,9 +118,9 @@ function Get-Range([string]$Cidr) {
   return , @($start, ($start + $size - 1))
 }
 
-# 计算 0.0.0.0–255.255.255.255 中，除允许地址外的全部区间
+# Every range in 0.0.0.0–255.255.255.255 outside the allowed addresses
 function Get-BlockRanges([string[]]$Allowed) {
-  # 用对象保存区间，避免 PowerShell 在只有一个元素时把数组展开
+  # Keep ranges as objects so PowerShell doesn't unroll a one-element array
   $ranges = @(foreach ($a in $Allowed) {
       $r = Get-Range $a
       [pscustomobject]@{ S = [uint64]$r[0]; E = [uint64]$r[1] }
@@ -141,9 +141,9 @@ function Get-PhysicalAliases {
     ForEach-Object { $_.Name }
 }
 
-# ------------------------------------------------------------------ 客户端识别
-# 从运行中的内核进程命令行读取 -d / -f，与具体客户端无关
-# 解析内核命令行中的 -d（工作目录）与 -f（配置文件），支持带引号和空格的路径
+# ------------------------------------------------------------------ client detection
+# Read -d / -f from the running core's command line, whatever the client is
+# Parse -d (working dir) and -f (config file) from the core's command line; quoted paths and spaces are supported
 function Split-CoreCommandLine([string]$CommandLine) {
   $dir = $null; $file = $null
   if ($CommandLine -match '\s-d\s+(?:"([^"]+)"|(\S+))') { $dir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
@@ -207,7 +207,7 @@ function Expand-Config([string[]]$Paths) {
   $out
 }
 
-# 返回应放行的第一跳 IPv4 地址
+# Return the first-hop IPv4 addresses to allow
 # Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and dns.proxy-server-nameserver
 function Get-BootstrapServers([string[]]$Files) {
   $out = New-Object System.Collections.Generic.List[string]
@@ -234,7 +234,7 @@ function Get-FirstHopNodes {
   if (-not $hosts) { throw (L 'Give at least -Config (auto works) or -NodesFile' '至少提供 -Config（可用 auto）或 -NodesFile') }
   $nodes = @($hosts | ForEach-Object { Resolve-Node $_ } | Where-Object { $_ -notmatch ':' } | Sort-Object -Unique)
 
-  # 链式代理：落地地址排除出白名单
+  # Chain proxies: landing addresses stay out of the allowlist
   if ($files.Count) {
     $landHosts = @(Get-Servers $files 'Landing' | Sort-Object -Unique)
     if ($landHosts) {
@@ -253,7 +253,7 @@ function Get-FirstHopNodes {
   $nodes
 }
 
-# ------------------------------------------------------------------ 命令
+# ------------------------------------------------------------------ commands
 function Invoke-Up {
   $nodes = @(Get-FirstHopNodes)
   if (-not $nodes) { throw (L 'No IPv4 first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)' '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）') }
@@ -282,20 +282,20 @@ function Invoke-Up {
   $egress = @{}
   if (-not $NoCoreDirect) { $egress.LocalUser = $SkipSystemSddl }
   New-NetFirewallRule -DisplayName 'Airtight · Block non-TUN egress (IPv4)' @common @egress -RemoteAddress $block4 | Out-Null
-  # IPv6：节点几乎都是 IPv4，直接阻断物理网卡上的全部全球单播 IPv6
+  # IPv6: nodes are almost always IPv4, so block all global unicast IPv6 on physical cards
   # Landings are only ever reached through the front, so nothing, not even the core, may connect to them directly
   if ($script:LandAddrs) {
     New-NetFirewallRule -DisplayName 'Airtight · Block direct to landing nodes' @common -RemoteAddress $script:LandAddrs | Out-Null
   }
   New-NetFirewallRule -DisplayName 'Airtight · Block IPv6 on physical cards' @common -RemoteAddress '2000::/3' | Out-Null
-  # 禁止绕过 TUN 直接向路由器/局域网 DNS 查询（Windows 的智能多宿主解析会这样做）
+  # Stop queries that skip the TUN and go to the router or LAN DNS (Windows smart multi-homed resolution does this)
   if (-not $NoLan -and -not $AllowLanDns) {
     foreach ($proto in 'UDP', 'TCP') {
       New-NetFirewallRule -DisplayName "Airtight · Block LAN DNS ($proto)" @common `
         -RemoteAddress $LanDns4 -Protocol $proto -RemotePort 53, 853 | Out-Null
     }
   }
-  # DoT（853）：防止系统/浏览器绕开 TUN 的 DNS 劫持
+  # DoT (853): keep the system and browsers from getting around the TUN's DNS hijack
   New-NetFirewallRule -DisplayName 'Airtight · Block DoT 853' -Group $Group `
     -Direction Outbound -Action Block -Profile Any -Protocol TCP -RemotePort 853 | Out-Null
 

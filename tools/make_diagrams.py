@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-生成 Airtight 文档图解（英文 / 中文两套 SVG），输出到 docs/images/{en,zh}/。
+Build the Airtight doc diagrams (SVG, one English and one Chinese set) into docs/images/{en,zh}/.
 
     python3 tools/make_diagrams.py
 
-图中文字全部来自下方 L 字典，两种语言的版式完全一致。只用标准库。
+All text comes from the L dict below, so both languages share one layout. Standard library only.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "images"
 
-# —— 视觉体系：与检测页一致的「压力舱」配色 ——
+# -- Visual system: the same "pressure chamber" palette as the checker page --
 CHAMBER = "#E6ECF0"
 PLATE = "#F5F8FA"
 INK = "#13283B"
@@ -147,7 +147,7 @@ L = {
         "ud_bad": "网站看到两个不同的 IP",
         "ud_good": "只有一个出口，或 UDP 被拒绝",
         "ud_blocked": "UDP 被拒绝",
-        # 地区
+        # regions
         "rg_title": "你在哪里，网站看到的是哪里",
         "rg_rows": [
             ("人在国内（默认）", "你 · 在国内", "代理节点", "国内网站", "其他网站", "direct",
@@ -161,7 +161,7 @@ L = {
              'home = "US", exit = "JP" · 美国网站按 .us/.gov/.edu 与 GeoIP 识别；节点域名用 Cloudflare / Quad9 解析'),
         ],
         "rg_legend_proxy": "经代理", "rg_legend_direct": "直连：由代理内核自己发出，kill switch 会放行",
-        # kill switch：规则
+        # kill switch: rules
         "kr_title": "kill switch 放行什么、拦什么",
         "kr_sub": "规则只作用于物理网卡；TUN 里的流量交给代理内核处理。",
         "kr_traffic": "出站流量", "kr_result": "结果",
@@ -180,7 +180,7 @@ L = {
         ],
         "kr_allow": "放行", "kr_block": "拦截",
         "kr_flags": "参数：--no-lan / -NoLan 拦截局域网 · --allow-lan-dns / -AllowLanDns 放行局域网 DNS · --no-core-direct / -NoCoreDirect 连内核也拦截",
-        # kill switch：命令
+        # kill switch: commands
         "kf_title": "kill switch 命令",
         "kf_setup": "首次设置", "kf_daily": "日常使用",
         "kf_steps": [
@@ -201,9 +201,9 @@ L = {
 }
 
 
-# ---------------------------------------------------------------- 绘图原语
+# ---------------------------------------------------------------- drawing primitives
 def tw(text: str, size: float) -> float:
-    """估算文字宽度：中日韩字符按全宽，其余按 0.56em"""
+    """Estimate text width: CJK characters are full width, the rest 0.56em."""
     w = 0.0
     for ch in text:
         w += size * (1.0 if unicodedata.east_asian_width(ch) in "WF" else 0.56)
@@ -285,14 +285,14 @@ class SVG:
                 + "".join(self.parts) + "</svg>\n")
 
 
-# ---------------------------------------------------------------- 图 1：工作原理
+# ---------------------------------------------------------------- figure 1: how it works
 def how_it_works(t) -> SVG:
     s = SVG(1000, 470, t["hw_title"])
     s.text(40, 52, t["hw_title"], 24, 700)
     for col, (x0, head) in enumerate(((40, t["hw_left"]), (520, t["hw_right"]))):
         s.rect(x0, 78, 440, 352, PLATE, SEAM, rx=16)
         s.text(x0 + 24, 112, head, 17, 700, SEALED if col == 0 else LEAK)
-        # 应用 → TUN → 内核
+        # apps → TUN → core
         s.box(x0 + 24, 136, 120, 52, t["apps"], "you")
         if col == 0:
             s.arrow(x0 + 144, 162, x0 + 172, 162)
@@ -305,7 +305,7 @@ def how_it_works(t) -> SVG:
             s.box(x0 + 292, 136, 124, 52, t["core"], "ghost")
             s.text(x0 + 218, 206, t["tun_gone"], 12, 600, MUTED, "middle")
             s.path(f"M{x0+84},188 L{x0+84},232", LEAK)
-        # 物理网卡 + 防火墙
+        # physical card + firewall
         s.rect(x0 + 24, 236, 392, 96, CHAMBER if col else "#EAF4F1", SEALED if col == 0 else LEAK, rx=12, sw=2)
         s.text(x0 + 40, 262, t["nic"], 14, 600, INK)
         s.text(x0 + 40, 284, t["fw"], 14, 700, SEALED if col == 0 else LEAK)
@@ -325,7 +325,7 @@ def how_it_works(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 2：拓扑
+# ---------------------------------------------------------------- figure 2: topologies
 def topologies(t) -> SVG:
     W = 1100
     s = SVG(W, 676, t["tp_title"])
@@ -355,7 +355,7 @@ def topologies(t) -> SVG:
         s.box(x, y + 16, 88, 44, t["site"], "site")
         s.pill(W - 64, y + 41, t[exit_key], color, "end", 12)
         y += 92
-    # 多落地：三条分支，落地框对齐在同一列
+    # multi-landing: three branches, landing boxes aligned in one column
     s.rect(40, y, W - 80, 208, PLATE, SEAM, rx=14)
     s.text(64, y + 92, t["t_multi"], 16, 700)
     s.box(X0, y + 64, 64, 44, t["you"], "you")
@@ -378,7 +378,7 @@ def topologies(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 3：UDP 陷阱
+# ---------------------------------------------------------------- figure 3: the UDP trap
 def udp_trap(t) -> SVG:
     s = SVG(1000, 430, t["ud_title"])
     s.text(40, 52, t["ud_title"], 24, 700)
@@ -390,7 +390,7 @@ def udp_trap(t) -> SVG:
         s.box(x0 + 268, 140, 108, 48, t["landing"], "ok")
         s.box(x0 + 330, 262, 88, 48, t["site"], "site")
         s.arrow(x0 + 96, 220, x0 + 124, 220)
-        # TCP：前置 → 落地 → 网站
+        # TCP: front → landing → site
         s.path(f"M{x0+236},208 C{x0+252},208 {x0+252},164 {x0+264},164", SEALED)
         s.path(f"M{x0+322},188 L{x0+360},258", SEALED)
         s.text(x0 + 352, 222, t["tcp"], 12, 700, SEALED)
@@ -408,7 +408,7 @@ def udp_trap(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 4：kill switch 规则
+# ---------------------------------------------------------------- figure 4: kill switch rules
 def killswitch_rules(t) -> SVG:
     rows = t["kr_rows"]
     x0, cw, rh, top = 40, 230, 54, 176
@@ -439,7 +439,7 @@ def killswitch_rules(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 5：kill switch 命令
+# ---------------------------------------------------------------- figure 5: kill switch commands
 def killswitch_flow(t) -> SVG:
     s = SVG(1000, 520, t["kf_title"])
     s.text(40, 52, t["kf_title"], 24, 700)
@@ -469,7 +469,7 @@ def killswitch_flow(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 6：地区
+# ---------------------------------------------------------------- figure 6: regions
 def regions(t) -> SVG:
     W, RH = 1100, 150
     rows = t["rg_rows"]

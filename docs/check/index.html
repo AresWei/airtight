@@ -7,14 +7,14 @@
 <title>Airtight leak check</title>
 <style>
   :root {
-    --chamber: #E6ECF0;      /* 背景：压力舱灰蓝 */
-    --plate:   #F5F8FA;      /* 面板 */
-    --ink:     #13283B;      /* 正文：深海军蓝 */
-    --muted:   #5C7080;      /* 次要文字 */
-    --seam:    #C9D4DC;      /* 分隔线 / 未检测弧段 */
-    --sealed:  #0E7A6B;      /* 通过：深青 */
-    --leak:    #D23F2A;      /* 泄漏：信号红 */
-    --unknown: #B7791F;      /* 无法判断：琥珀 */
+    --chamber: #E6ECF0;      /* background: pressure-chamber grey-blue */
+    --plate:   #F5F8FA;      /* panel */
+    --ink:     #13283B;      /* body text: deep navy */
+    --muted:   #5C7080;      /* secondary text */
+    --seam:    #C9D4DC;      /* dividers / untested arc segments */
+    --sealed:  #0E7A6B;      /* pass: deep teal */
+    --leak:    #D23F2A;      /* leak: signal red */
+    --unknown: #B7791F;      /* unknown: amber */
     --focus:   #2B63D9;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
@@ -33,7 +33,7 @@
   h1 { font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; margin: 8px 0 6px; }
   .lede { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
 
-  /* —— 密封圈仪表：整页唯一的视觉焦点 —— */
+  /* -- Seal gauge: the page's single visual focus -- */
   .gauge { display: grid; place-items: center; margin: 8px 0 28px; }
   .gauge svg { width: min(78vw, 300px); height: auto; overflow: visible; }
   .gauge .track { stroke: var(--seam); }
@@ -46,7 +46,7 @@
   .verdict.pass { fill: var(--sealed); } .verdict.fail { fill: var(--leak); }
   .tally { font-size: 14px; fill: var(--muted); }
 
-  /* —— 设置 —— */
+  /* -- Settings -- */
   form { background: var(--plate); border-radius: 14px; padding: 16px; margin-bottom: 24px; display: grid; gap: 12px; }
   label { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
   input, select {
@@ -62,7 +62,7 @@
   button:disabled { opacity: .55; cursor: progress; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
-  /* —— 检测项：行式列表，不做卡片 —— */
+  /* -- Checks: a row list, not cards -- */
   ol.checks { list-style: none; margin: 0; padding: 0; background: var(--plate); border-radius: 14px; }
   .check { padding: 16px; border-top: 1px solid var(--seam); display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
   .check:first-child { border-top: 0; }
@@ -115,7 +115,7 @@
 
 <script>
 (() => {
-  // ———————————————————————————— 文案（默认英文）
+  // ---------------------------- copy (English by default)
   const I18N = {
     en: {
       title: "Is this connection sealed?",
@@ -224,7 +224,7 @@
   const IDS = ["exit", "expect", "udp", "ipv6", "dns"];
   const $ = (s) => document.querySelector(s);
 
-  // —— 静态文案 ——
+  // -- static copy --
   document.querySelectorAll("[data-t]").forEach((el) => { el.innerHTML = T[el.dataset.t]; });
   const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
   $("#lang-switch").href = sw.toString(); $("#lang-switch").textContent = T.switchTo;
@@ -233,7 +233,7 @@
   $("#run").textContent = T.run;
   $("#verdict").textContent = T.idle; $("#tally").textContent = T.idleTally;
 
-  // —— 仪表弧段 ——
+  // -- gauge arc segments --
   const R = 92, C = 2 * Math.PI * R, GAP = 10, SEG = C / IDS.length;
   IDS.forEach((id, i) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", "circle");
@@ -243,7 +243,7 @@
     $("#arcs").appendChild(el);
   });
 
-  // —— 检测项列表 ——
+  // -- check list --
   $("#checks").innerHTML = IDS.map((id) => `
     <li class="check" id="row-${id}">
       <h2>${T.checks[id][0]}</h2><span class="state wait" id="state-${id}">—</span>
@@ -256,7 +256,7 @@
     if (html !== undefined) $("#res-" + id).innerHTML = html;
   }
 
-  // —— 网络工具 ——
+  // -- network helpers --
   async function get(url, { json = false, timeout = 6000 } = {}) {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout);
     try {
@@ -272,7 +272,7 @@
   const fmt = async (ip) => { const g = await geo(ip); return `<code>${ip}</code>` + (g ? ` (${g.country || "?"}${g.org ? ", " + g.org : ""})` : ""); };
   const isV4 = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s || "");
 
-  // —— 检测项 ——
+  // -- checks --
   async function checkExit(rounds) {
     const sources = [
       () => tryGet("https://api.ipify.org?format=json", { json: true }).then((j) => j && j.ip),
@@ -343,7 +343,7 @@
   async function checkDns(exits, home) {
     const id = await tryGet("https://bash.ws/id");
     if (!id || !/^\d+$/.test(id)) { setState("dns", "unknown", T.m.dnsDown + T.m.manual); return; }
-    // 用图片请求触发真实解析（不受跨域限制）；fake-ip 模式下解析发生在代理远端
+    // an image request triggers a real lookup (no CORS limits); in fake-ip mode the far end resolves it
     for (let i = 1; i <= 10; i++) { const img = new Image(); img.src = `https://${i}.${id}.bash.ws/?${Date.now()}`; }
     await new Promise((r) => setTimeout(r, 3500));
     const data = await tryGet(`https://bash.ws/dnsleak/test/${id}?json`, { json: true, timeout: 8000 });
@@ -358,7 +358,7 @@
     setState("dns", leak ? "fail" : "pass", leak ? T.m.dnsLeak(d) : T.m.dnsOk(d));
   }
 
-  // —— 汇总 ——
+  // -- summary --
   function summarize() {
     const states = IDS.map((id) => $("#state-" + id).className.split(" ")[1]);
     const fail = states.filter((s) => s === "fail").length;

@@ -33,12 +33,12 @@ LAND_CACHE="$STATE_DIR/landings.resolved"
 LAND_ADDRS=()
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 
-# 用于解析节点域名的国内 DoH（与生成配置的 proxy-server-nameserver 对应）
+# Chinese DoH used to resolve node domains (matches proxy-server-nameserver in the generated configs)
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 TUN_NAMES=("Meta" "Mihomo" "mihomo" "tun*" "utun*" "clash*" "sing-box*")
 LAN_V4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255/32)
 LAN_V6=(fe80::/10 fc00::/7 ff00::/8)
-# 常见 mihomo 系内核进程名（Clash Verge Rev / Clash Party / FlClash / 裸 mihomo …）
+# Common mihomo-family core process names (Clash Verge Rev / Clash Party / FlClash / plain mihomo …)
 CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|FlClashCor)$'
 
 OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes OPT_CORE=yes
@@ -107,9 +107,9 @@ is_ipv4() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ ]]; }
 is_ipv6() { [[ $1 == *:* ]]; }
 is_ip_any() { is_ipv4 "$1" || is_ipv6 "$1"; }
 
-# ------------------------------------------------------------------ 节点解析
-# 解析 proxies 列表：按条目拆分，区分「第一跳」与「落地」（带 dialer-proxy 的节点）
-# 落地节点只能经由链路访问，绝不放行直连 —— 否则配置失误时会暴露真实 IP 给落地服务商
+# ------------------------------------------------------------------ node parsing
+# Parse the proxies list entry by entry, telling first hops from landings (nodes with dialer-proxy)
+# Landings are reached only through the chain and never allowed direct: a config mistake would show the landing provider your real IP
 IFS= read -r -d '' AWK_PROG <<'AWK' || true
 function flush(   s, land) {
   if (item == "") return
@@ -149,8 +149,8 @@ resolve_host() {
   getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u || true
 }
 
-# ------------------------------------------------------------------ 客户端识别
-# 从运行中的内核进程命令行读取 -d / -f，与具体客户端无关
+# ------------------------------------------------------------------ client detection
+# Read -d / -f from the running core's command line, whatever the client is
 core_processes() {
   local p comm
   for p in /proc/[0-9]*; do
@@ -160,7 +160,7 @@ core_processes() {
   return 0
 }
 
-core_args() {  # pid → 打印 "dir<TAB>file"
+core_args() {  # pid → prints "dir<TAB>file"
   local -a argv; local dir="" file="" i
   mapfile -d '' -t argv < "/proc/$1/cmdline" 2>/dev/null || return 0
   for ((i = 0; i < ${#argv[@]}; i++)); do
@@ -187,7 +187,7 @@ known_dirs() {
     /etc/mihomo /etc/clash /opt/mihomo
 }
 
-# 打印自动识别出的配置文件（运行中的内核优先，其次已知目录）
+# Print the configs found automatically (running core first, then known directories)
 auto_configs() {
   local pid comm dir file found=""
   while read -r pid comm; do
@@ -305,7 +305,7 @@ collect_nodes() {
   fi
 }
 
-# ------------------------------------------------------------------ 规则
+# ------------------------------------------------------------------ rules
 join_by() { local IFS=","; echo "$*"; }
 
 render_ruleset() {
@@ -368,7 +368,7 @@ apply_ruleset() {
   nft -f "$tmp"; rm -f "$tmp"
 }
 
-# 解析开关类参数（--config/--nodes 原样收集到 PASS 数组）
+# Parse flags (--config/--nodes are collected as-is into the PASS array)
 PASS=()
 need_val() { [[ $# -ge 2 ]] || die "$(L "$1 needs a value" "$1 需要一个参数")"; }
 parse_flags() {
@@ -392,7 +392,7 @@ load_saved_flags() {
   parse_flags "${saved[@]}"
 }
 
-# ------------------------------------------------------------------ 命令
+# ------------------------------------------------------------------ commands
 cmd_up() {
   need_root; need_nft
   parse_flags "$@"
@@ -421,7 +421,7 @@ cmd_refresh() {
   cmd_up "${saved[@]}"
 }
 
-# 开机/恢复时使用缓存的已解析地址（无需 DNS，也无需代理在运行）
+# At boot or resume, use the cached resolved addresses (no DNS and no running proxy needed)
 cmd_boot() {
   need_root; need_nft
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
@@ -584,7 +584,7 @@ case ${1:-} in
   uninstall) cmd_uninstall ;;
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
-  nodes)     shift; collect_nodes "$@" ;;                    # 预览：将被放行的第一跳地址
-  render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
+  nodes)     shift; collect_nodes "$@" ;;                    # preview: first-hop addresses that will be allowed
+  render)    shift; cmd_render "$@" ;;                          # debug: print the rules only
   *) usage; exit 1 ;;
 esac

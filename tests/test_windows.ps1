@@ -1,4 +1,4 @@
-﻿# Windows kill switch：语法解析 + 节点识别 + 区间计算 单元测试
+﻿# Windows kill switch unit tests: syntax parse, node detection, range calculation
 $ErrorActionPreference = 'Stop'
 $path = Join-Path $PSScriptRoot '..\killswitch\windows\airtight.ps1'
 $tokens = $null; $errs = $null

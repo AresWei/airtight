@@ -134,7 +134,7 @@ def check_exit(rounds: int, expect: list[str]) -> str | None:
 
 
 def stun_mapped(host: str, port: int, timeout: float = 4.0) -> str | None:
-    """发送 STUN Binding Request，返回 XOR-MAPPED-ADDRESS（UDP 实际出口 IP）"""
+    """Send a STUN Binding Request and return XOR-MAPPED-ADDRESS (the real UDP exit IP)."""
     magic = 0x2112A442
     tid = os.urandom(12)
     req = struct.pack("!HHI12s", 0x0001, 0, magic, tid)
@@ -191,7 +191,7 @@ def check_ipv6(v4: str | None, home: str) -> None:
 
 
 def _probe_host(host: str) -> None:
-    # fake-ip 模式下仅解析不会产生真实查询，需要再发起一次连接，让远端去解析
+    # in fake-ip mode a lookup alone sends no real query; open a connection so the far end resolves it
     try:
         socket.getaddrinfo(host, 80)
     except OSError:
@@ -261,7 +261,7 @@ def check_kill(cmd: str, wait: float) -> None:
     for target in (("1.1.1.1", 443), ("223.5.5.5", 443)):
         try:
             socket.create_connection(target, timeout=4).close()
-            if target[0] != "223.5.5.5":  # 223.5.5.5 属于引导 DNS 白名单，允许
+            if target[0] != "223.5.5.5":  # 223.5.5.5 is an allowed bootstrap DNS server
                 leaks.append(T(f"direct TCP to {target[0]}:{target[1]} succeeded", f"TCP 直连 {target[0]}:{target[1]} 成功"))
         except OSError:
             pass

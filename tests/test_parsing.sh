@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kill switch 节点解析回归测试：第一跳放行、落地排除、重叠按落地处理
+# Regression tests for kill switch node parsing: first hops allowed, landings excluded, overlaps treated as landings
 set -euo pipefail
 cd "$(dirname "$0")/.."
 expected=$'198.51.100.21\n198.51.100.22'

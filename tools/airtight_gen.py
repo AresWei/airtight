@@ -46,7 +46,7 @@ NAMES = {
 JUNK = "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
 TEST_URL = "https://www.gstatic.com/generate_204"
 
-# 服务 → (组名, 规则匹配条件)。顺序即规则优先级：越具体越靠前
+# service → (group name, rule matchers). Order is rule priority: the more specific, the earlier
 SERVICES: dict[str, tuple[str, list[str]]] = {
     "payment":   ("💳 支付",     ["GEOSITE,paypal", "GEOSITE,stripe"]),
     "crypto":    ("🪙 加密货币", ["GEOSITE,category-cryptocurrency"]),
@@ -57,7 +57,7 @@ SERVICES: dict[str, tuple[str, list[str]]] = {
     "google":    ("🔍 Google",   ["GEOSITE,google"]),
 }
 
-# 出口探针：让检测脚本的请求走指定服务组，从而验证该组的真实出口
+# Exit probe: send the checker's requests through a chosen service group, to test that group's real exit
 PROBE_DOMAINS = ["api.ipify.org", "api6.ipify.org", "api64.ipify.org", "ipv4.icanhazip.com", "ipv6.icanhazip.com",
                  "ifconfig.me", "checkip.amazonaws.com", "ipinfo.io",
                  "stun.cloudflare.com", "stun.l.google.com"]
@@ -309,7 +309,7 @@ def _scalar(v) -> str:
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return str(v)
-    return json.dumps(str(v), ensure_ascii=False)  # JSON 字符串是合法的 YAML
+    return json.dumps(str(v), ensure_ascii=False)  # a JSON string is valid YAML
 
 
 def _key(k: str) -> str:
@@ -353,7 +353,7 @@ def emit(obj, indent: int = 0) -> list[str]:
 
 # ---------------------------------------------------------------- build
 def go_escape(text: str) -> str:
-    """转义 Go RE2 元字符（re.escape 会转义空格等字符，RE2 不接受）"""
+    """Escape Go RE2 metacharacters (re.escape also escapes spaces and the like, which RE2 rejects)."""
     return re.sub(r"([\\.+*?()|\[\]{}^$])", r"\\\1", text)
 
 
@@ -366,7 +366,7 @@ def is_ip(host: str) -> bool:
 
 
 def compile_profile(profile: dict, strict: bool) -> dict:
-    """把 profile 编译为与客户端无关的模型；各 render_* 再把模型输出成具体格式"""
+    """Compile a profile into a client-independent model; each render_* turns the model into one format."""
     warnings: list[str] = []
     topology = profile.get("topology", "custom")
     front = profile.get("front", {})
@@ -385,7 +385,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         raise ProfileError(T("front.source = \"nodes\" needs [[front.nodes]]", "front.source = \"nodes\" 时需要提供 [[front.nodes]]"))
     landing_by_name = {l["name"]: l for l in landings}
 
-    # --- 落地节点：via → dialer-proxy
+    # --- landing nodes: via → dialer-proxy
     proxies = []
     for n in front_nodes:
         proxies.append(dict(n))
@@ -414,7 +414,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         proxies.append(p)
     _check_cycles(landings)
 
-    # --- 前置组
+    # --- front groups
     exclude_names = "|".join(go_escape(l["name"]) for l in landings)
     exclude = JUNK + (f"|{exclude_names}" if exclude_names else "")
     if front_source == "airport":
@@ -437,7 +437,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
             front_group["tolerance"] = int(front.get("tolerance", 150))
     groups = [front_group, {"name": FIXED, "type": "select", **pool}]
 
-    # --- 服务组
+    # --- service groups
     services = dict(profile.get("services", {}))
     default_target = services.pop("default", "fixed" if not landings else "front")
     custom = profile.get("custom_services", {})
@@ -447,7 +447,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     resolved: list[dict] = []
 
     def resolve_target(svc: str, target) -> tuple[list[str], str, bool]:
-        """返回 (proxies, group_type, 是否需要封 UDP)"""
+        """Return (proxies, group_type, whether UDP must be blocked)."""
         targets = target if isinstance(target, list) else [target]
         out, need_udp_block = [], False
         for t in targets:
@@ -502,7 +502,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     if d_udp:
         warnings.append(T("The default exit is a landing without UDP: all UDP will be blocked", "默认出口是不支持 UDP 的落地：全局 UDP 将被封锁"))
 
-    # --- 规则
+    # --- rules
     rules = ["DST-PORT,853,REJECT"] + [f"DOMAIN-SUFFIX,{d},REJECT" for d in DOH_BLOCK]
     rules += ["GEOSITE,private,DIRECT", "GEOIP,private,DIRECT,no-resolve"]
     probe = profile.get("check", {}).get("probe_via")
@@ -551,8 +551,8 @@ def render_mihomo(model: dict, source: str) -> str:
                                       dns_servers=dns_servers_yaml(model["region"])) + "\n" + "\n".join(emit(model["body"])) + "\n"
 
 
-# ---------------------------------------------------------------- render: mihomo JS 覆写（FlClash / Clash Verge Rev）
-# 与 BASE（YAML 文本）语义完全一致；CI 中用 node 执行 JS，与 YAML 输出逐字段比对
+# ---------------------------------------------------------------- render: mihomo JS override (FlClash / Clash Verge Rev)
+# Same meaning as BASE (the YAML text); CI runs the JS in node and compares it with the YAML field by field
 BASE_DICT = {
     "mode": "rule", "ipv6": False, "log-level": "warning", "unified-delay": True,
     "tcp-concurrent": True, "find-process-mode": "strict", "routing-mark": ROUTING_MARK,
@@ -614,7 +614,7 @@ def render_mihomo_js(model: dict, source: str) -> str:
 
 # ---------------------------------------------------------------- render: Shadowrocket（iPhone / iPad / Mac）
 BM = "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Shadowrocket"
-SR_SERVICES = {   # 服务 → blackmatrix7 规则集（不带 _Resolve：IP 规则均为 no-resolve，不触发本地解析）
+SR_SERVICES = {   # service → blackmatrix7 rule sets (not the _Resolve ones: IP rules are no-resolve, so nothing resolves locally)
     "payment":   ["PayPal", "Stripe"],
     "crypto":    ["Cryptocurrency"],
     "ai":        ["OpenAI", "Claude", "Gemini"],
@@ -626,10 +626,10 @@ SR_SERVICES = {   # 服务 → blackmatrix7 规则集（不带 _Resolve：IP 规
 SR_LAN = f"{BM}/Lan/Lan.list"
 SR_CN = f"{BM}/ChinaMax/ChinaMax_Domain.list"
 SR_DNS = {
-    # strict：所有查询走海外 DoH（经代理），国内服务商看不到任何查询；国内网站可能略慢
+    # strict: every query goes to overseas DoH through the proxy, so no Chinese provider sees a query; Chinese sites may be a little slower
     "strict":   ("https://1.1.1.1/dns-query,https://8.8.8.8/dns-query",
                  "https://1.0.0.1/dns-query,https://8.8.4.4/dns-query"),
-    # balanced：国内 DoH，国内网站更快；但国内 DNS 服务商能看到你查询的域名（运营商仍看不到）
+    # balanced: Chinese DoH, faster for Chinese sites; the Chinese DNS provider sees your queries (the ISP still does not)
     "balanced": ("https://223.5.5.5/dns-query,https://1.12.12.12/dns-query",
                  "https://223.6.6.6/dns-query,https://120.53.53.53/dns-query"),
 }
@@ -702,7 +702,7 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
         if svc["type"] == "fallback":
             lines.append(f"{svc['name']} = fallback,{members},{test}")
         elif any(m in model["exclude_names"] for m in svc["members"]):
-            # 落地节点需在 App 内手动添加；未添加时选中 REJECT，宁断勿漂
+            # landing nodes are added by hand in the app; until then the group selects REJECT: fail rather than drift
             lines.append(f"{svc['name']} = select,{members},REJECT")
         else:
             lines.append(f"{svc['name']} = select,{members}")
@@ -743,9 +743,9 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
         lines.append(O("# 5) Nothing else goes direct: Chinese sites also see the proxy's exit",
                        "# 5) 除局域网外不直连：国内网站看到的也是代理出口"))
     lines += [f"FINAL,{DEFAULT}", ""]
-    # UDP：由 [General] 的 udp-policy-not-supported-behaviour = REJECT 统一兜底
+    # UDP: covered by udp-policy-not-supported-behaviour = REJECT in [General]
 
-    # 手动步骤：Shadowrocket 的节点与代理链只能在 App 内设置
+    # Manual steps: Shadowrocket nodes and proxy chains can only be set inside the app
     steps: list[tuple[str, str]] = []   # (English, Chinese)
     for l in model["landings"]:
         via = {"front": FRONT, "fixed": FIXED}.get(l["via"], l["via"])

@@ -95,7 +95,7 @@ need_root() { [[ $EUID -eq 0 ]] || die "$(L "Root privileges required (run with 
 is_ip() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ || $1 == *:* ]]; }
 is_ip_any() { is_ip "$1"; }
 
-# ------------------------------------------------------------------ 节点解析
+# ------------------------------------------------------------------ node parsing
 IFS= read -r -d '' AWK_PROG <<'AWK' || true
 function flush(   s, land) {
   if (item == "") return
@@ -134,8 +134,8 @@ resolve_host() {
   { dig +short A "$h"; dig +short AAAA "$h"; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+$' | grep -E '[.:]' || true
 }
 
-# ------------------------------------------------------------------ 客户端识别
-core_processes() {  # 打印 "pid name"
+# ------------------------------------------------------------------ client detection
+core_processes() {  # prints "pid name"
   ps -axo pid=,comm= 2>/dev/null | while read -r pid path; do
     local name=${path##*/}
     [[ $name =~ $CORE_RE ]] && echo "$pid $name"
@@ -143,7 +143,7 @@ core_processes() {  # 打印 "pid name"
   return 0
 }
 
-core_args() {  # pid → "dir<TAB>file"（路径可含空格，如 Application Support）
+core_args() {  # pid → "dir<TAB>file" (paths may contain spaces, e.g. Application Support)
   local args dir="" file="" re_d=' -d (.*)' re_f=' -f (.*)'
   args=$(ps -o args= -p "$1" 2>/dev/null) || return 0
   if [[ $args =~ $re_d ]]; then dir=${BASH_REMATCH[1]}; dir=${dir%% -[a-zA-Z]*}; fi
@@ -168,7 +168,7 @@ known_dirs() {
     "$h/.config/mihomo" "$h/.config/clash"
 }
 
-yaml_with_proxies() {  # dir → 含 proxies 的 yaml
+yaml_with_proxies() {  # dir → yaml files that contain proxies
   find "$1" -maxdepth 3 -name '*.yaml' -size -20M -exec grep -l '^proxies:' {} + 2>/dev/null || true
 }
 
@@ -271,7 +271,7 @@ collect_nodes() {
   fi
 }
 
-# ------------------------------------------------------------------ 规则
+# ------------------------------------------------------------------ rules
 render_rules() {
   echo "table <airtight_nodes> persist { $* }"
   echo "table <airtight_boot> persist { ${BOOTSTRAP_V4[*]} }"
@@ -334,7 +334,7 @@ load_saved_flags() {
   parse_flags "${saved[@]}"
 }
 
-# ------------------------------------------------------------------ 命令
+# ------------------------------------------------------------------ commands
 cmd_up() {
   need_root
   parse_flags "$@"
@@ -500,6 +500,6 @@ case ${1:-} in
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;
-  render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
+  render)    shift; cmd_render "$@" ;;                          # debug: print the rules only
   *) usage; exit 1 ;;
 esac

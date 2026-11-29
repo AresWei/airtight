@@ -1,4 +1,4 @@
-"""mihomo-js 覆写脚本与 YAML 输出必须语义一致：用 node 执行脚本，与 YAML 逐字段比对"""
+"""The mihomo-js override script must mean the same as the YAML output: run it in node and compare field by field."""
 import glob, json, subprocess, sys, yaml
 DEMO = {"name": "demo-airport", "type": "ss", "server": "198.51.100.1", "port": 8388, "cipher": "aes-128-gcm", "password": "x"}
 fail = 0
