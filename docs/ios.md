@@ -70,7 +70,7 @@ dns = "balanced"   # local DoH: faster local sites, but the local DNS provider s
 
 ## 5. Check
 
-With Shadowrocket on, open the [leak checker](check/) in Safari, enter your landing IP and run the checks.
+With Shadowrocket on, open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in Safari, enter your landing IP and run the checks.
 
 <p align="center"><img src="images/en/checker-result.png" alt="Leak checker result (simulated data)" width="300"></p>
 

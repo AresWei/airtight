@@ -25,7 +25,7 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 
 ### AI, e-commerce and account management: a fixed exit comes first
 - Use the `chain` preset. Point `ai`, `payment` and similar services at the landing in `[services]`, and set `[check] probe_via = "ai"`.
-- Verify with `python3 check/airtight_check.py --expect-exit <landing IP>`, or the [leak checker](check/) on your phone. Both `exit` and `udp` must pass.
+- Verify with `python3 check/airtight_check.py --expect-exit <landing IP>`, or the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) on your phone. Both `exit` and `udp` must pass.
 - Use **same-region** backups for landings: `ai = ["🏠 Landing-US-1", "🏠 Landing-US-2"]`. A backup in another country triggers risk checks when it takes over.
 - Match your browser's time zone and language to the landing's region. That's consistency at the risk-scoring level, which Airtight doesn't handle.
 

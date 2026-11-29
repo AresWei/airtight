@@ -27,7 +27,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
-Then confirm the result with the [leak checker](docs/check/). It runs in any browser, including Safari on iPhone.
+Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html). It runs in any browser, including Safari on iPhone. The page is a single file, [`docs/check/index.html`](docs/check/index.html), served straight from this repository by raw.githack.com; you can also download it and open it locally.
 
 ## Pick a topology
 
@@ -139,7 +139,7 @@ Besides the egress allowlist, the kill switch also:
 
 ## Check your setup
 
-On a phone, open the [leak checker](docs/check/) in the browser. On a computer you can also run the script.
+On a phone, open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in the browser. On a computer you can also run the script.
 
 <p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
 <p align="center"><sub>Leak checker result, shown with simulated data</sub></p>
@@ -169,6 +169,10 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # test the
 - [ ] Stash and sing-box output
 - [ ] End-to-end leak regression with a real mihomo core in CI
 - [ ] OpenWrt gateway mode
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report leaks privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

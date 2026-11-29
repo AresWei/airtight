@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report / 私下安全报告
+    url: https://github.com/AresWei/airtight/security/advisories/new
+    about: Traffic leaking outside the proxy / 流量绕过代理

@@ -52,7 +52,7 @@ Landing nodes in a chain are recognised and **never** allowed direct; only your 
 python check\airtight_check.py --expect-exit <landing IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
 ```
 
-You can also open the [leak checker](check/) in your browser. It adds a browser-level check of the WebRTC UDP exit.
+You can also open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in your browser. It adds a browser-level check of the WebRTC UDP exit.
 
 ## FlClash pitfalls
 

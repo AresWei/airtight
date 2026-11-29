@@ -53,7 +53,7 @@ FlClash 在 Windows 上把运行配置写在 `%APPDATA%\com.follow\clash\config.
 python check\airtight_check.py --expect-exit <落地IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
 ```
 
-也可以在浏览器中打开[网页检测页](../check/?lang=zh)。它会额外检查浏览器层面的 WebRTC UDP 出口。
+也可以在浏览器中打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)。它会额外检查浏览器层面的 WebRTC UDP 出口。
 
 ## FlClash 特有的注意点
 

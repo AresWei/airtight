@@ -1,0 +1,38 @@
+name: Bug report / 问题反馈
+description: Something does not work as documented / 与文档描述不符
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found traffic leaking outside the proxy? Please use a [private security advisory](https://github.com/AresWei/airtight/security/advisories/new) instead.
+        发现流量绕过代理？请改用[私下安全报告](https://github.com/AresWei/airtight/security/advisories/new)。
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / 平台
+      options: [Windows, macOS, Linux, iPhone / iPad, Android, Other]
+    validations: {required: true}
+  - type: input
+    id: client
+    attributes:
+      label: Proxy client and version / 客户端及版本
+      placeholder: FlClash 0.9.5, Shadowrocket 2.2.x, Clash Verge Rev 2.x …
+    validations: {required: true}
+  - type: dropdown
+    id: topology
+    attributes:
+      label: Topology / 拓扑
+      options: [direct, chain, relay, multi-landing, double-chain, custom profile]
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened / 发生了什么
+      description: Steps, expected result, actual result / 操作步骤、预期结果、实际结果
+    validations: {required: true}
+  - type: textarea
+    id: logs
+    attributes:
+      label: doctor / checker output / 诊断输出
+      description: Output of `doctor` and `check/airtight_check.py --json`. Remove IP addresses and node names. / 请去掉 IP 和节点名。
+      render: text
