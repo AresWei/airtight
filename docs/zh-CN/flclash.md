@@ -15,7 +15,7 @@ FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持
 
 <p align="center"><img src="../images/zh/flclash-tools-zh.png" alt="FlClash 工具页：进阶配置" width="100%"></p>
 <p align="center"><img src="../images/zh/flclash-profiles-zh.png" alt="FlClash 配置页：右键订阅卡片" width="100%"></p>
-<p align="center"><sub>FlClash 0.9.5 Windows 版真实界面，订阅名与流量信息已模糊处理。</sub></p>
+<p align="center"><sub><b>FlClash Windows 版：脚本放在哪里。</b>FlClash 0.9.5 Windows 版真实界面，订阅名与流量信息已模糊处理。<br><b>图例：</b>青色框标出要操作的位置；截图下方带编号的一行是对应步骤，圆点行是同一页里还要检查的设置。</sub></p>
 
 ### 1. 生成你的配置
 

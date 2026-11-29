@@ -28,6 +28,10 @@ python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js
 
 Menu names below are FlClash's own English strings (version 0.9.x).
 
+<p align="center"><img src="images/en/flclash-tools-en.png" alt="FlClash Tools page with Advanced configuration marked" width="100%"></p>
+<p align="center"><img src="images/en/flclash-profiles-en.png" alt="FlClash Profiles page with the subscription card marked" width="100%"></p>
+<p align="center"><sub><b>FlClash on Windows: where the script goes.</b> Real FlClash 0.9.5 Windows screens. The interface text was translated in the image to FlClash's own English strings (from its <code>arb/intl_en.arb</code>), so every label matches the English app. Subscription names and usage are blurred.<br><b>Legend:</b> the teal frame marks the control to use; the numbered line under each screen is that step, and the dotted lines are follow-up settings on the same page.</sub></p>
+
 1. **Tools → Advanced configuration → Script** → add a script, name it `Airtight`, paste all of `my-airtight.js` and save.
 2. **Profiles** → **right-click your subscription** (long-press on a phone) → **Extend** → **Script** → **Extend script** → choose `Airtight`.
 3. **Tools → Advanced configuration → DNS**: leave the **Override entries** empty. FlClash says added entries "replace the DNS of URL and file profiles", which would undo Airtight's DNS.
