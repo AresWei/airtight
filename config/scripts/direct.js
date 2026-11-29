@@ -3,9 +3,11 @@
 // 拓扑：direct · 机场单跳
 // 来源：profiles/direct.toml
 //
-// 适用：FlClash（配置 → 右上角「脚本」→ 新建）、Clash Verge Rev（全局扩展脚本）、Clash Party
+// FlClash：工具 → 进阶配置 → 脚本 → 添加；再在 配置 → 右键订阅 → 扩展 → 脚本 → 扩展脚本 中选择它
+// FlClash: Tools → Advanced configuration → Script → add; then Profiles → right-click → Extend → Script → Extend script
+// 也适用：Clash Verge Rev（全局扩展脚本）、Clash Party
 // 作用：保留订阅里的节点与 proxy-providers，覆盖 DNS / TUN / 嗅探 / 代理组 / 规则。
-// 注意：请关闭客户端自带的「DNS 覆写」，否则它会替换本脚本的 DNS 设置。
+// 注意：FlClash「进阶配置 → DNS」的覆写项保持为空，否则会替换本脚本的 DNS 设置。
 // ==============================================================================
 function main(config) {
   var A = {

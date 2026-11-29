@@ -13,7 +13,8 @@ Both give the same result: CI runs the JS script and compares it field by field 
 
 ## Windows, step by step
 
-<p align="center"><img src="images/en/setup-flclash-windows.svg" alt="Windows setup with FlClash in five steps" width="100%"></p>
+<p align="center"><img src="images/en/flclash-dashboard-en.png" alt="FlClash dashboard with Profiles, Tools and the TUN switch marked" width="100%"></p>
+<p align="center"><sub>FlClash's own screenshot (macOS build, from <a href="https://github.com/chen08209/FlClash">chen08209/FlClash</a>, GPL-3.0). The Windows app has the same layout.</sub></p>
 
 ### 1. Generate your configuration
 
@@ -24,13 +25,14 @@ python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js
 ```
 
 ### 2. Turn on the script in FlClash
-1. **Profiles** → **Script** in the top right → New. Paste all of `my-airtight.js` and save.
-2. Open your subscription's settings and choose this script as its override.
-3. **Turn off FlClash's own "Override DNS".** While it's on, FlClash replaces the script's DNS section, and protections such as the overseas DoH default and `respect-rules` stop working.
-4. **Settings → Virtual NIC / TUN**: on. Grant administrator rights the first time.
-5. Keep IPv6 off.
 
-> Menu names vary between versions; follow the function described.
+Menu names below are FlClash's own English strings (version 0.9.x).
+
+1. **Tools → Advanced configuration → Script** → add a script, name it `Airtight`, paste all of `my-airtight.js` and save.
+2. **Profiles** → **right-click your subscription** (long-press on a phone) → **Extend** → **Script** → **Extend script** → choose `Airtight`.
+3. **Tools → Advanced configuration → DNS**: leave the **Override entries** empty. FlClash says added entries "replace the DNS of URL and file profiles", which would undo Airtight's DNS.
+4. **TUN**: turn it on from the dashboard tile (or **Tools → Advanced configuration → Network**). FlClash notes that "TUN works only in administrator mode", so run FlClash as administrator.
+5. Keep IPv6 off.
 
 ### 3. Kill switch
 
@@ -56,14 +58,14 @@ You can also open the [leak checker](check/) in your browser. It adds a browser-
 
 | Issue | What happens | Fix |
 |---|---|---|
-| "Override DNS" switch | Replaces the whole DNS section of the config | Turn it off |
+| DNS **Override entries** | Entries under Advanced configuration → DNS replace the profile's DNS | Keep the list empty |
 | System proxy only | Only apps that honour system proxy settings use the proxy; others go direct | Use TUN, not system proxy alone |
 | Portable build's config folder | The portable build still writes to `%APPDATA%\com.follow\clash` | `-Config auto` works as usual |
 | Switching subscriptions | The new subscription's node IPs aren't on the allowlist yet | Run `Refresh` after switching |
 
 ## Android
 
-The same script works on Android: paste the script, turn off "Override DNS", start the VPN. Android itself provides the kill switch:
+The same script works on Android: add it under Tools → Advanced configuration → Script, attach it with Profiles → long-press → Extend, keep the DNS override entries empty, and start the VPN. Android itself provides the kill switch:
 
 1. **Settings → Network & internet → VPN → gear icon next to FlClash**
 2. Turn on **Always-on VPN**

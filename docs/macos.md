@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev** | mihomo | Global extend config (Merge) | `--config auto` | Switches system DNS to a public address when TUN starts, which is exactly what TUN hijacking needs |
 | Clash Party | mihomo | YAML override, applied globally | `--config auto` | Asks for permission the first time TUN starts |
-| FlClash | mihomo | Override script / imported config | `--config auto` | Watch its "Override DNS" switch |
+| FlClash | mihomo | Override script / imported config | `--config auto` | Keep DNS override entries empty; see the [FlClash guide](flclash.md) |
 | Shadowrocket | Shadowrocket | `config/shadowrocket/*.conf` | `--nodes nodes.txt` | Same steps as the [iPhone guide](ios.md) |
 | Plain mihomo (launchd) | mihomo | As `config.yaml` | `--config auto` | Advanced |
 
@@ -44,7 +44,7 @@ Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never 
 
 ### Clash Party / FlClash
 - Turn on TUN and apply the Airtight config as a global override.
-- Turn off the client's own DNS takeover or "Override DNS", or match Airtight: overseas DoH by default, `respect-rules` on, local DoH only for local domains.
+- Turn off the client's own DNS takeover (in FlClash: keep **Advanced configuration → DNS** override entries empty), or match Airtight: overseas DoH by default, `respect-rules` on, local DoH only for local domains.
 - If the client **doesn't** change system DNS for you, set it to a public address by hand (see the first row below).
 
 ## Leak paths specific to macOS

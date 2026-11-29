@@ -13,7 +13,9 @@ FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持
 
 ## Windows：完整步骤
 
-<p align="center"><img src="../images/zh/setup-flclash-windows.svg" alt="FlClash Windows 设置流程" width="100%"></p>
+<p align="center"><img src="../images/zh/flclash-tools-zh.png" alt="FlClash 工具页：进阶配置" width="100%"></p>
+<p align="center"><img src="../images/zh/flclash-profiles-zh.png" alt="FlClash 配置页：右键订阅卡片" width="100%"></p>
+<p align="center"><sub>FlClash 0.9.5 Windows 版真实界面，订阅名与流量信息已模糊处理。</sub></p>
 
 ### 1. 生成你的配置
 
@@ -24,13 +26,14 @@ python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js
 ```
 
 ### 2. 在 FlClash 中启用脚本
-1. **配置** 页 → 右上角 **脚本** → 新建，粘贴 `my-airtight.js` 的全部内容并保存。
-2. 回到订阅，在其设置中选择使用这个脚本覆写。
-3. **关闭 FlClash 自带的「覆写 DNS」**。开启状态下，它会用自己的 DNS 设置替换脚本中的 DNS 段，海外 DoH 默认上游、`respect-rules` 等防泄漏设置都会失效。
-4. **设置 → 虚拟网卡 / TUN**：开启。首次开启需要授予管理员权限。
-5. IPv6 保持关闭。
 
-> 各版本的菜单名称可能不同，以功能为准。
+以下菜单名称取自 FlClash 0.9.x 的官方中文翻译。
+
+1. **工具 → 进阶配置 → 脚本** → 添加，名称填 `Airtight`，粘贴 `my-airtight.js` 的全部内容并保存。
+2. **配置** → **在订阅卡片上点右键**（手机上长按）→ **扩展** → **脚本** → **扩展脚本** → 选择 `Airtight`。
+3. **工具 → 进阶配置 → DNS**：**覆写项**保持为空。FlClash 的说明是"添加的项覆写 URL 和文件配置的 DNS"，一旦添加，就会替换掉 Airtight 的 DNS 设置。
+4. **虚拟网卡**：在仪表盘上开启（或在 **工具 → 进阶配置 → 网络** 里开启）。FlClash 提示"虚拟网卡仅在管理员模式生效"，请以管理员身份运行 FlClash。
+5. IPv6 保持关闭。
 
 ### 3. kill switch
 
@@ -56,14 +59,14 @@ python check\airtight_check.py --expect-exit <落地IP> --kill-cmd "taskkill /F 
 
 | 问题 | 说明 | 处理 |
 |---|---|---|
-| 「覆写 DNS」开关 | 会整体替换配置中的 DNS 段 | 关闭 |
+| DNS「覆写项」 | 进阶配置 → DNS 里添加的项会替换配置中的 DNS | 保持为空 |
 | 「系统代理」模式 | 只有遵守系统代理设置的程序会走代理，其他程序直连 | 用 TUN，不要只开系统代理 |
 | 便携版的配置目录 | 便携版仍把配置写在 `%APPDATA%\com.follow\clash` | kill switch 的 auto 模式照常可用 |
 | 切换订阅 | 新订阅的节点 IP 不在白名单中 | 切换后执行 `Refresh` |
 
 ## Android
 
-脚本与 Windows 通用，步骤相同：粘贴脚本、关闭「覆写 DNS」、开启 VPN。kill switch 交给系统完成：
+脚本与 Windows 通用，步骤相同：在「工具 → 进阶配置 → 脚本」中添加脚本，在「配置 → 长按订阅 → 扩展」中挂上脚本，DNS 覆写项保持为空，然后开启 VPN。kill switch 交给系统完成：
 
 1. **设置 → 网络和互联网 → VPN → FlClash 旁的齿轮**
 2. 打开 **始终开启的 VPN**

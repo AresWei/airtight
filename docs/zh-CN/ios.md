@@ -7,6 +7,7 @@
 先说清楚 iOS 的边界：**iOS 不允许第三方应用设置防火墙，因此没有电脑上那种"进程一死就断网"的硬性 kill switch。** 系统里唯一类似的机制（VPN 配置中的 `includeAllNetworks`）只能由客户端开发者启用，而且有已知问题，主流代理客户端通常没有开放。所以 iPhone 端靠三层保障：**配置层封住泄漏路径，按需求连接缩短断线时间，用检测页验证结果。**
 
 <p align="center"><img src="../images/zh/setup-iphone.svg" alt="iPhone 设置流程" width="100%"></p>
+<p align="center"><sub>示意图，非 App 截图。Shadowrocket 的实际菜单名称见下方各步骤。</sub></p>
 
 ## 1. 导入配置
 

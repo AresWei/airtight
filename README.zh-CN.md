@@ -109,7 +109,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | | 文档 | 内容 |
 |---|---|---|
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
-| 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、关闭「覆写 DNS」、Android 系统级 kill switch |
+| 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
 | 🔍 | [网页检测页](docs/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |

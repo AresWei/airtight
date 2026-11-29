@@ -430,7 +430,6 @@ DIAGRAMS = {
     "topologies": topologies,
     "udp-trap": udp_trap,
     "setup-iphone": lambda t: steps(t, "ip", phone),
-    "setup-flclash-windows": lambda t: steps(t, "fl", window),
 }
 
 

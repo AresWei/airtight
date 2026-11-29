@@ -38,7 +38,7 @@ Firewall rules **survive reboots**, so the time between boot and the proxy start
 ## Client settings
 
 ### FlClash
-Full steps in the **[FlClash guide](flclash.md)**. In short: use the override script from `config/scripts/`, turn off FlClash's own "Override DNS", turn on the Virtual NIC (TUN). `-Config auto` finds `%APPDATA%\com.follow\clash` by itself.
+Full steps in the **[FlClash guide](flclash.md)**. In short: add the script under **Tools → Advanced configuration → Script**, attach it with **Profiles → right-click → Extend**, keep **DNS override entries** empty, and turn on **TUN** as administrator. `-Config auto` finds `%APPDATA%\com.follow\clash` by itself.
 
 ### Clash Verge Rev
 1. **Settings → Service Mode → Install.** Without the service, TUN won't start unless Verge runs as administrator.

@@ -10,7 +10,7 @@
 | Setup | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
 | **Clash Verge Rev** (desktop) | mihomo | Global extend config (Merge) | `--config auto` | TUN needs permission or the service |
-| Clash Party / FlClash (desktop) | mihomo | YAML override / script, applied globally | `--config auto` | Watch the client's own DNS override |
+| Clash Party / FlClash (desktop) | mihomo | YAML override / script, applied globally | `--config auto` | Keep the client's DNS override empty (FlClash: [guide](flclash.md)) |
 | **Plain mihomo + systemd** (server / advanced) | mihomo | As `config.yaml` | `--config auto` | Most stable; best for headless machines |
 
 ## Three steps

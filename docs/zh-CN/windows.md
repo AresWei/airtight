@@ -50,7 +50,7 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 3. 关闭客户端中「接管 / 控制 DNS」一类的选项，或保持其内容与 Airtight 一致。
 
 ### FlClash
-完整步骤见 **[FlClash 方案](flclash.md)**。要点：使用 `config/scripts/` 下的覆写脚本、关闭 FlClash 自带的「覆写 DNS」、开启虚拟网卡（TUN）。kill switch 的 `-Config auto` 能自动找到 `%APPDATA%\com.follow\clash`。
+完整步骤见 **[FlClash 方案](flclash.md)**。要点：在「工具 → 进阶配置 → 脚本」中添加脚本，在「配置 → 右键订阅 → 扩展」中挂上脚本，DNS「覆写项」保持为空，以管理员身份开启「虚拟网卡」。kill switch 的 `-Config auto` 能自动找到 `%APPDATA%\com.follow\clash`。
 
 ### v2rayN（Xray / sing-box 内核）
 Airtight 生成的是 mihomo 配置，v2rayN 不能直接使用。可以这样配合：

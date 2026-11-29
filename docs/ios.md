@@ -7,6 +7,7 @@
 First, the limits of iOS: **apps can't install firewall rules, so iOS has no hard kill switch that cuts traffic the moment the proxy dies.** The one system mechanism that comes close (`includeAllNetworks` in a VPN profile) can only be turned on by the app developer, has known problems, and mainstream proxy apps don't expose it. On iPhone, Airtight relies on three layers instead: **a configuration that closes the leak paths, On Demand to shorten any gap, and the leak checker to verify the result.**
 
 <p align="center"><img src="images/en/setup-iphone.svg" alt="iPhone setup with Shadowrocket in five steps" width="100%"></p>
+<p align="center"><sub>Schematic drawing, not app screenshots. Shadowrocket's own menu names are given in the steps below.</sub></p>
 
 ## 1. Import the configuration
 
