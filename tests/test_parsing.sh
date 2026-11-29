@@ -14,10 +14,10 @@ done
 
 # Messages: English by default, Chinese with AIRTIGHT_LANG=zh or a zh_* locale
 for os in ${TEST_OS:-linux macos}; do
-  en=$(LANG=C.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" 2>&1 || true)
+  en=$(LC_ALL= LC_MESSAGES= LANG=C.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" 2>&1 || true)
   zh=$(AIRTIGHT_LANG=zh "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" 2>&1 || true)
-  zl=$(LANG=zh_CN.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" 2>&1 || true)
-  err=$(LANG=C.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" render --config 2>&1 || true)
+  zl=$(LC_ALL= LC_MESSAGES= LANG=zh_CN.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" 2>&1 || true)
+  err=$(LC_ALL= LC_MESSAGES= LANG=C.UTF-8 "${BASH_BIN:-bash}" "killswitch/$os/airtight.sh" render --config 2>&1 || true)
   if [[ $en != *"Usage:"* || $zh != *"用法："* || $zl != *"用法："* || $err != *"--config needs a value"* ]]; then
     echo "FAIL [$os]: language selection"; exit 1
   fi

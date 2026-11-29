@@ -59,6 +59,10 @@ jobs:
           curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m
           mkdir -p /tmp/mh
+          R=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
+          for f in geosite.dat:GeoSite.dat country.mmdb:Country.mmdb geoip.metadb:geoip.metadb; do
+            curl -fsSL --retry 5 --retry-all-errors -o "/tmp/mh/${f#*:}" "$R/${f%%:*}"
+          done
           for f in config/topologies/*.yaml config/zh-CN/topologies/*.yaml; do
             python - "$f" /tmp/mh/config.yaml <<'PY'
           import sys, yaml
