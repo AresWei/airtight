@@ -46,7 +46,10 @@ dns:
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
   nameserver-policy:              # 私有域名与你所在国家（US）的域名在本地解析；其余经代理发出
-    "geosite:private,+.us,+.gov,+.mil,+.edu":
+    "geosite:private":
+      - https://1.0.0.1/dns-query
+      - https://9.9.9.9/dns-query
+    "+.us,+.gov,+.mil,+.edu":
       - https://1.0.0.1/dns-query
       - https://9.9.9.9/dns-query
   # 刻意不使用 fallback：它会并发查询国内与海外上游，本身就是泄漏

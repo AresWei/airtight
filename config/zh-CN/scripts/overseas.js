@@ -57,7 +57,11 @@ function main(config) {
           "https://8.8.8.8/dns-query"
         ],
         "nameserver-policy": {
-          "geosite:private,+.us,+.gov,+.mil,+.edu": [
+          "geosite:private": [
+            "https://1.0.0.1/dns-query",
+            "https://9.9.9.9/dns-query"
+          ],
+          "+.us,+.gov,+.mil,+.edu": [
             "https://1.0.0.1/dns-query",
             "https://9.9.9.9/dns-query"
           ]

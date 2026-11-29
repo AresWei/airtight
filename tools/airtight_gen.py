@@ -152,8 +152,11 @@ def dns_servers(region: dict) -> dict:
     if home_cn:
         policy = {"geosite:cn,private": CN_DOH}
     else:
-        keys = ",".join(["geosite:private"] + [f"+.{t}" for t in home_suffixes(region)])
-        policy = {keys: direct}
+        # geosite lists and plain domains can't share a key: mihomo reads every entry of a
+        # "geosite:" key as a geosite list name
+        policy = {"geosite:private": direct}
+        if home_suffixes(region):
+            policy[",".join(f"+.{t}" for t in home_suffixes(region))] = direct
     return {"default-nameserver": plain, "proxy-server-nameserver": boot, "direct-nameserver": direct,
             "nameserver": REMOTE_DOH, "nameserver-policy": policy}
 

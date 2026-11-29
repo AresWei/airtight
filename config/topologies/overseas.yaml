@@ -46,7 +46,10 @@ dns:
     - https://1.1.1.1/dns-query
     - https://8.8.8.8/dns-query
   nameserver-policy:              # private names and your country's domains (US) resolve locally; the rest goes through the proxy
-    "geosite:private,+.us,+.gov,+.mil,+.edu":
+    "geosite:private":
+      - https://1.0.0.1/dns-query
+      - https://9.9.9.9/dns-query
+    "+.us,+.gov,+.mil,+.edu":
       - https://1.0.0.1/dns-query
       - https://9.9.9.9/dns-query
   # no fallback on purpose: it queries domestic and overseas upstreams at once, which is itself a leak
