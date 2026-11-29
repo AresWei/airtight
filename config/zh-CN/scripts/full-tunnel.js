@@ -114,28 +114,32 @@ function main(config) {
         "url": "https://www.gstatic.com/generate_204",
         "interval": 300,
         "lazy": true,
-        "tolerance": 150
+        "tolerance": 150,
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🔒 固定出口",
         "type": "select",
         "include-all": true,
         "exclude-filter": "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset",
-        "filter": "(?i:🇺🇸|美国|美國|洛杉矶|圣何塞|硅谷|西雅图|纽约|United States|America|Los Angeles|San Jose|Seattle|New York)|(^|[^A-Za-z])(US|USA)([^A-Za-z]|$)"
+        "filter": "(?i:🇺🇸|美国|美國|洛杉矶|圣何塞|硅谷|西雅图|纽约|United States|America|Los Angeles|San Jose|Seattle|New York)|(^|[^A-Za-z])(US|USA)([^A-Za-z]|$)",
+        "empty-fallback": "REJECT"
       },
       {
         "name": "💳 支付",
         "type": "select",
         "proxies": [
           "🔒 固定出口"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🤖 AI 服务",
         "type": "select",
         "proxies": [
           "🔒 固定出口"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🌐 默认代理",
@@ -143,7 +147,8 @@ function main(config) {
         "proxies": [
           "🛫 前置节点",
           "🔒 固定出口"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       }
     ],
     "rules": [

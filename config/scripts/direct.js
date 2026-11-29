@@ -113,27 +113,31 @@ function main(config) {
         "url": "https://www.gstatic.com/generate_204",
         "interval": 300,
         "lazy": true,
-        "tolerance": 150
+        "tolerance": 150,
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🔒 Fixed exit",
         "type": "select",
         "include-all": true,
-        "exclude-filter": "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset"
+        "exclude-filter": "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset",
+        "empty-fallback": "REJECT"
       },
       {
         "name": "💳 Payments",
         "type": "select",
         "proxies": [
           "🔒 Fixed exit"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🤖 AI",
         "type": "select",
         "proxies": [
           "🔒 Fixed exit"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🌐 Default",
@@ -141,7 +145,8 @@ function main(config) {
         "proxies": [
           "🔒 Fixed exit",
           "🛫 Front"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       }
     ],
     "rules": [

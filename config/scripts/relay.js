@@ -133,21 +133,24 @@ function main(config) {
         "type": "select",
         "proxies": [
           "🔁 Relay-HK"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🔒 Fixed exit",
         "type": "select",
         "proxies": [
           "🔁 Relay-HK"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🤖 AI",
         "type": "select",
         "proxies": [
           "🏠 Landing-JP"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🌐 Default",
@@ -156,7 +159,8 @@ function main(config) {
           "🏠 Landing-JP",
           "🔒 Fixed exit",
           "🛫 Front"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       }
     ],
     "rules": [

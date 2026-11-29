@@ -92,15 +92,19 @@ proxy-groups:
   - name: "🛫 Front"
     type: "select"
     proxies: ["🔁 Relay-HK"]
+    empty-fallback: "REJECT"
   - name: "🔒 Fixed exit"
     type: "select"
     proxies: ["🔁 Relay-HK"]
+    empty-fallback: "REJECT"
   - name: "🤖 AI"
     type: "select"
     proxies: ["🏠 Landing-JP"]
+    empty-fallback: "REJECT"
   - name: "🌐 Default"
     type: "select"
     proxies: ["🏠 Landing-JP", "🔒 Fixed exit", "🛫 Front"]
+    empty-fallback: "REJECT"
 rules:
   - "DST-PORT,853,REJECT"
   - "DOMAIN-SUFFIX,dns.google,REJECT"

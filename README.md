@@ -13,7 +13,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 |---|---|---|---|
 | DNS leak | Foreign domains resolved by local DNS; `fallback` queries both sides at once; browsers' built-in DoH/DoT | Overseas DoH as the default upstream, sent through the proxy (`respect-rules`); local DoH only for local domains; no `fallback`; port 853 and common DoH hosts blocked | Config |
 | Exit IP drift | `url-test` switching nodes; local DNS answers that don't match the exit; IPv6 going direct | Sensitive services pinned to one exit; fake-ip plus sniffing so the exit resolves; IPv6 off | Config |
-| Fallback to direct | `DIRECT` listed inside proxy groups | No group ever contains `DIRECT`. If every node fails, requests fail | Config |
+| Fallback to direct | `DIRECT` listed inside proxy groups; an empty group (no node matched, or the subscription failed to load) silently becoming DIRECT | No group ever contains `DIRECT`, and every group sets `empty-fallback: REJECT`. If every node fails, requests fail | Config |
 | Proxy crashed or killed | TUN routes vanish with the process | Egress allowlist on physical network cards (nftables / pf / Windows Firewall): only LAN and first-hop nodes may leave | **OS** |
 | Boot-time gap | The seconds before the proxy starts | systemd / LaunchDaemon / persistent firewall rules active from boot | **OS** |
 

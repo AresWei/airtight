@@ -134,27 +134,31 @@ function main(config) {
         "url": "https://www.gstatic.com/generate_204",
         "interval": 300,
         "lazy": true,
-        "tolerance": 150
+        "tolerance": 150,
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🔒 固定出口",
         "type": "select",
         "include-all": true,
-        "exclude-filter": "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset|🪜 中间跳-JP|🏠 住宅-US"
+        "exclude-filter": "(?i)官网|流量|剩余|到期|过期|套餐|订阅|重置|traffic|expire|subscription|reset|🪜 中间跳-JP|🏠 住宅-US",
+        "empty-fallback": "REJECT"
       },
       {
         "name": "💳 支付",
         "type": "select",
         "proxies": [
           "🏠 住宅-US"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🤖 AI 服务",
         "type": "select",
         "proxies": [
           "🏠 住宅-US"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🌐 默认代理",
@@ -162,7 +166,8 @@ function main(config) {
         "proxies": [
           "🛫 前置节点",
           "🔒 固定出口"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       }
     ],
     "rules": [

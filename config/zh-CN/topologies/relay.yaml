@@ -92,15 +92,19 @@ proxy-groups:
   - name: "🛫 前置节点"
     type: "select"
     proxies: ["🔁 中转-HK"]
+    empty-fallback: "REJECT"
   - name: "🔒 固定出口"
     type: "select"
     proxies: ["🔁 中转-HK"]
+    empty-fallback: "REJECT"
   - name: "🤖 AI 服务"
     type: "select"
     proxies: ["🏠 落地-JP"]
+    empty-fallback: "REJECT"
   - name: "🌐 默认代理"
     type: "select"
     proxies: ["🏠 落地-JP", "🔒 固定出口", "🛫 前置节点"]
+    empty-fallback: "REJECT"
 rules:
   - "DST-PORT,853,REJECT"
   - "DOMAIN-SUFFIX,dns.google,REJECT"

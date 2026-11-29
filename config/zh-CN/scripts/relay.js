@@ -133,21 +133,24 @@ function main(config) {
         "type": "select",
         "proxies": [
           "🔁 中转-HK"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🔒 固定出口",
         "type": "select",
         "proxies": [
           "🔁 中转-HK"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🤖 AI 服务",
         "type": "select",
         "proxies": [
           "🏠 落地-JP"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       },
       {
         "name": "🌐 默认代理",
@@ -156,7 +159,8 @@ function main(config) {
           "🏠 落地-JP",
           "🔒 固定出口",
           "🛫 前置节点"
-        ]
+        ],
+        "empty-fallback": "REJECT"
       }
     ],
     "rules": [

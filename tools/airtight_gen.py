@@ -533,6 +533,11 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     if strict and warnings:
         raise ProfileError(T("strict mode:", "strict 模式：") + "\n  - " + "\n  - ".join(warnings))
 
+    # mihomo fills an empty group (no node matched the filter, or the subscription failed to load)
+    # with COMPATIBLE, which is a DIRECT outbound. REJECT keeps it fail-closed instead.
+    for g in groups:
+        g["empty-fallback"] = "REJECT"
+
     body = {}
     if proxies:
         body["proxies"] = proxies
