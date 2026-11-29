@@ -26,8 +26,10 @@ python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf
 Shadowrocket 的代理链只能在 App 中设置，配置文件写不了。生成器会把需要的步骤写在 `.conf` 文件末尾，例如：
 
 1. 首页右上角 ＋ 添加落地节点（例如住宅 IP 的 socks5），**备注名必须与配置中的一致**，例如 `🏠 落地-US`。
-2. 点该节点的 ⓘ → **代理通过** → 选择 `🛫 前置节点`。
+2. 点该节点右侧的 ⓘ 进入 **编辑节点**，往下划到 **代理通过**，在 **代理分组** 里选择 `🛫 前置节点`，再点右上角 **保存**。
 3. 回到 **首页**，把 **全局路由** 设为 **配置**。选「代理」时，配置里的规则全部不生效，落地链路和防泄漏规则都不会起作用。
+
+<p align="center"><img src="../images/zh/shadowrocket-chain-zh.png" width="640" alt="Shadowrocket 编辑节点与代理通过页面，标注了设置代理链的四步"></p>
 
 备注名不一致时，对应的服务组会找不到节点，并回落到 `REJECT`：上不了网，但不会漏。
 

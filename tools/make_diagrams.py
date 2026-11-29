@@ -68,11 +68,11 @@ L = {
         "ip_title": "iPhone setup with Shadowrocket",
         "ip_s1": "Import config", "ip_s1d": "Config tab, then +,\nthen paste the Raw URL",
         "ip_s2": "Add landing node", "ip_s2d": "Remark must match\nthe name in the config",
-        "ip_s3": "Set Proxy Via", "ip_s3d": "Tap the info icon,\nthen choose Front",
+        "ip_s3": "Set Proxy Pass", "ip_s3d": "Tap the info icon,\nthen choose Front",
         "ip_s4": "On Demand: on", "ip_s4d": "Settings, then turn on\nconnect on demand",
         "ip_s5": "Run the checker", "ip_s5d": "Open the check page\nin Safari",
         "ip_url": "…/chain.conf", "ip_remark": "Remark", "ip_landing": "🏠 Landing-US",
-        "ip_via": "Proxy Via", "ip_front": "🛫 Front", "ip_ondemand": "On Demand",
+        "ip_via": "Proxy Pass", "ip_front": "🛫 Front", "ip_ondemand": "On Demand",
         "ip_sealed": "Sealed",
         # flclash windows
         "fl_title": "Windows setup with FlClash",
