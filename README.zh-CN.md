@@ -1,0 +1,207 @@
+# Airtight · 密不透风
+
+[English](README.md) | **简体中文**
+
+> 给代理客户端加一层**系统级**防泄漏：DNS 不泄漏、出口不漂移、断连不回落、进程被杀也不裸奔。
+
+市面上的分流规则（Clash / Mihomo / Shadowrocket 配置）都只活在客户端进程里——进程崩溃或被杀，TUN 路由随之消失，系统会**静默回到直连**。Airtight 把兜底放到操作系统防火墙，并用脚本把每一项防护变成可以实测的结果。
+
+| 泄漏场景 | 常见根因 | Airtight 的做法 | 所在层 |
+|---|---|---|---|
+| DNS 泄漏 | 海外域名被国内 DNS 解析；fallback 并发查询；浏览器内置 DoH/DoT 绕过 | 海外 DoH 为默认上游并经代理发出（`respect-rules`），国内 DoH 仅白名单；不用 fallback；封 853 与常见 DoH 域名 | 配置 |
+| 出口不一致 | url-test 自动漂移；本地解析与出口地域不符；IPv6 直连 | 敏感服务固定节点；fake-ip + 嗅探让远端解析；彻底关闭 IPv6 | 配置 |
+| 断连回落直连 | 代理组里放了 `DIRECT` | 所有代理组都**不含** DIRECT，节点全挂 = 请求失败 | 配置 |
+| 进程被杀 / 崩溃 | TUN 路由随进程消失 | 物理网卡出站白名单（nftables / pf / Windows 防火墙），只放行节点与局域网 | **系统** |
+| 开机空窗 | 代理启动前的几秒已经在直连 | systemd / LaunchDaemon / 持久化防火墙规则，开机即阻断 | **系统** |
+
+## 工作原理
+
+<p align="center"><img src="docs/images/zh/how-it-works.svg" alt="代理正常运行与被杀时的流量对比" width="100%"></p>
+
+## 目录
+
+```
+profiles/*.toml                 拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链），复制一份改成你的
+tools/airtight_gen.py           拓扑生成器：profile → 完整的 mihomo 防泄漏覆写
+config/topologies/*.yaml        各预设的 mihomo YAML
+config/scripts/*.js             各预设的 mihomo 覆写脚本（FlClash / Verge）
+config/shadowrocket/*.conf      各预设的 Shadowrocket 配置
+config/mihomo-airtight.yaml     默认配置（= 直连单跳）
+killswitch/linux/airtight.sh    nftables，支持 systemd 开机兜底
+killswitch/macos/airtight.sh    pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
+killswitch/windows/airtight.ps1 Windows Defender 防火墙，规则持久化
+check/airtight_check.py         泄漏检测（仅标准库，三端通用）
+docs/                           分系统方案（Windows / macOS / Linux）与场景方案
+```
+
+## 选择你的代理结构
+
+<p align="center"><img src="docs/images/zh/topologies.svg" alt="五种代理结构与各自的出口" width="100%"></p>
+
+| 预设 | 链路 | 适合 | 出口 |
+|---|---|---|---|
+| [`direct`](profiles/direct.toml) | 机场 → 目标 | 只有机场订阅 | 机场节点（敏感服务手动固定） |
+| [`chain`](profiles/chain.toml) | 机场 → 落地 → 目标 | 机场 + 住宅 IP / 自建 VPS，AI 与账号风控 | **落地 IP，前置怎么切换都不变** |
+| [`relay`](profiles/relay.toml) | 自建中转 → 落地 → 目标 | 不用机场，全自建 | 落地 IP |
+| [`multi-landing`](profiles/multi-landing.toml) | 机场 → 按服务分配落地 | AI、支付、社交各用不同国家的固定 IP | 每个服务各自的落地 |
+| [`double-chain`](profiles/double-chain.toml) | 机场 → 中间跳 → 住宅落地 | 不希望住宅 IP 服务商看到机场 IP | 住宅 IP |
+
+每个预设都生成三种格式，按客户端选用：
+
+| 客户端 | 格式 | 目录 |
+|---|---|---|
+| Clash Verge Rev / Clash Party / FlClash（导入） | mihomo YAML | [`config/topologies/`](config/topologies/) |
+| **FlClash** / Verge（覆写脚本，订阅照常更新） | mihomo JS | [`config/scripts/`](config/scripts/) |
+| **Shadowrocket**（iPhone / iPad / Mac） | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
+
+替换其中的 `CHANGE_ME` 和示例 IP 即可使用；或者复制一份 profile 修改后生成：
+
+```bash
+python3 tools/airtight_gen.py profiles/chain.toml -o my.yaml                     # mihomo YAML
+python3 tools/airtight_gen.py profiles/chain.toml -t mihomo-js -o my.js          # FlClash / Verge 覆写脚本
+python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf     # Shadowrocket
+python3 tools/airtight_gen.py --list-services                                    # 查看可分流的服务
+```
+
+客户端能力不同，生成器只写入目标客户端真正支持的设置，并在终端里提示缺了哪些防护、哪些步骤需要在 App 内手动完成（例如 Shadowrocket 的代理链）。
+
+profile 的写法：
+
+```toml
+[front]                     # 第一跳
+source = "airport"          # airport = 订阅里的全部节点；nodes = 只用 [[front.nodes]]
+strategy = "url-test"       # url-test / select / fallback
+
+[[landing]]                 # 落地（可多个）。除 name / via 外的字段原样写入 mihomo
+name = "🏠 落地-US"
+type = "socks5"
+server = "203.0.113.50"     # 写 IP，不要写域名
+port = 1080
+udp = false                 # 是否转发 UDP，决定是否封锁该服务的 UDP
+via = "front"               # front / fixed / 另一个节点名（多层链）/ none（作为第一跳直连）
+
+[services]                  # 服务 → 出口：front / fixed / 落地名 / [同地区落地列表]
+ai = "🏠 落地-US"
+default = "front"
+
+[custom_services.bank]      # 自定义服务
+name = "🏦 海外银行"
+rules = ["DOMAIN-SUFFIX,wise.com"]
+via = "🏠 落地-US"
+
+[check]
+probe_via = "ai"            # 检测脚本的出口探针走该服务组，验证的就是落地链路
+```
+
+### 链式代理的额外防护
+
+<p align="center"><img src="docs/images/zh/udp-trap.svg" alt="链式代理中 UDP 绕开落地的问题" width="100%"></p>
+
+| 风险 | Airtight 的处理 |
+|---|---|
+| 落地挂了回落到前置，出口 IP 突变 | 服务组只包含落地，**宁断勿漂**；多个落地仅作同地区备份 |
+| UDP 没走落地（socks5 / http 落地常见），QUIC、WebRTC 从前置出网 | 落地未声明 `udp = true` 时，自动封锁该服务的 UDP；检测脚本用 STUN 比对 UDP 与 TCP 出口 |
+| 落地写域名，经本地 DNS 解析暴露连接意图 | 生成器与 kill switch 都会警告；`--strict` 直接拒绝 |
+| 本机直连落地 IP，暴露真实 IP 给落地服务商 | kill switch 识别 `dialer-proxy`，**只放行第一跳**，落地 IP 不进白名单 |
+
+## 按系统 / 场景选择方案
+
+| | 文档 | 内容 |
+|---|---|---|
+| 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
+| 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、关闭「覆写 DNS」、Android 系统级 kill switch |
+| 🔍 | [网页检测页](docs/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
+| 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
+| 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
+| 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
+| 🧭 | [场景方案](docs/zh-CN/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
+
+三端 kill switch 提供相同的子命令：
+
+| 子命令 | 作用 |
+|---|---|
+| `detect` | 识别正在运行的客户端内核、配置文件、TUN 网卡（Clash Verge Rev / Clash Party / FlClash / 裸 mihomo） |
+| `doctor` | 检查本系统特有的泄漏隐患，并给出修复建议 |
+| `up --config auto` | 从运行中的内核读取配置，只放行第一跳节点 |
+| `nodes` | 预览将被放行的地址 |
+| `pause 120` | 临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复 |
+| `refresh` / `status` / `down` | 节点变更后重新加载 / 查看状态 / 关闭 |
+| `install` | 开机兜底（Linux systemd、macOS LaunchDaemon；Windows 防火墙规则本身就会持久保存） |
+
+## 快速开始
+
+### 1. 应用防泄漏配置
+
+按上文选好拓扑，把对应的 YAML 作为 Clash Verge Rev 的「全局扩展配置」，或作为 Clash Party / FlClash 的覆写导入。**必须开启 TUN 模式**，并关闭客户端自带的「DNS 覆写」（或保持与 Airtight 一致），详见各系统文档。
+
+### 2. 启用 kill switch
+
+**Linux / macOS**
+```bash
+sudo ./killswitch/linux/airtight.sh detect          # macOS 把 linux 换成 macos
+sudo ./killswitch/linux/airtight.sh doctor
+sudo ./killswitch/linux/airtight.sh up --config auto
+sudo ./killswitch/linux/airtight.sh install         # 开机兜底
+```
+
+**Windows**（管理员 PowerShell）
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\killswitch\windows\airtight.ps1 Detect
+.\killswitch\windows\airtight.ps1 Doctor
+.\killswitch\windows\airtight.ps1 Up -Config auto
+```
+
+也可以手动指定配置文件（`--config FILE`，可重复），或用 `--nodes nodes.txt` 直接提供节点列表。链式代理会被自动识别：只放行第一跳，落地不允许直连。
+
+除了物理网卡出站白名单，kill switch 还会：
+- **封锁发往局域网的 DNS（53/853）**：防止系统绕开 TUN 直接问路由器。内网 DNS 必需时可加 `--allow-lan-dns`。
+- **接管 Linux 的 FORWARD 链**：Docker、虚拟机、热点共享的流量同样受保护。
+
+### 3. 检测
+
+手机上用浏览器打开[网页检测页](docs/check/?lang=zh)；电脑上也可以运行脚本：
+
+<p align="center"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></p>
+<p align="center"><sub>检测页结果示例（模拟数据）</sub></p>
+
+```bash
+python3 check/airtight_check.py
+python3 check/airtight_check.py --expect-exit 203.0.113.50            # 链式：出口必须是落地 IP
+sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试进程被杀
+```
+
+```
+[PASS] exit    12/12 次请求，出口唯一：203.0.113.50（= 预期落地）
+[PASS] udp     UDP 无出口（被封锁或不可用）——不会从别处泄漏
+[PASS] ipv6    无 IPv6 出口
+[PASS] dns     解析器：198.51.100.53 United States AS13335
+[PASS] dot     DoT(853) 已被阻断
+[PASS] kill    代理进程被杀后所有出站均失败（kill switch 生效）
+[SKIP] webrtc  需浏览器检测：https://browserleaks.com/webrtc
+```
+
+## 须知
+
+- **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
+- **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
+- **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
+- **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。
+- **WebRTC** 需在浏览器侧限制（如 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
+- **这不是匿名工具**。Airtight 解决的是技术性泄漏；时区、语言、浏览器指纹、账号关联不在范围内。
+- 本项目仅用于网络技术研究与个人隐私保护，请遵守所在地法律法规。
+
+## 路线图
+
+- [x] 拓扑生成器：直连 / 链式 / 中转 / 多落地 / 多层链
+- [x] 生成器输出 mihomo JS（FlClash）与 Shadowrocket
+- [x] 网页检测页（iPhone 可用）
+- [ ] 生成器输出 Stash / sing-box
+- [ ] CI 中启动 mihomo 内核做端到端泄漏回归
+- [ ] 节点名识别正则 + 真实样本测试集
+- [x] 分系统方案与 detect / doctor / pause
+- [ ] OpenWrt 网关模式
+
+## License
+
+[MIT](LICENSE)

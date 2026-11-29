@@ -1,37 +1,41 @@
-# Linux 方案
+# Linux
 
-> 适用：使用 nftables 的发行版（Debian 11+、Ubuntu 20.04+、Fedora、Arch 等）。
-> 同时适合桌面和无头服务器（家庭服务器、开发机、VPS）。
+**English** | [简体中文](zh-CN/linux.md)
 
-## 推荐组合
+> Distributions with nftables (Debian 11+, Ubuntu 20.04+, Fedora, Arch and others).
+> Works on desktops and headless machines (home servers, dev boxes, VPS).
 
-| 使用方式 | 内核 | 使用 Airtight 配置 | kill switch | 说明 |
+## Recommended setups
+
+| Setup | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
-| **Clash Verge Rev**（桌面） | mihomo | 全局扩展配置（Merge） | `--config auto` | 开启 TUN 需要授权或安装服务 |
-| Clash Party / FlClash（桌面） | mihomo | 覆写（YAML），设为全局 | `--config auto` | 注意客户端自带的 DNS 覆写开关 |
-| **裸 mihomo + systemd**（服务器 / 进阶） | mihomo | 直接作为 config.yaml | `--config auto` | 最稳定，推荐给无头机器 |
+| **Clash Verge Rev** (desktop) | mihomo | Global extend config (Merge) | `--config auto` | TUN needs permission or the service |
+| Clash Party / FlClash (desktop) | mihomo | YAML override / script, applied globally | `--config auto` | Watch the client's own DNS override |
+| **Plain mihomo + systemd** (server / advanced) | mihomo | As `config.yaml` | `--config auto` | Most stable; best for headless machines |
 
-## 三步上手
+## Three steps
+
+<p align="center"><img src="images/en/how-it-works.svg" alt="How the kill switch works" width="100%"></p>
 
 ```bash
-# 1. 导入拓扑并开启 TUN，然后：
+# 1. Import your topology and turn on TUN, then:
 sudo ./killswitch/linux/airtight.sh detect
 sudo ./killswitch/linux/airtight.sh doctor
 
-# 2. 启用 kill switch，并安装开机兜底（systemd，早于网络启动）
+# 2. Turn on the kill switch and protect from boot (systemd, before the network starts)
 sudo ./killswitch/linux/airtight.sh up --config auto
 sudo ./killswitch/linux/airtight.sh install
 
-# 3. 检测
+# 3. Check
 sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 ```
 
-## 裸 mihomo + systemd（服务器推荐）
+## Plain mihomo + systemd (recommended for servers)
 
 ```bash
 sudo install -d /etc/mihomo
 python3 tools/airtight_gen.py profiles/chain.toml -o /etc/mihomo/airtight.yaml
-# 把机场订阅写成 proxy-providers，或直接把 proxies 合并进 /etc/mihomo/config.yaml
+# Add your provider as proxy-providers, or merge its proxies into /etc/mihomo/config.yaml
 ```
 
 ```ini
@@ -52,30 +56,30 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
 WantedBy=multi-user.target
 ```
 
-`Restart=always` 负责缩短中断时间，kill switch 负责在中断期间不让流量漏出去，两者配合使用。
+`Restart=always` keeps outages short; the kill switch makes sure nothing leaks while they last.
 
-## Linux 特有的泄漏路径
+## Leak paths specific to Linux
 
-| 泄漏路径 | 原因 | Airtight 的处理 | 你还可以做 |
+| Leak path | Why | What Airtight does | What you can do |
 |---|---|---|---|
-| **Docker / Podman / libvirt 容器与虚拟机** | 它们的流量走 **FORWARD** 链，只防 OUTPUT 会漏掉 | 默认同时接管 FORWARD 链（`--no-forward` 可关闭，不建议） | — |
-| **系统 DNS 指向路由器** | systemd-resolved 或 NetworkManager 把查询发往网关，走局域网路由，不进 TUN | 封锁发往局域网的 53/853；`doctor` 会指出 | `resolvectl dns <网卡> 223.5.5.5`，或在 NetworkManager 中设为公网 DNS 并勾选"忽略自动获取的 DNS" |
-| systemd-resolved 的 DNS over TLS | 853 端口直连，绕过 TUN | 853 端口已封锁；`doctor` 会提醒 | 在 `resolved.conf` 中设置 `DNSOverTLS=no` |
-| IPv6 | 节点大多只有 IPv4 | 只放行局域网 IPv6 | `sysctl net.ipv6.conf.all.disable_ipv6=1` |
-| ufw / firewalld 共存 | 多套防火墙同时存在，执行顺序容易被误解 | Airtight 使用独立的 `inet airtight` 表，与它们互不覆盖：任何一套规则丢弃的包都不会发出去 | `status` 查看计数，确认规则在生效 |
-| 远程 SSH 会话 | 担心启用后把自己锁在外面 | 放行入站连接的回包（`ct direction reply`），已有和新建的入站 SSH 都不受影响 | 首次在远程机器上启用前，先用 `pause 60` 演练一次 |
+| **Docker / Podman / libvirt** | Their traffic goes through the **FORWARD** chain, which an OUTPUT-only firewall misses | Covers the FORWARD chain by default (`--no-forward` turns it off; not recommended) | — |
+| **System DNS points at your router** | systemd-resolved or NetworkManager sends queries to the gateway over the LAN route, skipping the TUN | Blocks 53/853 to LAN addresses; `doctor` points it out | `resolvectl dns <iface> 1.1.1.1`, or set a public DNS in NetworkManager and ignore automatic DNS |
+| systemd-resolved DNS over TLS | Port 853 goes out directly, around the TUN | Port 853 is blocked; `doctor` reminds you | `DNSOverTLS=no` in `resolved.conf` |
+| IPv6 | Nodes are mostly IPv4 | Only LAN IPv6 is allowed | `sysctl net.ipv6.conf.all.disable_ipv6=1` |
+| ufw / firewalld alongside | Two firewalls make the order of rules easy to misread | Airtight uses its own `inet airtight` table; a packet dropped by any table never leaves | Check the counters with `status` |
+| Remote SSH sessions | Fear of locking yourself out | Replies to inbound connections are allowed (`ct direction reply`), so existing and new inbound SSH keep working | On a remote machine, rehearse with `pause 60` before the first `up` |
 
-## 日常操作
+## Everyday commands
 
-| 场景 | 命令 |
+| Situation | Command |
 |---|---|
-| 机场更新了节点 IP | `sudo ./airtight.sh refresh` |
-| Wi-Fi 认证页 | `sudo ./airtight.sh pause 120` |
-| 暂时关闭 | `sudo ./airtight.sh down` |
-| 查看状态与丢包计数 | `sudo ./airtight.sh status` |
-| 查看被拦截的连接 | `journalctl -k | grep airtight-` |
+| Provider changed node IPs | `sudo ./airtight.sh refresh` |
+| Wi-Fi sign-in page | `sudo ./airtight.sh pause 120` |
+| Turn it off for now | `sudo ./airtight.sh down` |
+| Status and drop counters | `sudo ./airtight.sh status` |
+| See blocked connections | `journalctl -k \| grep airtight-` |
 
-## 断网后如何恢复
+## Getting your connection back
 
 ```bash
 sudo nft delete table inet airtight

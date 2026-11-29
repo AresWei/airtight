@@ -1,70 +1,75 @@
-# macOS 方案
+# macOS
 
-> 适用：macOS 12 及以上（Intel / Apple Silicon）。kill switch 兼容系统自带的 bash 3.2，不需要安装任何依赖。
-> 客户端菜单名称会随版本变化，下文以功能描述为准。
+**English** | [简体中文](zh-CN/macos.md)
 
-## 推荐组合
+> macOS 12 or later (Intel / Apple silicon). The kill switch works with the bash 3.2 that ships with macOS; nothing to install.
+> Client menu names change between versions; follow the function described.
 
-| 客户端 | 内核 | 使用 Airtight 配置 | kill switch | 说明 |
+## Recommended clients
+
+| Client | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
-| **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `--config auto` | 开启 TUN 时会自动把系统 DNS 改为公网地址，正好满足劫持条件 |
-| Clash Party | mihomo | 覆写（YAML），设为全局 | `--config auto` | 首次开启 TUN 需要授权 |
-| FlClash | mihomo | 覆写 / 导入配置 | `--config auto` | 注意它的 DNS 覆写开关 |
-| 裸 mihomo（launchd） | mihomo | 直接作为 config.yaml | `--config auto` | 进阶用户 |
+| **Clash Verge Rev** | mihomo | Global extend config (Merge) | `--config auto` | Switches system DNS to a public address when TUN starts, which is exactly what TUN hijacking needs |
+| Clash Party | mihomo | YAML override, applied globally | `--config auto` | Asks for permission the first time TUN starts |
+| FlClash | mihomo | Override script / imported config | `--config auto` | Watch its "Override DNS" switch |
+| Shadowrocket | Shadowrocket | `config/shadowrocket/*.conf` | `--nodes nodes.txt` | Same steps as the [iPhone guide](ios.md) |
+| Plain mihomo (launchd) | mihomo | As `config.yaml` | `--config auto` | Advanced |
 
-## 三步上手
+## Three steps
+
+<p align="center"><img src="images/en/how-it-works.svg" alt="How the kill switch works" width="100%"></p>
 
 ```bash
-# 1. 在客户端中导入 config/topologies/ 下你选的拓扑，开启 TUN，然后：
-sudo ./killswitch/macos/airtight.sh detect     # 确认识别到内核、配置文件
-sudo ./killswitch/macos/airtight.sh doctor     # 先看系统层面有哪些隐患
+# 1. Import your topology from config/ into the client and turn on TUN, then:
+sudo ./killswitch/macos/airtight.sh detect
+sudo ./killswitch/macos/airtight.sh doctor
 
-# 2. 启用 kill switch，并安装开机兜底
+# 2. Turn on the kill switch and keep it on from boot
 sudo ./killswitch/macos/airtight.sh up --config auto
 sudo ./killswitch/macos/airtight.sh install
 
-# 3. 检测
+# 3. Check
 python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 ```
 
-规则以 pf 锚点 `com.apple/250.Airtight` 加载，**不修改 `/etc/pf.conf`**，系统升级也不会把它冲掉。
+Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never modified**, so macOS updates won't wipe them.
 
-## 客户端设置要点
+## Client settings
 
 ### Clash Verge Rev
-1. **设置 → TUN 模式**：开启，并按提示授权。
-2. **订阅 → 全局扩展配置**：粘贴 Airtight 生成的 YAML。
-3. Verge 在 macOS 上开启 TUN 时会把系统 DNS 改成一个公网地址。这是有意为之：只有发往公网的 DNS 查询才会进入 TUN 被劫持。**不要手动改回路由器地址。**
-4. 如果设置中有 **DNS 覆写**且处于开启状态，请关闭它，或保持与 Airtight 一致。
+1. **Settings → TUN Mode**: on, and grant permission.
+2. **Profiles → Global Extend Config**: paste the Airtight YAML.
+3. When TUN starts on macOS, Verge sets system DNS to a public address. That's intentional: only DNS sent to a public address enters the TUN and gets hijacked. **Don't change it back to your router.**
+4. If Settings has a **DNS override** switch that's on, turn it off or match Airtight.
 
 ### Clash Party / FlClash
-- 开启 TUN，把 Airtight 配置设为全局覆写。
-- 关闭客户端自带的「接管 DNS」或「DNS 覆写」，或者把它们改成与 Airtight 一致：默认上游用海外 DoH，开启 `respect-rules`，国内域名单独走国内 DoH。
-- 如果客户端**不会**自动修改系统 DNS，请手动把系统 DNS 设为公网地址，原因见下表第一行。
+- Turn on TUN and apply the Airtight config as a global override.
+- Turn off the client's own DNS takeover or "Override DNS", or match Airtight: overseas DoH by default, `respect-rules` on, local DoH only for local domains.
+- If the client **doesn't** change system DNS for you, set it to a public address by hand (see the first row below).
 
-## macOS 特有的泄漏路径
+## Leak paths specific to macOS
 
-| 泄漏路径 | 原因 | Airtight 的处理 | 你还可以做 |
+| Leak path | Why | What Airtight does | What you can do |
 |---|---|---|---|
-| **系统 DNS 指向路由器** | 发往局域网地址的查询走局域网路由，不进入 TUN，直接问运营商 | 封锁发往局域网的 53/853。代价是解析会失败，从"静默泄漏"变成"明显断网"，便于发现 | 系统设置 → 网络 → 详细信息 → DNS，改为公网地址，例如 `223.5.5.5` |
-| iCloud 专用代理（Private Relay） | Safari 等流量先进入 Apple 中继，出口与代理不一致 | `doctor` 会提醒 | Apple ID → iCloud → 专用代理：关闭 |
-| 「限制 IP 地址跟踪」 | 部分系统流量会改走 Apple 中继 | — | Wi-Fi 详细信息中关闭 |
-| IPv6 自动配置 | 节点大多只有 IPv4，IPv6 直连运营商 | kill switch 启用后只放行局域网 IPv6 | 网络设置中将 IPv6 设为「仅本地链接」 |
-| 互联网共享 / 虚拟机 NAT | 共享出去的流量 | pf 的 out 规则同样作用于这部分流量，已覆盖 | — |
-| 浏览器安全 DNS、WebRTC | 同 Windows | 配置中封锁 DoH 与 853 端口 | 浏览器中关闭安全 DNS，用扩展限制 WebRTC |
+| **System DNS points at your router** | Queries to a LAN address follow the LAN route, skip the TUN and reach your ISP | Blocks 53/853 to LAN addresses. Lookups then fail, which turns a silent leak into a visible problem | System Settings → Network → Details → DNS: use a public address such as `1.1.1.1` |
+| iCloud Private Relay | Safari traffic exits through Apple's relay, not your proxy | `doctor` reminds you | Apple ID → iCloud → Private Relay: off |
+| Limit IP Address Tracking | Some system traffic goes through Apple's relay | — | Turn it off in Wi-Fi details |
+| IPv6 automatic | Nodes are mostly IPv4, so IPv6 goes direct | With the kill switch on, only LAN IPv6 is allowed | Set IPv6 to "Link-local only" in network settings |
+| Internet Sharing / VM NAT | Traffic shared to other devices | pf `out` rules apply to it too | — |
+| Browser secure DNS, WebRTC | Same as Windows | Config blocks DoH hosts and port 853 | Turn off secure DNS; limit WebRTC with an extension |
 
-## 日常操作
+## Everyday commands
 
-| 场景 | 命令 |
+| Situation | Command |
 |---|---|
-| 机场更新了节点 IP | `sudo ./airtight.sh refresh` |
-| 酒店 / 机场 Wi-Fi 认证页 | `sudo ./airtight.sh pause 120` |
-| 暂时关闭 | `sudo ./airtight.sh down` |
-| 查看状态 | `sudo ./airtight.sh status` |
+| Provider changed node IPs | `sudo ./airtight.sh refresh` |
+| Wi-Fi sign-in page | `sudo ./airtight.sh pause 120` |
+| Turn it off for now | `sudo ./airtight.sh down` |
+| Status | `sudo ./airtight.sh status` |
 
-## 断网后如何恢复
+## Getting your connection back
 
 ```bash
-sudo pfctl -a com.apple/250.Airtight -F all          # 清空 Airtight 规则
-sudo launchctl bootout system /Library/LaunchDaemons/dev.airtight.killswitch.plist   # 取消开机兜底
+sudo pfctl -a com.apple/250.Airtight -F all          # clear Airtight rules
+sudo launchctl bootout system /Library/LaunchDaemons/dev.airtight.killswitch.plist   # stop boot protection
 ```

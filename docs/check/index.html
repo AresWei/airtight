@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
-<title>Airtight 泄漏检测</title>
+<title>Airtight leak check</title>
 <style>
   :root {
     --chamber: #E6ECF0;      /* 背景：压力舱灰蓝 */
@@ -26,6 +26,9 @@
     padding: max(24px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
   }
   main { max-width: 560px; margin: 0 auto; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .lang { font-size: 14px; color: var(--muted); white-space: nowrap; }
+  .lang a { color: var(--focus); text-decoration: none; }
 
   h1 { font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; margin: 8px 0 6px; }
   .lede { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
@@ -81,74 +84,170 @@
 </head>
 <body>
 <main>
-  <h1>这条连接密封吗</h1>
-  <p class="lede">在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。</p>
+  <div class="top"><h1 data-t="title"></h1><span class="lang"><a id="lang-switch" href="#"></a></span></div>
+  <p class="lede" data-t="lede"></p>
 
   <div class="gauge" aria-live="polite">
     <svg viewBox="0 0 220 220" role="img" aria-labelledby="g-title">
-      <title id="g-title">检测进度</title>
+      <title id="g-title" data-t="progress"></title>
       <circle class="track" cx="110" cy="110" r="92" fill="none" stroke-width="2"/>
       <g id="arcs" fill="none" stroke-width="12" stroke-linecap="round" transform="rotate(-90 110 110)"></g>
-      <text id="verdict" class="verdict" x="110" y="112" text-anchor="middle">待检测</text>
-      <text id="tally" class="tally" x="110" y="142" text-anchor="middle">五项检测</text>
+      <text id="verdict" class="verdict" x="110" y="112" text-anchor="middle"></text>
+      <text id="tally" class="tally" x="110" y="142" text-anchor="middle"></text>
     </svg>
   </div>
 
   <form id="opts">
-    <label>预期出口 IP（链式代理填落地 IP，可不填）
-      <input id="expect" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如 203.0.113.50">
+    <label><span data-t="expect_label"></span>
+      <input id="expect" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="203.0.113.50">
     </label>
     <div class="row2">
-      <label>你所在的国家或地区
-        <select id="home">
-          <option value="CN" selected>中国大陆</option><option value="HK">中国香港</option>
-          <option value="TW">中国台湾</option><option value="RU">俄罗斯</option><option value="IR">伊朗</option>
-        </select>
-      </label>
-      <label>请求次数<input id="rounds" type="number" min="4" max="30" value="12"></label>
+      <label><span data-t="home_label"></span><select id="home"></select></label>
+      <label><span data-t="rounds_label"></span><input id="rounds" type="number" min="4" max="30" value="12"></label>
     </div>
-    <button id="run" type="submit">开始检测</button>
+    <button id="run" type="submit"></button>
   </form>
 
   <ol class="checks" id="checks"></ol>
 
-  <p class="fine">由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若使用了拓扑配置中的出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。</p>
+  <p class="fine" data-t="fine"></p>
 </main>
 
 <script>
 (() => {
-  const CHECKS = [
-    { id: "exit",   name: "出口一致",  why: "多次、多源请求出口 IP，必须始终只有一个。" },
-    { id: "expect", name: "预期出口",  why: "出口必须等于你填写的落地 IP。" },
-    { id: "udp",    name: "UDP 出口",  why: "WebRTC 通过 STUN 看到的出口，必须与上面一致，或者被完全封锁。" },
-    { id: "ipv6",   name: "IPv6",      why: "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。" },
-    { id: "dns",    name: "DNS 解析器", why: "实际替你查询域名的服务器，不能位于你所在的国家或地区。" },
-  ];
-  const HOME_NAMES = { CN: "China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" };
-  const LABEL = { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" };
+  // ———————————————————————————— 文案（默认英文）
+  const I18N = {
+    en: {
+      title: "Is this connection sealed?",
+      lede: "Open this page on the device you want to test, with the proxy running. Every check runs in your browser and nothing is uploaded.",
+      progress: "Check progress", idle: "Ready", idleTally: "Five checks",
+      expect_label: "Expected exit IP (your landing IP for chain proxies, optional)",
+      home_label: "Your real country", rounds_label: "Requests",
+      run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
+      fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
+      switchTo: "中文",
+      homes: { US: "United States", CN: "Mainland China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
+      state: { pass: "Pass", fail: "Leak", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
+      verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
+      tallyFail: (f, p) => `${f} leaking, ${p} passed`, tallyOk: (n, p) => `${p} of ${n} passed`,
+      checks: {
+        exit: ["Single exit", "Repeated requests to several services must always show one IP."],
+        expect: ["Expected exit", "The exit must equal the landing IP you entered."],
+        udp: ["UDP exit", "The exit WebRTC sees through STUN must match the one above, or UDP must be blocked."],
+        ipv6: ["IPv6", "No IPv6 exit. If there is one, it must be in the same country as IPv4."],
+        dns: ["DNS resolver", "The server that looks up domains for you must not be in your real country."],
+      },
+      m: {
+        noExit: "Couldn’t get an exit IP. The network is down or the check services are blocked.",
+        oneExit: (n, d) => `${n} requests, one exit:<br>${d}`,
+        manyExit: (k, d) => `${k} different exits. Nodes are switching, or some traffic takes another path:<br>${d}`,
+        noExpect: "No expected exit entered. For chain proxies, enter your landing IP.",
+        expectNoExit: "No exit IP to compare.",
+        expectOk: (e) => `Exit equals landing <code>${e}</code>`,
+        expectBad: (a, e) => `Actual exit <code>${a}</code>, expected <code>${e}</code>. The landing may have failed and traffic fell back to the front node, or this page isn’t routed through the landing’s group.`,
+        netDownUdp: "The network is down, so a blocked UDP path can’t be told apart from no network at all.",
+        noWebrtc: "This browser has no WebRTC, so UDP can’t be tested.",
+        udpNone: "UDP has no exit (blocked or unavailable), so it can’t leak elsewhere.",
+        udpSame: (d) => `UDP exit matches TCP:<br>${d}`,
+        udpDiff: (d) => `UDP exit differs from TCP. QUIC and calls will expose this address:<br>${d}<br>If the landing can’t carry UDP, block UDP for that service.`,
+        netDown: "The network is down, so this can’t be judged.",
+        noV6: "No IPv6 exit.",
+        v6Leak: (d) => `IPv6 goes out directly: ${d}`,
+        v6Diff: (d) => `IPv6 and IPv4 exits are in different countries: ${d}`,
+        v6Ok: (d) => `IPv6 exit matches IPv4: ${d}`,
+        manual: 'Check manually at <a href="https://browserleaks.com/dns" target="_blank" rel="noopener">browserleaks.com/dns</a>.',
+        dnsDown: "The DNS test service is unavailable. ",
+        dnsCors: (id) => `The browser can’t read the result directly. <a href="https://bash.ws/dnsleak/test/${id}" target="_blank" rel="noopener">Open the result</a>, or `,
+        dnsNone: "No resolver observed. It may be cached, so run the checks again.",
+        dnsLeak: (d) => `Resolver is in your country. DNS is leaking:<br>${d}`,
+        dnsOk: (d) => `Resolvers:<br>${d}`,
+      },
+    },
+    zh: {
+      title: "这条连接密封吗",
+      lede: "在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。",
+      progress: "检测进度", idle: "待检测", idleTally: "五项检测",
+      expect_label: "预期出口 IP（链式代理填落地 IP，可不填）",
+      home_label: "你所在的国家或地区", rounds_label: "请求次数",
+      run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
+      fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
+      switchTo: "English",
+      homes: { CN: "中国大陆", US: "美国", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
+      state: { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" },
+      verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
+      tallyFail: (f, p) => `${f} 项泄漏，${p} 项通过`, tallyOk: (n, p) => `${n} 项中 ${p} 项通过`,
+      checks: {
+        exit: ["出口一致", "多次、多源请求出口 IP，必须始终只有一个。"],
+        expect: ["预期出口", "出口必须等于你填写的落地 IP。"],
+        udp: ["UDP 出口", "WebRTC 通过 STUN 看到的出口，必须与上面一致，或者被完全封锁。"],
+        ipv6: ["IPv6", "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。"],
+        dns: ["DNS 解析器", "实际替你查询域名的服务器，不能位于你所在的国家或地区。"],
+      },
+      m: {
+        noExit: "无法获取出口 IP：网络不通，或检测服务被拦截。",
+        oneExit: (n, d) => `${n} 次请求，出口唯一：<br>${d}`,
+        manyExit: (k, d) => `出现 ${k} 个不同出口（节点在自动切换，或部分流量没走同一条链路）：<br>${d}`,
+        noExpect: "未填写预期出口。使用链式代理时，请填写落地 IP。",
+        expectNoExit: "没有拿到出口 IP。",
+        expectOk: (e) => `出口等于落地 <code>${e}</code>`,
+        expectBad: (a, e) => `实际出口 <code>${a}</code>，预期 <code>${e}</code>。落地可能失效后回落到了前置，或者本页的请求没有走落地所在的组。`,
+        netDownUdp: "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。",
+        noWebrtc: "此浏览器不支持 WebRTC，无法检测。",
+        udpNone: "UDP 没有出口（已被封锁或不可用），不会从别处漏出。",
+        udpSame: (d) => `UDP 出口与 TCP 一致：<br>${d}`,
+        udpDiff: (d) => `UDP 出口与 TCP 不一致，QUIC 和语音通话会暴露这个地址：<br>${d}<br>落地不支持 UDP 时，应封锁该服务的 UDP。`,
+        netDown: "网络不通，无法判断。",
+        noV6: "没有 IPv6 出口。",
+        v6Leak: (d) => `IPv6 直连泄漏：${d}`,
+        v6Diff: (d) => `IPv6 与 IPv4 出口国家不一致：${d}`,
+        v6Ok: (d) => `IPv6 出口与 IPv4 一致：${d}`,
+        manual: '可改用 <a href="https://browserleaks.com/dns" target="_blank" rel="noopener">browserleaks.com/dns</a> 手动查看。',
+        dnsDown: "DNS 检测服务不可用。",
+        dnsCors: (id) => `浏览器无法直接读取结果（跨域限制）。<a href="https://bash.ws/dnsleak/test/${id}" target="_blank" rel="noopener">打开结果</a>，或`,
+        dnsNone: "没有观测到解析器，可能命中了缓存，请重新检测。",
+        dnsLeak: (d) => `解析器位于本地，DNS 泄漏：<br>${d}`,
+        dnsOk: (d) => `解析器：<br>${d}`,
+      },
+    },
+  };
+  const q = new URLSearchParams(location.search);
+  const lang = q.get("lang") === "zh" ? "zh" : "en";
+  const T = I18N[lang];
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = lang === "zh" ? "Airtight 泄漏检测" : "Airtight leak check";
+
+  const HOME_NAMES = { US: "United States", CN: "China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" };
+  const IDS = ["exit", "expect", "udp", "ipv6", "dns"];
   const $ = (s) => document.querySelector(s);
 
+  // —— 静态文案 ——
+  document.querySelectorAll("[data-t]").forEach((el) => { el.innerHTML = T[el.dataset.t]; });
+  const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
+  $("#lang-switch").href = sw.toString(); $("#lang-switch").textContent = T.switchTo;
+  $("#home").innerHTML = Object.entries(T.homes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  $("#home").value = q.get("home") || (lang === "zh" ? "CN" : "US");
+  $("#run").textContent = T.run;
+  $("#verdict").textContent = T.idle; $("#tally").textContent = T.idleTally;
+
   // —— 仪表弧段 ——
-  const R = 92, C = 2 * Math.PI * R, GAP = 10, SEG = C / CHECKS.length;
-  const arcs = $("#arcs");
-  CHECKS.forEach((c, i) => {
+  const R = 92, C = 2 * Math.PI * R, GAP = 10, SEG = C / IDS.length;
+  IDS.forEach((id, i) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    Object.entries({ cx: 110, cy: 110, r: R, class: "arc", id: "arc-" + c.id }).forEach(([k, v]) => el.setAttribute(k, v));
+    Object.entries({ cx: 110, cy: 110, r: R, class: "arc", id: "arc-" + id }).forEach(([k, v]) => el.setAttribute(k, v));
     el.style.strokeDasharray = `${SEG - GAP} ${C}`;
     el.style.strokeDashoffset = String(-(i * SEG + GAP / 2));
-    arcs.appendChild(el);
+    $("#arcs").appendChild(el);
   });
 
-  // —— 列表 ——
-  const list = $("#checks");
-  list.innerHTML = CHECKS.map((c) => `
-    <li class="check" id="row-${c.id}">
-      <h2>${c.name}</h2><span class="state wait" id="state-${c.id}">—</span>
-      <p class="why">${c.why}</p><p class="result" id="res-${c.id}"></p>
+  // —— 检测项列表 ——
+  $("#checks").innerHTML = IDS.map((id) => `
+    <li class="check" id="row-${id}">
+      <h2>${T.checks[id][0]}</h2><span class="state wait" id="state-${id}">—</span>
+      <p class="why">${T.checks[id][1]}</p><p class="result" id="res-${id}"></p>
     </li>`).join("");
 
   function setState(id, state, html) {
-    const s = $("#state-" + id); s.className = "state " + state; s.textContent = LABEL[state];
+    const s = $("#state-" + id); s.className = "state " + state; s.textContent = T.state[state];
     $("#arc-" + id).setAttribute("class", "arc " + (state === "wait" ? "" : state));
     if (html !== undefined) $("#res-" + id).innerHTML = html;
   }
@@ -165,11 +264,8 @@
   }
   const tryGet = (u, o) => get(u, o).catch(() => null);
   const geoCache = {};
-  async function geo(ip) {
-    if (!(ip in geoCache)) geoCache[ip] = tryGet(`https://ipinfo.io/${ip}/json`, { json: true });
-    return geoCache[ip];
-  }
-  const fmt = async (ip) => { const g = await geo(ip); return `<code>${ip}</code>` + (g ? `（${g.country || "?"}${g.org ? "，" + g.org : ""}）` : ""); };
+  const geo = (ip) => (geoCache[ip] ||= tryGet(`https://ipinfo.io/${ip}/json`, { json: true }));
+  const fmt = async (ip) => { const g = await geo(ip); return `<code>${ip}</code>` + (g ? ` (${g.country || "?"}${g.org ? ", " + g.org : ""})` : ""); };
   const isV4 = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s || "");
 
   // —— 检测项 ——
@@ -178,23 +274,20 @@
       () => tryGet("https://api.ipify.org?format=json", { json: true }).then((j) => j && j.ip),
       () => tryGet("https://ipv4.icanhazip.com"),
     ];
-    const ips = (await Promise.all(Array.from({ length: rounds }, (_, i) => sources[i % sources.length]())))
-      .filter(isV4);
+    const ips = (await Promise.all(Array.from({ length: rounds }, (_, i) => sources[i % sources.length]()))).filter(isV4);
     const uniq = [...new Set(ips)];
-    if (!uniq.length) { setState("exit", "unknown", "无法获取出口 IP：网络不通，或检测服务被拦截。"); return []; }
+    if (!uniq.length) { setState("exit", "unknown", T.m.noExit); return []; }
     const desc = (await Promise.all(uniq.map(fmt))).join("<br>");
     setState("exit", uniq.length === 1 ? "pass" : "fail",
-      uniq.length === 1 ? `${ips.length} 次请求，出口唯一：<br>${desc}`
-                        : `出现 ${uniq.length} 个不同出口（节点在自动切换，或部分流量没走同一条链路）：<br>${desc}`);
+      uniq.length === 1 ? T.m.oneExit(ips.length, desc) : T.m.manyExit(uniq.length, desc));
     return uniq;
   }
 
   function checkExpect(exits, expect) {
-    if (!expect) { setState("expect", "skip", "未填写预期出口。使用链式代理时，请填写落地 IP。"); return; }
-    if (!exits.length) { setState("expect", "unknown", "没有拿到出口 IP。"); return; }
+    if (!expect) { setState("expect", "skip", T.m.noExpect); return; }
+    if (!exits.length) { setState("expect", "unknown", T.m.expectNoExit); return; }
     const ok = exits.every((ip) => ip === expect);
-    setState("expect", ok ? "pass" : "fail",
-      ok ? `出口等于落地 <code>${expect}</code>` : `实际出口 <code>${exits.join("、")}</code>，预期 <code>${expect}</code>。落地可能失效后回落到了前置，或者检测请求没有走落地所在的组。`);
+    setState("expect", ok ? "pass" : "fail", ok ? T.m.expectOk(expect) : T.m.expectBad(exits.join(", "), expect));
   }
 
   function stunExits(timeout = 5000) {
@@ -216,68 +309,63 @@
   }
 
   async function checkUdp(exits) {
-    if (!exits.length) { setState("udp", "unknown", "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。"); return; }
+    if (!exits.length) { setState("udp", "unknown", T.m.netDownUdp); return; }
     const udp = await stunExits();
-    if (udp === null) { setState("udp", "unknown", "此浏览器不支持 WebRTC，无法检测。"); return; }
-    if (!udp.length) { setState("udp", "pass", "UDP 没有出口（已被封锁或不可用），不会从别处漏出。"); return; }
-    const same = udp.every((ip) => exits.includes(ip));
+    if (udp === null) { setState("udp", "unknown", T.m.noWebrtc); return; }
+    if (!udp.length) { setState("udp", "pass", T.m.udpNone); return; }
     const desc = (await Promise.all(udp.map(fmt))).join("<br>");
-    setState("udp", same ? "pass" : "fail",
-      same ? `UDP 出口与 TCP 一致：<br>${desc}`
-           : `UDP 出口与 TCP 不一致，QUIC 和语音通话会暴露这个地址：<br>${desc}<br>落地不支持 UDP 时，应封锁该服务的 UDP。`);
+    const same = udp.every((ip) => exits.includes(ip));
+    setState("udp", same ? "pass" : "fail", same ? T.m.udpSame(desc) : T.m.udpDiff(desc));
   }
 
   async function checkIpv6(exits, home) {
-    if (!exits.length) { setState("ipv6", "unknown", "网络不通，无法判断。"); return; }
+    if (!exits.length) { setState("ipv6", "unknown", T.m.netDown); return; }
     const j = await tryGet("https://api6.ipify.org?format=json", { json: true, timeout: 5000 });
-    if (!j || !j.ip || !j.ip.includes(":")) { setState("ipv6", "pass", "没有 IPv6 出口。"); return; }
+    if (!j || !j.ip || !j.ip.includes(":")) { setState("ipv6", "pass", T.m.noV6); return; }
     const g6 = await geo(j.ip); const g4 = exits[0] ? await geo(exits[0]) : null;
-    const c6 = g6 && g6.country, c4 = g4 && g4.country;
-    if (c6 === home && c4 !== home) setState("ipv6", "fail", `IPv6 直连泄漏：${await fmt(j.ip)}`);
-    else if (c6 && c4 && c6 !== c4) setState("ipv6", "fail", `IPv6 与 IPv4 出口国家不一致：${await fmt(j.ip)}`);
-    else setState("ipv6", "pass", `IPv6 出口与 IPv4 一致：${await fmt(j.ip)}`);
+    const c6 = g6 && g6.country, c4 = g4 && g4.country, d = await fmt(j.ip);
+    if (c6 === home && c4 !== home) setState("ipv6", "fail", T.m.v6Leak(d));
+    else if (c6 && c4 && c6 !== c4) setState("ipv6", "fail", T.m.v6Diff(d));
+    else setState("ipv6", "pass", T.m.v6Ok(d));
   }
 
   async function checkDns(exits, home) {
-    const manual = '可改用 <a href="https://browserleaks.com/dns" target="_blank" rel="noopener">browserleaks.com/dns</a> 手动查看。';
     const id = await tryGet("https://bash.ws/id");
-    if (!id || !/^\d+$/.test(id)) { setState("dns", "unknown", "DNS 检测服务不可用。" + manual); return; }
+    if (!id || !/^\d+$/.test(id)) { setState("dns", "unknown", T.m.dnsDown + T.m.manual); return; }
     // 用图片请求触发真实解析（不受跨域限制）；fake-ip 模式下解析发生在代理远端
     for (let i = 1; i <= 10; i++) { const img = new Image(); img.src = `https://${i}.${id}.bash.ws/?${Date.now()}`; }
     await new Promise((r) => setTimeout(r, 3500));
     const data = await tryGet(`https://bash.ws/dnsleak/test/${id}?json`, { json: true, timeout: 8000 });
-    if (!Array.isArray(data)) {
-      setState("dns", "unknown", `浏览器无法直接读取结果（跨域限制）。<a href="https://bash.ws/dnsleak/test/${id}" target="_blank" rel="noopener">打开结果</a>，或${manual}`);
-      return;
-    }
+    if (!Array.isArray(data)) { setState("dns", "unknown", T.m.dnsCors(id) + T.m.manual); return; }
     const servers = data.filter((e) => e.type === "dns");
-    if (!servers.length) { setState("dns", "unknown", "没有观测到解析器，可能命中了缓存，请重新检测。"); return; }
+    if (!servers.length) { setState("dns", "unknown", T.m.dnsNone); return; }
     const homeName = (HOME_NAMES[home] || home).toLowerCase();
     const leaked = servers.filter((s) => String(s.country_name || "").toLowerCase().includes(homeName));
     const g4 = exits[0] ? await geo(exits[0]) : null;
-    const desc = servers.map((s) => `<code>${s.ip}</code>（${s.country_name || "?"}${s.asn ? "，" + s.asn : ""}）`).join("<br>");
-    setState("dns", leaked.length && (!g4 || g4.country !== home) ? "fail" : "pass",
-      leaked.length ? `解析器位于本地，DNS 泄漏：<br>${desc}` : `解析器：<br>${desc}`);
+    const d = servers.map((s) => `<code>${s.ip}</code> (${s.country_name || "?"}${s.asn ? ", " + s.asn : ""})`).join("<br>");
+    const leak = leaked.length && (!g4 || g4.country !== home);
+    setState("dns", leak ? "fail" : "pass", leak ? T.m.dnsLeak(d) : T.m.dnsOk(d));
   }
 
   // —— 汇总 ——
   function summarize() {
-    const states = CHECKS.map((c) => $("#state-" + c.id).className.split(" ")[1]);
+    const states = IDS.map((id) => $("#state-" + id).className.split(" ")[1]);
     const fail = states.filter((s) => s === "fail").length;
     const counted = states.filter((s) => s !== "skip");
     const pass = counted.filter((s) => s === "pass").length;
+    const ok = !fail && pass === counted.length;
     const v = $("#verdict");
-    v.textContent = fail ? "有泄漏" : (pass === counted.length ? "密封" : "待确认");
-    v.setAttribute("class", "verdict " + (fail ? "fail" : pass === counted.length ? "pass" : ""));
-    $("#tally").textContent = fail ? `${fail} 项泄漏，${pass} 项通过` : `${counted.length} 项中 ${pass} 项通过`;
+    v.textContent = fail ? T.verdict.fail : ok ? T.verdict.pass : T.verdict.partial;
+    v.setAttribute("class", "verdict " + (fail ? "fail" : ok ? "pass" : ""));
+    $("#tally").textContent = fail ? T.tallyFail(fail, pass) : T.tallyOk(counted.length, pass);
   }
 
   async function run(e) {
     e && e.preventDefault();
-    const btn = $("#run"); btn.disabled = true; btn.textContent = "检测中…";
-    $("#verdict").textContent = "检测中"; $("#verdict").setAttribute("class", "verdict");
-    $("#tally").textContent = "请稍候，约 15 秒";
-    CHECKS.forEach((c) => setState(c.id, "wait", ""));
+    const btn = $("#run"); btn.disabled = true; btn.textContent = T.running;
+    $("#verdict").textContent = T.verdict.running; $("#verdict").setAttribute("class", "verdict");
+    $("#tally").textContent = T.wait;
+    IDS.forEach((id) => setState(id, "wait", ""));
     const expect = $("#expect").value.trim(), home = $("#home").value;
     const rounds = Math.min(30, Math.max(4, +$("#rounds").value || 12));
     const url = new URL(location.href);
@@ -288,11 +376,10 @@
       checkExpect(exits, expect);
       await Promise.all([checkUdp(exits), checkIpv6(exits, home), checkDns(exits, home)]);
     } finally {
-      summarize(); btn.disabled = false; btn.textContent = "重新检测";
+      summarize(); btn.disabled = false; btn.textContent = T.rerun;
     }
   }
 
-  const q = new URLSearchParams(location.search);
   if (q.get("expect")) $("#expect").value = q.get("expect");
   $("#opts").addEventListener("submit", run);
 })();

@@ -1,45 +1,51 @@
-# 场景方案
+# Scenarios
 
-先找到自己的场景，再看对应系统的文档：[Windows](windows.md) · [macOS](macos.md) · [Linux](linux.md)。
+**English** | [简体中文](zh-CN/scenarios.md)
 
-## 速查表
+Find your situation, then follow the guide for your device: [iPhone](ios.md) · [FlClash](flclash.md) · [Windows](windows.md) · [macOS](macos.md) · [Linux](linux.md).
 
-| 场景 | 拓扑 | kill switch 参数 | 检测命令 | 关键注意点 |
+<p align="center"><img src="images/en/topologies.svg" alt="Five proxy topologies" width="100%"></p>
+
+## At a glance
+
+| Scenario | Topology | Kill switch | Check with | Watch out for |
 |---|---|---|---|---|
-| 日常上网 | `direct` | `up --config auto` | `airtight_check.py` | 敏感服务固定节点，其余流量自动选择 |
-| AI / 电商 / 账号运营 | `chain` | `up --config auto` | `--expect-exit <落地IP>` | 出口必须恒定；检查 UDP 是否也走落地 |
-| 多账号矩阵 | `multi-landing` | `up --config auto` | 逐个服务改 `probe_via` 验证 | 每个服务对应一个落地，不要混用 |
-| 不想让住宅 IP 商看到机场 | `double-chain` | `up --config auto` | `--expect-exit <住宅IP>` | 中间跳必须支持 UDP 或 UDP-over-TCP |
-| 全自建，不用机场 | `relay` | `up --config auto` | `--expect-exit <落地IP>` | 中转节点会被放行，落地不放行 |
-| 开发者（Docker / WSL / 虚拟机） | 任意 | Linux 保持默认（接管 FORWARD 链）；Windows 用 WSL mirrored 模式 | `doctor` | 容器、虚拟机是最常被遗漏的出口 |
-| 无头服务器 / 家庭服务器 | `chain` 或 `relay` | `up` + `install` | `--kill-cmd "systemctl kill -s KILL mihomo"` | mihomo 用 systemd 守护；远程机器先用 `pause` 演练 |
-| 出差 / 公共 Wi-Fi | 任意 | 保持启用 | — | 遇到认证页用 `pause 120`，到时自动恢复 |
-| 游戏 / 语音通话 | `chain`（落地需支持 UDP）或 `direct` | 默认 | `--only udp` | 落地不支持 UDP 时，游戏应走前置或直连，不要放进落地组 |
-| 公司网络 / 访问内网资源 | 任意，另加自定义 DIRECT 规则 | `--allow-lan-dns`（内网 DNS 必需时） | `doctor` | 放行局域网 DNS 等于接受内网 DNS 能看到你的查询 |
+| Everyday browsing | `direct` | `up --config auto` | `airtight_check.py` | Pin sensitive services; let the rest auto-select |
+| AI, e-commerce, account management | `chain` | `up --config auto` | `--expect-exit <landing IP>` | The exit must never change; make sure UDP also goes through the landing |
+| Many accounts | `multi-landing` | `up --config auto` | Change `probe_via` per service | One landing per service; don't mix |
+| Hide your provider from the residential IP vendor | `double-chain` | `up --config auto` | `--expect-exit <residential IP>` | The middle hop must carry UDP or UDP-over-TCP |
+| Fully self-hosted | `relay` | `up --config auto` | `--expect-exit <landing IP>` | Your relay is allowed; the landing is not |
+| Developers (Docker / WSL / VMs) | Any | Linux: keep the default (FORWARD covered). Windows: WSL mirrored mode | `doctor` | Containers and VMs are the exits people forget |
+| Headless or home server | `chain` or `relay` | `up` + `install` | `--kill-cmd "systemctl kill -s KILL mihomo"` | Run mihomo under systemd; rehearse with `pause` on remote machines |
+| Travel and public Wi-Fi | Any | Keep it on | — | Use `pause 120` for sign-in pages; protection returns on its own |
+| Games and voice calls | `chain` with a UDP-capable landing, or `direct` | Default | `--only udp` | If the landing can't carry UDP, keep games on the front or direct, not the landing group |
+| Office network and internal resources | Any, plus custom DIRECT rules | `--allow-lan-dns` if internal DNS is required | `doctor` | Allowing LAN DNS means the internal DNS server sees your lookups |
 
-## 场景详解
+## In more detail
 
-### AI / 电商 / 账号运营：出口恒定是第一要务
-- 用 `chain` 预设，在 `[services]` 里把 `ai`、`payment` 等服务指向落地，并设置 `[check] probe_via = "ai"`。
-- 验证时执行 `python3 check/airtight_check.py --expect-exit <落地IP>`，确保 `exit` 和 `udp` 两项都通过。
-- 落地最好用**同地区**的备份：`ai = ["🏠 落地-US-1", "🏠 落地-US-2"]`。跨地区备份会在切换时触发风控。
-- 浏览器时区和语言与落地地区保持一致，这属于风控层面的一致性，Airtight 不处理。
+### AI, e-commerce and account management: a fixed exit comes first
+- Use the `chain` preset. Point `ai`, `payment` and similar services at the landing in `[services]`, and set `[check] probe_via = "ai"`.
+- Verify with `python3 check/airtight_check.py --expect-exit <landing IP>`, or the [leak checker](check/) on your phone. Both `exit` and `udp` must pass.
+- Use **same-region** backups for landings: `ai = ["🏠 Landing-US-1", "🏠 Landing-US-2"]`. A backup in another country triggers risk checks when it takes over.
+- Match your browser's time zone and language to the landing's region. That's consistency at the risk-scoring level, which Airtight doesn't handle.
 
-### 开发者：容器与虚拟机是盲区
-- **Linux**：kill switch 默认接管 FORWARD 链，Docker、Podman、libvirt 的流量都受保护；不要加 `--no-forward`。
-- **Windows**：WSL2 默认的 NAT 模式可能绕过主机防火墙。在 `.wslconfig` 中设置 `networkingMode=mirrored`。
-- **macOS**：Docker Desktop 和 OrbStack 的流量最终从宿主出网，pf 的 out 规则可以覆盖。
-- Git 走 SSH（22 端口）时同样经过 TUN。如果需要直连公司内网 Git，请在自定义规则中写 DIRECT。
+<p align="center"><img src="images/en/udp-trap.svg" alt="The UDP trap in chain proxies" width="100%"></p>
 
-### 无头服务器：可靠性和防护同样重要
-- 用裸 mihomo 加 systemd（`Restart=always`），见 [Linux 文档](linux.md#裸-mihomo--systemd服务器推荐)。
-- 执行 `install` 后，kill switch 会在网络启动之前生效，重启后也没有空窗期。
-- 入站 SSH 不受影响。首次在远程机器上启用前，建议先执行一次 `pause 60`，确认能自动恢复，再执行 `up`。
+### Developers: containers and VMs are blind spots
+- **Linux**: the kill switch covers the FORWARD chain, so Docker, Podman and libvirt traffic is protected. Don't add `--no-forward`.
+- **Windows**: WSL2's default NAT mode can bypass the host firewall. Set `networkingMode=mirrored` in `.wslconfig`.
+- **macOS**: Docker Desktop and OrbStack leave through the host, and pf `out` rules cover them.
+- Git over SSH (port 22) also goes through the TUN. If you need a direct path to an internal Git server, add a DIRECT rule.
 
-### 公共 Wi-Fi：认证页与"宁断勿漏"的冲突
-- 认证页需要直连，而 kill switch 会拦住它。执行 `pause 120`，在 2 分钟内完成认证，时间到或按 Ctrl-C 都会自动恢复防护。
-- 认证期间不要打开其他网站。
+### Headless servers: reliability matters as much as protection
+- Run plain mihomo under systemd (`Restart=always`); see the [Linux guide](linux.md#plain-mihomo--systemd-recommended-for-servers).
+- After `install`, the kill switch is active before the network starts, so reboots leave no gap.
+- Inbound SSH is unaffected. On a remote machine, run `pause 60` once to see protection come back on its own, then run `up`.
 
-### 游戏 / 语音：UDP 的取舍
-- 住宅 socks5 落地通常不转发 UDP，Airtight 会封锁走该落地服务的 UDP，游戏和语音会因此无法连接。
-- 有两种解决办法：一是让游戏走前置或直连（不要把游戏放进落地组）；二是换成支持 UDP 的落地（自建 VPS，例如 ss 加 `udp-over-tcp`，或 vless 的 xudp），并声明 `udp = true`。
+### Public Wi-Fi: sign-in pages versus failing closed
+- Sign-in pages need a direct connection, which the kill switch blocks. Run `pause 120`, sign in within two minutes, and protection returns when time runs out or on Ctrl-C.
+- Don't browse other sites during the pause.
+
+### Games and voice: choosing what to do with UDP
+- Residential socks5 landings usually don't carry UDP. Airtight blocks UDP for services that use such a landing, so games and calls on that landing won't connect.
+- Two ways out: route games through the front or direct (keep them out of the landing group), or use a UDP-capable landing (your own VPS with ss + `udp-over-tcp`, or vless with xudp) and declare `udp = true`.

@@ -1,70 +1,74 @@
-# FlClash 方案（Windows 为主，兼顾 Android）
+# FlClash (Windows first, Android too)
 
-FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持两种接入方式，**推荐使用覆写脚本**：订阅照常更新，节点保留不动，Airtight 只接管 DNS、TUN、代理组和规则。
+**English** | [简体中文](zh-CN/flclash.md)
 
-| 方式 | 文件 | 适合 |
+FlClash runs the mihomo core, so it can use Airtight configurations directly. There are two ways in, and **the override script is recommended**: your subscription keeps updating, your nodes stay as they are, and Airtight takes over DNS, TUN, groups and rules.
+
+| Method | File | Use it when |
 |---|---|---|
-| **覆写脚本**（推荐） | [`config/scripts/<拓扑>.js`](../config/scripts/) | 已有机场订阅，希望订阅自动更新 |
-| 导入 YAML | [`config/topologies/<拓扑>.yaml`](../config/topologies/) | 把节点直接写进配置的进阶用户 |
+| **Override script** (recommended) | [`config/scripts/<topology>.js`](../config/scripts/) | You have a provider subscription and want it to keep updating |
+| Import YAML | [`config/topologies/<topology>.yaml`](../config/topologies/) | You write nodes directly into the config |
 
-两种方式的效果完全一致：CI 会实际执行 JS 脚本，并与 YAML 版本逐字段比对。
+Both give the same result: CI runs the JS script and compares it field by field with the YAML.
 
-## Windows：完整步骤
+## Windows, step by step
 
-### 1. 生成你的配置
+<p align="center"><img src="images/en/setup-flclash-windows.svg" alt="Windows setup with FlClash in five steps" width="100%"></p>
 
-直接使用预设，或者复制一份 profile，填入你的落地信息后生成：
+### 1. Generate your configuration
+
+Use a preset as is, or copy a profile, fill in your landing details and generate:
 
 ```powershell
 python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js
 ```
 
-### 2. 在 FlClash 中启用脚本
-1. **配置** 页 → 右上角 **脚本** → 新建，粘贴 `my-airtight.js` 的全部内容并保存。
-2. 回到订阅，在其设置中选择使用这个脚本覆写。
-3. **关闭 FlClash 自带的「覆写 DNS」**。开启状态下，它会用自己的 DNS 设置替换脚本中的 DNS 段，海外 DoH 默认上游、`respect-rules` 等防泄漏设置都会失效。
-4. **设置 → 虚拟网卡 / TUN**：开启。首次开启需要授予管理员权限。
-5. IPv6 保持关闭。
+### 2. Turn on the script in FlClash
+1. **Profiles** → **Script** in the top right → New. Paste all of `my-airtight.js` and save.
+2. Open your subscription's settings and choose this script as its override.
+3. **Turn off FlClash's own "Override DNS".** While it's on, FlClash replaces the script's DNS section, and protections such as the overseas DoH default and `respect-rules` stop working.
+4. **Settings → Virtual NIC / TUN**: on. Grant administrator rights the first time.
+5. Keep IPv6 off.
 
-> 各版本的菜单名称可能不同，以功能为准。
+> Menu names vary between versions; follow the function described.
 
-### 3. kill switch
+### 3. Kill switch
 
-FlClash 在 Windows 上把运行配置写在 `%APPDATA%\com.follow\clash\config.yaml`，订阅保存在同目录的 `profiles\` 下。kill switch 能自动找到它们：
+On Windows, FlClash writes its running config to `%APPDATA%\com.follow\clash\config.yaml` and keeps subscriptions in `profiles\` next to it. The kill switch finds them on its own:
 
 ```powershell
-.\killswitch\windows\airtight.ps1 Detect          # 应能看到 com.follow\clash 下的配置
+.\killswitch\windows\airtight.ps1 Detect          # should list configs under com.follow\clash
 .\killswitch\windows\airtight.ps1 Doctor
 .\killswitch\windows\airtight.ps1 Up -Config auto
 ```
 
-链式代理的落地节点会被识别出来，并且**不会**放行直连，只放行机场（第一跳）节点。
+Landing nodes in a chain are recognised and **never** allowed direct; only your provider's first-hop nodes are.
 
-### 4. 检测
+### 4. Check
 
 ```powershell
-python check\airtight_check.py --expect-exit <落地IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
+python check\airtight_check.py --expect-exit <landing IP> --kill-cmd "taskkill /F /IM FlClashCore.exe"
 ```
 
-也可以在浏览器中打开[网页检测页](check/)。它会额外检查浏览器层面的 WebRTC UDP 出口。
+You can also open the [leak checker](check/) in your browser. It adds a browser-level check of the WebRTC UDP exit.
 
-## FlClash 特有的注意点
+## FlClash pitfalls
 
-| 问题 | 说明 | 处理 |
+| Issue | What happens | Fix |
 |---|---|---|
-| 「覆写 DNS」开关 | 会整体替换配置中的 DNS 段 | 关闭 |
-| 「系统代理」模式 | 只有遵守系统代理设置的程序会走代理，其他程序直连 | 用 TUN，不要只开系统代理 |
-| 便携版的配置目录 | 便携版仍把配置写在 `%APPDATA%\com.follow\clash` | kill switch 的 auto 模式照常可用 |
-| 切换订阅 | 新订阅的节点 IP 不在白名单中 | 切换后执行 `Refresh` |
+| "Override DNS" switch | Replaces the whole DNS section of the config | Turn it off |
+| System proxy only | Only apps that honour system proxy settings use the proxy; others go direct | Use TUN, not system proxy alone |
+| Portable build's config folder | The portable build still writes to `%APPDATA%\com.follow\clash` | `-Config auto` works as usual |
+| Switching subscriptions | The new subscription's node IPs aren't on the allowlist yet | Run `Refresh` after switching |
 
 ## Android
 
-脚本与 Windows 通用，步骤相同：粘贴脚本、关闭「覆写 DNS」、开启 VPN。kill switch 交给系统完成：
+The same script works on Android: paste the script, turn off "Override DNS", start the VPN. Android itself provides the kill switch:
 
-1. **设置 → 网络和互联网 → VPN → FlClash 旁的齿轮**
-2. 打开 **始终开启的 VPN**
-3. 打开 **屏蔽未使用 VPN 的连接**
+1. **Settings → Network & internet → VPN → gear icon next to FlClash**
+2. Turn on **Always-on VPN**
+3. Turn on **Block connections without VPN**
 
-两个开关都要打开，FlClash 断开时，所有应用才会无法联网。这项限制由 Android 系统执行，对 FlClash、Clash Meta for Android、SFA、Hiddify 等所有 VPN 类客户端都有效。不过 Android 的联网检测流量不受此限制，这是系统设计，与客户端无关。
+With both on, every app loses internet access whenever FlClash disconnects. Android enforces this for any VPN-type client (FlClash, Clash Meta for Android, SFA, Hiddify). Android's own connectivity checks are exempt; that's a system design choice, not a client problem.
 
-另外，FlClash 的「访问控制 / 分应用代理」中被排除的应用会直连，属于主动开的口子，请只排除确实需要直连的应用。
+Apps excluded under FlClash's per-app proxy settings go direct, so exclude only apps that truly need it.

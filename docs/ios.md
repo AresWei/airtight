@@ -1,72 +1,80 @@
-# iPhone / iPad 方案（Shadowrocket）
+# iPhone and iPad (Shadowrocket)
 
-> 也适用于 Apple Silicon Mac 上的 Shadowrocket。
+**English** | [简体中文](zh-CN/ios.md)
 
-先说清楚 iOS 的边界：**iOS 不允许第三方应用设置防火墙，因此没有电脑上那种"进程一死就断网"的硬性 kill switch。** 系统里唯一类似的机制（VPN 配置中的 `includeAllNetworks`）只能由客户端开发者启用，而且有已知问题，主流代理客户端通常没有开放。所以 iPhone 端靠三层保障：**配置层封住泄漏路径，按需求连接缩短断线时间，用检测页验证结果。**
+> Also applies to Shadowrocket on Apple silicon Macs.
 
-## 1. 导入配置
+First, the limits of iOS: **apps can't install firewall rules, so iOS has no hard kill switch that cuts traffic the moment the proxy dies.** The one system mechanism that comes close (`includeAllNetworks` in a VPN profile) can only be turned on by the app developer, has known problems, and mainstream proxy apps don't expose it. On iPhone, Airtight relies on three layers instead: **a configuration that closes the leak paths, On Demand to shorten any gap, and the leak checker to verify the result.**
 
-在 [`config/shadowrocket/`](../config/shadowrocket/) 中选择拓扑，复制该文件在 GitHub 上的 **Raw** 地址：
+<p align="center"><img src="images/en/setup-iphone.svg" alt="iPhone setup with Shadowrocket in five steps" width="100%"></p>
 
-> Shadowrocket → **配置** → 右上角 ＋ → 粘贴地址 → 下载 → 点击该配置 → **使用配置**
+## 1. Import the configuration
 
-也可以用自己的 profile 生成：
+Pick a topology in [`config/shadowrocket/`](../config/shadowrocket/) and copy the file's **Raw** URL on GitHub.
+
+> Shadowrocket → **Config** → **+** in the top right → paste the URL → Download → tap the config → **Use Config**
+
+Or generate one from your own profile:
 
 ```bash
 python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf
 ```
 
-## 2. 在 App 中完成代理链（链式拓扑必做）
+## 2. Finish the proxy chain in the app (chain topologies only)
 
-Shadowrocket 的代理链只能在 App 中设置，配置文件写不了。生成器会把需要的步骤写在 `.conf` 文件末尾，例如：
+Shadowrocket sets proxy chains in the app, not in the config file. The generator writes the exact steps at the end of the `.conf` file, for example:
 
-1. 首页右上角 ＋ 添加落地节点（例如住宅 IP 的 socks5），**备注名必须与配置中的一致**，例如 `🏠 落地-US`。
-2. 点该节点的 ⓘ → **代理通过** → 选择 `🛫 前置节点`。
+1. Add the landing node (for example a residential socks5) with **+** on the Home tab. **Its remark must match the name in the config**, such as `🏠 Landing-US`.
+2. Tap the node's info icon → **Proxy Via** → choose `🛫 Front`.
 
-备注名不一致时，对应的服务组会找不到节点，并回落到 `REJECT`：上不了网，但不会漏。
+If the remark doesn't match, the service group can't find the node and falls back to `REJECT`: you lose access, but nothing leaks.
 
-## 3. 配置里已经替你做了什么
+## 3. What the configuration already does for you
 
-| 设置 | 作用 | 不设置的后果 |
+| Setting | Effect | Without it |
 |---|---|---|
-| `close-if-proxy-chain-missing = true` | 中转丢失时**拒绝连接** | 跳过中转、直连落地，落地服务商会看到你的真实 IP |
-| `udp-policy-not-supported-behaviour = REJECT` | 落地不支持 UDP 时丢弃 UDP | UDP 直连出去，QUIC 和语音通话暴露真实 IP |
-| `fallback-dns-server` 显式指定为 DoH | 主 DNS 失败时仍用加密 DNS | 留空等于回落到系统 DNS，也就是运营商 |
-| `dns-server` 使用海外 DoH，并强制经代理（strict 模式） | 国内的服务商看不到你的任何查询 | — |
-| `dns-direct-system = false` | 直连域名也不走系统 DNS | 直连域名的查询暴露给运营商 |
-| `hijack-dns` | 拦截应用写死的 8.8.8.8 等 DNS | 部分应用绕过配置直接查询 |
-| `ipv6 = false` | 关闭 IPv6 | 节点通常只有 IPv4，IPv6 会直连 |
-| `bypass-system = false` | 系统服务也走规则 | iCloud 等系统流量直连 |
-| 规则集只用 `no-resolve` 版本 | 匹配规则时不触发本地 DNS 解析 | 每次匹配 IP 规则都要先在本地解析域名 |
-| 所有组都不含 `DIRECT` | 节点挂了就断，不回落直连 | 静默直连 |
+| `close-if-proxy-chain-missing = true` | **Refuses** the connection if the relay in a chain is missing | Shadowrocket skips the relay and connects to the landing directly, so the landing vendor sees your real IP |
+| `udp-policy-not-supported-behaviour = REJECT` | Drops UDP when the node can't carry it | UDP goes out directly; QUIC and calls expose your real IP |
+| `fallback-dns-server` set to DoH | Encrypted DNS even when the main DNS fails | Left empty, it falls back to system DNS, which is your ISP |
+| `dns-server` uses overseas DoH, forced through the proxy (strict mode) | No local DNS provider sees your lookups | — |
+| `dns-direct-system = false` | Direct domains don't use system DNS either | Lookups for direct domains go to your ISP |
+| `hijack-dns` | Catches apps that hard-code 8.8.8.8 and similar | Some apps bypass the config and query directly |
+| `ipv6 = false` | IPv6 off | Nodes are usually IPv4 only, so IPv6 would go direct |
+| `bypass-system = false` | System services follow the rules too | iCloud and other system traffic goes direct |
+| Rule sets use only `no-resolve` lists | Matching rules never triggers a local DNS lookup | Each IP rule would first resolve the domain locally |
+| No group contains `DIRECT` | If nodes fail, requests fail | Silent direct connection |
 
-如果国内网站变慢，可在 profile 中加入：
+If local (domestic) sites become slow, add this to your profile:
 
 ```toml
 [shadowrocket]
-dns = "balanced"   # 改用国内 DoH：国内网站更快，但国内 DNS 服务商能看到你查询的域名
+dns = "balanced"   # local DoH: faster local sites, but the local DNS provider sees the domains you look up
 ```
 
-## 4. App 内的设置
+## 4. Settings in the app
 
-| 位置 | 设置 | 原因 |
+> Menu names can differ slightly between app versions and languages; follow the function described.
+
+| Where | Setting | Why |
 |---|---|---|
-| 设置 → **按需求连接** | 开启 | iOS 上最接近 kill switch 的保障：断开后会尽快自动重连 |
-| 设置 → 代理 → 代理类型 | 选 `None`（TUN） | 只有全局 TUN 才能接管不认 HTTP 代理的应用 |
-| 设置 → UDP → 启用转发 | 落地支持 UDP 时开启 | 不支持时保持关闭，交给配置里的 `REJECT` 处理 |
-| iCloud → **专用代理** | 关闭 | 开启后 Safari 流量会走 Apple 中继，出口与代理不一致 |
-| Wi-Fi 详细信息 → **限制 IP 地址跟踪** | 关闭 | 同上 |
+| Settings → **On Demand** | On | The closest thing to a kill switch on iOS: Shadowrocket reconnects as soon as possible |
+| Settings → Proxy → Proxy Type | `None` (TUN) | Only full TUN covers apps that ignore HTTP proxy settings |
+| Settings → UDP → Forwarding | On only if the landing supports UDP | Otherwise leave it off and let `REJECT` in the config handle UDP |
+| Apple ID → iCloud → **Private Relay** | Off | Safari traffic would exit through Apple's relay instead of your proxy |
+| Wi-Fi details → **Limit IP Address Tracking** | Off | Same reason |
 
-## 5. 检测
+## 5. Check
 
-在 iPhone 上开着 Shadowrocket，用 Safari 打开[网页检测页](check/)，填入落地 IP 后开始检测。
+With Shadowrocket on, open the [leak checker](check/) in Safari, enter your landing IP and run the checks.
 
-- 链式拓扑的配置包含**出口探针**规则，检测页的请求会走 AI 服务组，所以测到的就是落地链路的真实出口。
-- 「UDP 出口」一项使用 WebRTC 测试，可以直接验证 `udp-policy-not-supported-behaviour` 是否生效。
-- 「DNS 解析器」一项可以验证 strict 模式下，DNS 查询确实经代理发出。
+<p align="center"><img src="images/en/checker-result.png" alt="Leak checker result (simulated data)" width="300"></p>
 
-## 需要你实测确认的地方
+- Chain configs include **exit probe** rules: the checker's requests travel through the AI service group, so you see the landing path's real exit.
+- The **UDP exit** check uses WebRTC, which directly confirms that `udp-policy-not-supported-behaviour` works.
+- The **DNS resolver** check confirms that, in strict mode, lookups really leave through the proxy.
 
-以下行为来自官方手册，但具体效果取决于 App 版本，建议用检测页确认一次：
-- 自定义代理组中的 `policy-regex-filter` 能否正确排除落地节点。
-- strict 模式下，`dns-server` 的查询是否真的经过代理（检测页的「DNS 解析器」一项应显示海外解析器）。
+## Please confirm on your device
+
+These behaviours come from the official manual but can vary by app version. Run the checker once to confirm:
+- `policy-regex-filter` in custom groups correctly excludes the landing node.
+- In strict mode, `dns-server` lookups really go through the proxy (the DNS resolver check should show an overseas resolver).

@@ -21,9 +21,17 @@ jobs:
           bash killswitch/linux/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/at.nft
           sudo nft -c -f /tmp/at.nft
 
+      - name: docs links and EN/ZH parity
+        run: python tests/check_links.py
+
+      - name: diagrams are up to date
+        run: |
+          python tools/make_diagrams.py
+          git diff --exit-code -- docs/images
+
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py tools/airtight_gen.py
+          python -m py_compile check/airtight_check.py tools/airtight_gen.py tools/make_diagrams.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date

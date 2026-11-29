@@ -1,84 +1,88 @@
-# Windows 方案
+# Windows
 
-> 适用：Windows 10 / 11（x64、ARM64）。所有命令在**管理员 PowerShell** 中执行。
-> 客户端菜单名称会随版本变化，下文以功能描述为准。
+**English** | [简体中文](zh-CN/windows.md)
 
-## 推荐组合
+> Windows 10 / 11 (x64, ARM64). Run every command in an **administrator PowerShell**.
+> Client menu names change between versions; follow the function described.
 
-| 客户端 | 内核 | 使用 Airtight 配置 | kill switch | 说明 |
+## Recommended clients
+
+| Client | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
-| **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `-Config auto` | 需安装「服务模式」才能开启 TUN |
-| Clash Party（原 Mihomo Party） | mihomo | 覆写（YAML），设为全局 | `-Config auto` | 同样需要以服务或管理员方式运行 TUN |
-| **FlClash** | mihomo | **覆写脚本**（`config/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
-| v2rayN | Xray / sing-box | ✗（配置格式不同） | `-NodesFile` | 只能用 kill switch 与检测脚本，DNS 需在 v2rayN 内自行配置 |
+| **FlClash** | mihomo | **Override script** (`config/scripts/*.js`) | `-Config auto` | See the [FlClash guide](flclash.md) |
+| **Clash Verge Rev** | mihomo | Global extend config (Merge) | `-Config auto` | Install Service Mode to enable TUN |
+| Clash Party (formerly Mihomo Party) | mihomo | YAML override, applied globally | `-Config auto` | Also needs service or admin mode for TUN |
+| v2rayN | Xray / sing-box | ✗ (different format) | `-NodesFile` | Kill switch and checker only; set DNS inside v2rayN |
 
-## 三步上手
+## Three steps
+
+<p align="center"><img src="images/en/how-it-works.svg" alt="How the kill switch works" width="100%"></p>
 
 ```powershell
-# 0. 允许本次会话运行脚本
+# 0. Allow scripts for this session
 Set-ExecutionPolicy -Scope Process Bypass
 
-# 1. 在客户端中导入 config/topologies/ 下你选的拓扑，开启 TUN，然后：
-.\killswitch\windows\airtight.ps1 Detect      # 确认识别到内核、配置文件和 TUN 网卡
-.\killswitch\windows\airtight.ps1 Doctor      # 先看系统层面有哪些隐患
+# 1. Import your topology from config/ into the client and turn on TUN, then:
+.\killswitch\windows\airtight.ps1 Detect      # core, config files and TUN adapter found?
+.\killswitch\windows\airtight.ps1 Doctor      # system-level issues first
 
-# 2. 启用 kill switch
+# 2. Turn on the kill switch
 .\killswitch\windows\airtight.ps1 Up -Config auto
 
-# 3. 检测（需要 Python 3.8+）
+# 3. Check (Python 3.8+)
 python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 ```
 
-防火墙规则**重启后仍然有效**：开机后、代理启动前的这段时间同样受保护，无需额外安装服务。
+Firewall rules **survive reboots**, so the time between boot and the proxy starting is covered without extra setup.
 
-## 客户端设置要点
-
-### Clash Verge Rev
-1. **设置 → 服务模式 → 安装**。不安装服务时 TUN 无法开启，或者只能以管理员身份运行。
-2. **设置 → TUN 模式**：开启，堆栈选 `Mixed` 或 `gVisor`，打开「严格路由」。
-3. **订阅 → 全局扩展配置**：粘贴 Airtight 生成的 YAML，保存后重新激活订阅。
-4. 如果设置里有 **DNS 覆写**开关并处于开启状态，Verge 会用自己的 DNS 配置替换 Airtight 的 DNS 段。请关闭它，或者把其中的上游改成与 Airtight 一致（海外 DoH 为默认上游，国内 DoH 仅用于 `geosite:cn`，不使用 fallback）。
-5. 「IPv6」保持关闭。
-
-### Clash Party
-1. 在内核设置中开启 TUN，按提示授权或安装服务。
-2. **覆写 → 新建 YAML**：粘贴 Airtight 配置，并设为全局启用（对所有订阅生效）。
-3. 关闭客户端中「接管 / 控制 DNS」一类的选项，或保持其内容与 Airtight 一致。
+## Client settings
 
 ### FlClash
-完整步骤见 **[FlClash 方案](flclash.md)**。要点：使用 `config/scripts/` 下的覆写脚本、关闭 FlClash 自带的「覆写 DNS」、开启虚拟网卡（TUN）。kill switch 的 `-Config auto` 能自动找到 `%APPDATA%\com.follow\clash`。
+Full steps in the **[FlClash guide](flclash.md)**. In short: use the override script from `config/scripts/`, turn off FlClash's own "Override DNS", turn on the Virtual NIC (TUN). `-Config auto` finds `%APPDATA%\com.follow\clash` by itself.
 
-### v2rayN（Xray / sing-box 内核）
-Airtight 生成的是 mihomo 配置，v2rayN 不能直接使用。可以这样配合：
-- 在 v2rayN 中开启 TUN，路由选择「绕过大陆」一类的预设，并把远程 DNS 设为 DoH（海外）。
-- 把节点 IP 写入 `nodes.txt`，然后执行 `.\airtight.ps1 Up -NodesFile nodes.txt`。
-- 用检测脚本验证。
+### Clash Verge Rev
+1. **Settings → Service Mode → Install.** Without the service, TUN won't start unless Verge runs as administrator.
+2. **Settings → TUN Mode**: on, stack `Mixed` or `gVisor`, **Strict Route** on.
+3. **Profiles → Global Extend Config**: paste the Airtight YAML, save, then re-activate your subscription.
+4. If Settings has a **DNS override** switch and it's on, Verge replaces Airtight's DNS section with its own. Turn it off, or match Airtight: overseas DoH as the default upstream, local DoH only for `geosite:cn`, no `fallback`.
+5. Keep IPv6 off.
 
-## Windows 特有的泄漏路径
+### Clash Party
+1. Turn on TUN in the core settings and grant permission or install the service when asked.
+2. **Override → New YAML**: paste the Airtight config and enable it globally.
+3. Turn off options that take over or control DNS, or keep them identical to Airtight.
 
-| 泄漏路径 | 原因 | Airtight 的处理 | 你还可以做 |
+### v2rayN (Xray / sing-box)
+Airtight generates mihomo configs, which v2rayN can't load. To combine them:
+- Turn on TUN in v2rayN, choose a "bypass mainland" style routing preset and set remote DNS to an overseas DoH server.
+- Put your node IPs in `nodes.txt` and run `.\airtight.ps1 Up -NodesFile nodes.txt`.
+- Verify with the checker.
+
+## Leak paths specific to Windows
+
+| Leak path | Why | What Airtight does | What you can do |
 |---|---|---|---|
-| **智能多宿主名称解析** | Windows 会同时向所有网卡（包括物理网卡上的路由器 DNS）发送查询，谁先回复就用谁 | 封锁物理网卡发往局域网的 53/853 端口 | 组策略：计算机配置 → 管理模板 → 网络 → DNS 客户端 → 关闭智能多宿主名称解析 |
-| IPv6 / Teredo | 节点大多只有 IPv4，IPv6 直接走运营商 | 阻断物理网卡上的 `2000::/3` | `netsh interface teredo set state disabled`；在网卡属性中取消勾选 IPv6 |
-| **WSL2（NAT 模式）** | WSL 流量经 Hyper-V NAT 转发，不一定受主机防火墙出站规则约束 | `Doctor` 会提示 | 在 `%USERPROFILE%\.wslconfig` 中写入 `[wsl2]` 和 `networkingMode=mirrored` |
-| Hyper-V / Docker Desktop 虚拟机 | 虚拟机通过 vEthernet NAT 出网 | `Doctor` 会提示 | 在虚拟机内也使用代理，或在虚拟机内运行 Airtight（Linux 版） |
-| 浏览器安全 DNS（DoH） | 浏览器自带 DoH 绕过系统 DNS | 配置中封锁常见 DoH 域名与 853 端口 | 在浏览器设置中关闭「使用安全 DNS」 |
-| WebRTC | 浏览器通过 STUN 暴露 IP | TUN 接管 UDP；链式代理时封锁该服务的 UDP | 浏览器扩展限制 WebRTC |
-| 新插入的网卡（USB 共享、扩展坞） | 规则只绑定了启用时已存在的物理网卡 | — | 接入新网卡后执行 `Refresh` |
+| **Smart multi-homed name resolution** | Windows sends DNS queries to every network card at once, including your router's DNS, and uses the fastest answer | Blocks 53/853 to LAN addresses on physical cards | Group Policy: Computer Configuration → Administrative Templates → Network → DNS Client → Turn off smart multi-homed name resolution |
+| IPv6 / Teredo | Nodes are mostly IPv4, so IPv6 goes straight to your ISP | Blocks `2000::/3` on physical cards | `netsh interface teredo set state disabled`; untick IPv6 in the adapter properties |
+| **WSL2 in NAT mode** | WSL traffic is forwarded by Hyper-V NAT and may skip host firewall outbound rules | `Doctor` warns | Add `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig` |
+| Hyper-V / Docker Desktop VMs | VMs reach the internet through vEthernet NAT | `Doctor` warns | Use a proxy inside the VM, or run Airtight (Linux) inside it |
+| Browser secure DNS (DoH) | Browsers' own DoH bypasses system DNS | Config blocks common DoH hosts and port 853 | Turn off "Use secure DNS" in the browser |
+| WebRTC | Browsers reveal your IP through STUN | TUN carries UDP; chain setups block UDP for the service | Limit WebRTC with a browser extension |
+| New network adapters (USB tethering, docks) | Rules bind to the physical adapters present at `Up` time | — | Run `Refresh` after plugging one in |
 
-## 日常操作
+## Everyday commands
 
-| 场景 | 命令 |
+| Situation | Command |
 |---|---|
-| 机场更新了节点 IP，代理连不上 | `.\airtight.ps1 Refresh` |
-| 酒店 / 机场 Wi-Fi 需要网页认证 | `.\airtight.ps1 Pause -Seconds 120`（到时或按 Ctrl-C 自动恢复） |
-| 暂时完全关闭 | `.\airtight.ps1 Down` |
-| 查看状态 | `.\airtight.ps1 Status` |
+| Provider changed node IPs and the proxy won't connect | `.\airtight.ps1 Refresh` |
+| Hotel or airport Wi-Fi sign-in page | `.\airtight.ps1 Pause -Seconds 120` (restores itself, also on Ctrl-C) |
+| Turn it off for now | `.\airtight.ps1 Down` |
+| Status | `.\airtight.ps1 Status` |
 
-## 断网后如何恢复
+## Getting your connection back
 
-kill switch 的设计是"宁断勿漏"，所以代理没运行时上不了网是正常现象。如果需要紧急恢复：
+The kill switch fails closed, so no internet while the proxy is stopped is expected. To restore access right away:
 
-1. 管理员 PowerShell：`Remove-NetFirewallRule -Group Airtight`
-2. 或者打开「高级安全 Windows Defender 防火墙 → 出站规则」，筛选组 `Airtight`，删除或禁用这些规则。
-3. 如果连 PowerShell 都无法正常使用，进入安全模式后执行第 1 步。
+1. Administrator PowerShell: `Remove-NetFirewallRule -Group Airtight`
+2. Or open **Windows Defender Firewall with Advanced Security → Outbound Rules**, filter by group `Airtight`, and delete or disable those rules.
+3. If PowerShell itself won't work, boot into Safe Mode and run step 1.
