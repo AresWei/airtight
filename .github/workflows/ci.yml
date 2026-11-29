@@ -1,0 +1,24 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh
+      - name: nft ruleset syntax
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+          bash killswitch/linux/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/at.nft
+          sudo nft -c -f /tmp/at.nft
+      - name: python
+        run: python3 -m py_compile check/airtight_check.py && python3 check/airtight_check.py --help
+      - name: mihomo config
+        run: |
+          V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
+          curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
+          gunzip m.gz && chmod +x m
+          mkdir -p /tmp/mh && printf 'proxies:\n  - {name: demo, type: ss, server: 203.0.113.8, port: 8388, cipher: aes-128-gcm, password: x}\n' > /tmp/mh/p.yaml
+          cat config/mihomo-airtight.yaml /tmp/mh/p.yaml > /tmp/mh/config.yaml
+          ./m -t -d /tmp/mh -f /tmp/mh/config.yaml
