@@ -31,13 +31,29 @@ jobs:
           for p in profiles/*.toml; do
             n=$(basename "$p" .toml)
             python tools/airtight_gen.py "$p" -o "/tmp/$n.yaml" 2>/dev/null
+            python tools/airtight_gen.py "$p" -t mihomo-js -o "/tmp/$n.js" 2>/dev/null
+            python tools/airtight_gen.py "$p" -t shadowrocket -o "/tmp/$n.conf" 2>/dev/null
             diff -u "config/topologies/$n.yaml" "/tmp/$n.yaml"
+            diff -u "config/scripts/$n.js" "/tmp/$n.js"
+            diff -u "config/shadowrocket/$n.conf" "/tmp/$n.conf"
           done
           diff -u config/topologies/direct.yaml config/mihomo-airtight.yaml
 
-      - name: mihomo loads every topology
+      - name: JS override == YAML (node)
         run: |
           pip install -q pyyaml
+          python tests/test_js_equivalence.py
+
+      - name: shadowrocket configs never route to DIRECT except LAN/CN
+        run: |
+          for f in config/shadowrocket/*.conf; do
+            sed -n '/^\[Proxy Group\]/,/^\[Rule\]/p' "$f" | grep -E '[=,] *DIRECT(,|$)' && { echo "DIRECT in group: $f"; exit 1; }
+            grep -q '^close-if-proxy-chain-missing = true' "$f"
+            grep -q '^udp-policy-not-supported-behaviour = REJECT' "$f"
+          done; echo OK
+
+      - name: mihomo loads every topology
+        run: |
           V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
           curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m

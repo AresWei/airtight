@@ -144,6 +144,7 @@ rules:
   - "GEOIP,private,DIRECT,no-resolve"
   - "DOMAIN,api.ipify.org,🤖 AI 服务"
   - "DOMAIN,api6.ipify.org,🤖 AI 服务"
+  - "DOMAIN,api64.ipify.org,🤖 AI 服务"
   - "DOMAIN,ipv4.icanhazip.com,🤖 AI 服务"
   - "DOMAIN,ipv6.icanhazip.com,🤖 AI 服务"
   - "DOMAIN,ifconfig.me,🤖 AI 服务"

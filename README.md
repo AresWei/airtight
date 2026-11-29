@@ -33,7 +33,9 @@
 ```
 profiles/*.toml                 拓扑描述（直连 / 链式 / 中转 / 多落地 / 多层链），复制一份改成你的
 tools/airtight_gen.py           拓扑生成器：profile → 完整的 mihomo 防泄漏覆写
-config/topologies/*.yaml        各预设的生成结果，可直接使用
+config/topologies/*.yaml        各预设的 mihomo YAML
+config/scripts/*.js             各预设的 mihomo 覆写脚本（FlClash / Verge）
+config/shadowrocket/*.conf      各预设的 Shadowrocket 配置
 config/mihomo-airtight.yaml     默认配置（= 直连单跳）
 killswitch/linux/airtight.sh    nftables，支持 systemd 开机兜底
 killswitch/macos/airtight.sh    pf 锚点，不改 /etc/pf.conf，支持 LaunchDaemon
@@ -52,12 +54,24 @@ docs/                           分系统方案（Windows / macOS / Linux）与�
 | [`multi-landing`](profiles/multi-landing.toml) | 机场 → 按服务分配落地 | AI、支付、社交各用不同国家的固定 IP | 每个服务各自的落地 |
 | [`double-chain`](profiles/double-chain.toml) | 机场 → 中间跳 → 住宅落地 | 不希望住宅 IP 服务商看到机场 IP | 住宅 IP |
 
-直接使用 `config/topologies/` 下对应文件，替换其中的 `CHANGE_ME` 和示例 IP；或者复制一份 profile 修改后生成：
+每个预设都生成三种格式，按客户端选用：
+
+| 客户端 | 格式 | 目录 |
+|---|---|---|
+| Clash Verge Rev / Clash Party / FlClash（导入） | mihomo YAML | [`config/topologies/`](config/topologies/) |
+| **FlClash** / Verge（覆写脚本，订阅照常更新） | mihomo JS | [`config/scripts/`](config/scripts/) |
+| **Shadowrocket**（iPhone / iPad / Mac） | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
+
+替换其中的 `CHANGE_ME` 和示例 IP 即可使用；或者复制一份 profile 修改后生成：
 
 ```bash
-python3 tools/airtight_gen.py profiles/chain.toml -o my-airtight.yaml
-python3 tools/airtight_gen.py --list-services      # 查看可分流的服务
+python3 tools/airtight_gen.py profiles/chain.toml -o my.yaml                     # mihomo YAML
+python3 tools/airtight_gen.py profiles/chain.toml -t mihomo-js -o my.js          # FlClash / Verge 覆写脚本
+python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf     # Shadowrocket
+python3 tools/airtight_gen.py --list-services                                    # 查看可分流的服务
 ```
+
+客户端能力不同，生成器只写入目标客户端真正支持的设置，并在终端里提示缺了哪些防护、哪些步骤需要在 App 内手动完成（例如 Shadowrocket 的代理链）。
 
 profile 的写法：
 
@@ -100,6 +114,9 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 
 | | 文档 | 内容 |
 |---|---|---|
+| 📱 | [iPhone / iPad（Shadowrocket）](docs/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
+| 🦋 | [FlClash](docs/flclash.md) | 覆写脚本接入（Windows / Android）、关闭「覆写 DNS」、Android 系统级 kill switch |
+| 🔍 | [网页检测页](docs/check/) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
 | 🪟 | [Windows](docs/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
 | 🐧 | [Linux](docs/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
@@ -178,7 +195,9 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # 测试�
 ## 路线图
 
 - [x] 拓扑生成器：直连 / 链式 / 中转 / 多落地 / 多层链
-- [ ] 生成器输出 sing-box / Mihomo JS / Shadowrocket
+- [x] 生成器输出 mihomo JS（FlClash）与 Shadowrocket
+- [x] 网页检测页（iPhone 可用）
+- [ ] 生成器输出 Stash / sing-box
 - [ ] CI 中启动 mihomo 内核做端到端泄漏回归
 - [ ] 节点名识别正则 + 真实样本测试集
 - [x] 分系统方案与 detect / doctor / pause

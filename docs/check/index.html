@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Airtight 泄漏检测</title>
+<style>
+  :root {
+    --chamber: #E6ECF0;      /* 背景：压力舱灰蓝 */
+    --plate:   #F5F8FA;      /* 面板 */
+    --ink:     #13283B;      /* 正文：深海军蓝 */
+    --muted:   #5C7080;      /* 次要文字 */
+    --seam:    #C9D4DC;      /* 分隔线 / 未检测弧段 */
+    --sealed:  #0E7A6B;      /* 通过：深青 */
+    --leak:    #D23F2A;      /* 泄漏：信号红 */
+    --unknown: #B7791F;      /* 无法判断：琥珀 */
+    --focus:   #2B63D9;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--chamber); color: var(--ink);
+    font: 16px/1.6 -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 560px; margin: 0 auto; }
+
+  h1 { font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; margin: 8px 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 28px; font-size: 15px; }
+
+  /* —— 密封圈仪表：整页唯一的视觉焦点 —— */
+  .gauge { display: grid; place-items: center; margin: 8px 0 28px; }
+  .gauge svg { width: min(78vw, 300px); height: auto; overflow: visible; }
+  .gauge .track { stroke: var(--seam); }
+  .gauge .arc { stroke: var(--seam); transition: stroke .5s ease, stroke-dashoffset .9s cubic-bezier(.2,.7,.2,1); }
+  .gauge .arc.pass { stroke: var(--sealed); }
+  .gauge .arc.fail { stroke: var(--leak); }
+  .gauge .arc.unknown { stroke: var(--unknown); }
+  .gauge .arc.skip { stroke: var(--seam); stroke-dasharray: 2 6; }
+  .verdict { font-size: 44px; font-weight: 600; fill: var(--ink); letter-spacing: 0.04em; }
+  .verdict.pass { fill: var(--sealed); } .verdict.fail { fill: var(--leak); }
+  .tally { font-size: 14px; fill: var(--muted); }
+
+  /* —— 设置 —— */
+  form { background: var(--plate); border-radius: 14px; padding: 16px; margin-bottom: 24px; display: grid; gap: 12px; }
+  label { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
+  input, select {
+    font: 16px var(--mono); color: var(--ink); background: #fff; border: 1px solid var(--seam);
+    border-radius: 10px; padding: 10px 12px; width: 100%;
+  }
+  select { font-family: inherit; }
+  .row2 { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
+  button {
+    font: 600 16px/1 inherit; font-family: inherit; color: #fff; background: var(--ink);
+    border: 0; border-radius: 10px; padding: 14px; cursor: pointer;
+  }
+  button:disabled { opacity: .55; cursor: progress; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* —— 检测项：行式列表，不做卡片 —— */
+  ol.checks { list-style: none; margin: 0; padding: 0; background: var(--plate); border-radius: 14px; }
+  .check { padding: 16px; border-top: 1px solid var(--seam); display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+  .check:first-child { border-top: 0; }
+  .check h2 { font-size: 16px; font-weight: 600; margin: 0; }
+  .check .why { grid-column: 1 / -1; font-size: 14px; color: var(--muted); margin: 0; }
+  .check .result { grid-column: 1 / -1; font-size: 14px; line-height: 1.6; margin: 6px 0 0; overflow-wrap: anywhere; }
+  .check .result:empty { display: none; }
+  .check .result a { color: var(--focus); }
+  .check .result code { font: 13px var(--mono); color: var(--ink); }
+  .state { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .state.pass { color: var(--sealed); } .state.fail { color: var(--leak); }
+  .state.unknown { color: var(--unknown); } .state.skip, .state.wait { color: var(--muted); }
+
+  .fine { font-size: 13px; color: var(--muted); margin: 20px 4px 0; }
+  .fine a { color: inherit; }
+
+  @media (prefers-reduced-motion: reduce) { .gauge .arc { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>这条连接密封吗</h1>
+  <p class="lede">在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。</p>
+
+  <div class="gauge" aria-live="polite">
+    <svg viewBox="0 0 220 220" role="img" aria-labelledby="g-title">
+      <title id="g-title">检测进度</title>
+      <circle class="track" cx="110" cy="110" r="92" fill="none" stroke-width="2"/>
+      <g id="arcs" fill="none" stroke-width="12" stroke-linecap="round" transform="rotate(-90 110 110)"></g>
+      <text id="verdict" class="verdict" x="110" y="112" text-anchor="middle">待检测</text>
+      <text id="tally" class="tally" x="110" y="142" text-anchor="middle">五项检测</text>
+    </svg>
+  </div>
+
+  <form id="opts">
+    <label>预期出口 IP（链式代理填落地 IP，可不填）
+      <input id="expect" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="例如 203.0.113.50">
+    </label>
+    <div class="row2">
+      <label>你所在的国家或地区
+        <select id="home">
+          <option value="CN" selected>中国大陆</option><option value="HK">中国香港</option>
+          <option value="TW">中国台湾</option><option value="RU">俄罗斯</option><option value="IR">伊朗</option>
+        </select>
+      </label>
+      <label>请求次数<input id="rounds" type="number" min="4" max="30" value="12"></label>
+    </div>
+    <button id="run" type="submit">开始检测</button>
+  </form>
+
+  <ol class="checks" id="checks"></ol>
+
+  <p class="fine">由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若使用了拓扑配置中的出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。</p>
+</main>
+
+<script>
+(() => {
+  const CHECKS = [
+    { id: "exit",   name: "出口一致",  why: "多次、多源请求出口 IP，必须始终只有一个。" },
+    { id: "expect", name: "预期出口",  why: "出口必须等于你填写的落地 IP。" },
+    { id: "udp",    name: "UDP 出口",  why: "WebRTC 通过 STUN 看到的出口，必须与上面一致，或者被完全封锁。" },
+    { id: "ipv6",   name: "IPv6",      why: "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。" },
+    { id: "dns",    name: "DNS 解析器", why: "实际替你查询域名的服务器，不能位于你所在的国家或地区。" },
+  ];
+  const HOME_NAMES = { CN: "China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" };
+  const LABEL = { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" };
+  const $ = (s) => document.querySelector(s);
+
+  // —— 仪表弧段 ——
+  const R = 92, C = 2 * Math.PI * R, GAP = 10, SEG = C / CHECKS.length;
+  const arcs = $("#arcs");
+  CHECKS.forEach((c, i) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    Object.entries({ cx: 110, cy: 110, r: R, class: "arc", id: "arc-" + c.id }).forEach(([k, v]) => el.setAttribute(k, v));
+    el.style.strokeDasharray = `${SEG - GAP} ${C}`;
+    el.style.strokeDashoffset = String(-(i * SEG + GAP / 2));
+    arcs.appendChild(el);
+  });
+
+  // —— 列表 ——
+  const list = $("#checks");
+  list.innerHTML = CHECKS.map((c) => `
+    <li class="check" id="row-${c.id}">
+      <h2>${c.name}</h2><span class="state wait" id="state-${c.id}">—</span>
+      <p class="why">${c.why}</p><p class="result" id="res-${c.id}"></p>
+    </li>`).join("");
+
+  function setState(id, state, html) {
+    const s = $("#state-" + id); s.className = "state " + state; s.textContent = LABEL[state];
+    $("#arc-" + id).setAttribute("class", "arc " + (state === "wait" ? "" : state));
+    if (html !== undefined) $("#res-" + id).innerHTML = html;
+  }
+
+  // —— 网络工具 ——
+  async function get(url, { json = false, timeout = 6000 } = {}) {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout);
+    try {
+      const sep = url.includes("?") ? "&" : "?";
+      const r = await fetch(url + sep + "_=" + Math.random().toString(36).slice(2), { cache: "no-store", signal: ctl.signal });
+      if (!r.ok) throw new Error(r.status);
+      return json ? await r.json() : (await r.text()).trim();
+    } finally { clearTimeout(t); }
+  }
+  const tryGet = (u, o) => get(u, o).catch(() => null);
+  const geoCache = {};
+  async function geo(ip) {
+    if (!(ip in geoCache)) geoCache[ip] = tryGet(`https://ipinfo.io/${ip}/json`, { json: true });
+    return geoCache[ip];
+  }
+  const fmt = async (ip) => { const g = await geo(ip); return `<code>${ip}</code>` + (g ? `（${g.country || "?"}${g.org ? "，" + g.org : ""}）` : ""); };
+  const isV4 = (s) => /^\d{1,3}(\.\d{1,3}){3}$/.test(s || "");
+
+  // —— 检测项 ——
+  async function checkExit(rounds) {
+    const sources = [
+      () => tryGet("https://api.ipify.org?format=json", { json: true }).then((j) => j && j.ip),
+      () => tryGet("https://ipv4.icanhazip.com"),
+    ];
+    const ips = (await Promise.all(Array.from({ length: rounds }, (_, i) => sources[i % sources.length]())))
+      .filter(isV4);
+    const uniq = [...new Set(ips)];
+    if (!uniq.length) { setState("exit", "unknown", "无法获取出口 IP：网络不通，或检测服务被拦截。"); return []; }
+    const desc = (await Promise.all(uniq.map(fmt))).join("<br>");
+    setState("exit", uniq.length === 1 ? "pass" : "fail",
+      uniq.length === 1 ? `${ips.length} 次请求，出口唯一：<br>${desc}`
+                        : `出现 ${uniq.length} 个不同出口（节点在自动切换，或部分流量没走同一条链路）：<br>${desc}`);
+    return uniq;
+  }
+
+  function checkExpect(exits, expect) {
+    if (!expect) { setState("expect", "skip", "未填写预期出口。使用链式代理时，请填写落地 IP。"); return; }
+    if (!exits.length) { setState("expect", "unknown", "没有拿到出口 IP。"); return; }
+    const ok = exits.every((ip) => ip === expect);
+    setState("expect", ok ? "pass" : "fail",
+      ok ? `出口等于落地 <code>${expect}</code>` : `实际出口 <code>${exits.join("、")}</code>，预期 <code>${expect}</code>。落地可能失效后回落到了前置，或者检测请求没有走落地所在的组。`);
+  }
+
+  function stunExits(timeout = 5000) {
+    return new Promise((resolve) => {
+      let pc; const found = new Set();
+      try {
+        pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }, { urls: "stun:stun.l.google.com:19302" }] });
+      } catch { resolve(null); return; }
+      const done = () => { try { pc.close(); } catch {} resolve([...found]); };
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return done();
+        const m = / (\S+) \d+ typ srflx/.exec(e.candidate.candidate);
+        if (m) found.add(m[1]);
+      };
+      pc.createDataChannel("probe");
+      pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(done);
+      setTimeout(done, timeout);
+    });
+  }
+
+  async function checkUdp(exits) {
+    if (!exits.length) { setState("udp", "unknown", "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。"); return; }
+    const udp = await stunExits();
+    if (udp === null) { setState("udp", "unknown", "此浏览器不支持 WebRTC，无法检测。"); return; }
+    if (!udp.length) { setState("udp", "pass", "UDP 没有出口（已被封锁或不可用），不会从别处漏出。"); return; }
+    const same = udp.every((ip) => exits.includes(ip));
+    const desc = (await Promise.all(udp.map(fmt))).join("<br>");
+    setState("udp", same ? "pass" : "fail",
+      same ? `UDP 出口与 TCP 一致：<br>${desc}`
+           : `UDP 出口与 TCP 不一致，QUIC 和语音通话会暴露这个地址：<br>${desc}<br>落地不支持 UDP 时，应封锁该服务的 UDP。`);
+  }
+
+  async function checkIpv6(exits, home) {
+    if (!exits.length) { setState("ipv6", "unknown", "网络不通，无法判断。"); return; }
+    const j = await tryGet("https://api6.ipify.org?format=json", { json: true, timeout: 5000 });
+    if (!j || !j.ip || !j.ip.includes(":")) { setState("ipv6", "pass", "没有 IPv6 出口。"); return; }
+    const g6 = await geo(j.ip); const g4 = exits[0] ? await geo(exits[0]) : null;
+    const c6 = g6 && g6.country, c4 = g4 && g4.country;
+    if (c6 === home && c4 !== home) setState("ipv6", "fail", `IPv6 直连泄漏：${await fmt(j.ip)}`);
+    else if (c6 && c4 && c6 !== c4) setState("ipv6", "fail", `IPv6 与 IPv4 出口国家不一致：${await fmt(j.ip)}`);
+    else setState("ipv6", "pass", `IPv6 出口与 IPv4 一致：${await fmt(j.ip)}`);
+  }
+
+  async function checkDns(exits, home) {
+    const manual = '可改用 <a href="https://browserleaks.com/dns" target="_blank" rel="noopener">browserleaks.com/dns</a> 手动查看。';
+    const id = await tryGet("https://bash.ws/id");
+    if (!id || !/^\d+$/.test(id)) { setState("dns", "unknown", "DNS 检测服务不可用。" + manual); return; }
+    // 用图片请求触发真实解析（不受跨域限制）；fake-ip 模式下解析发生在代理远端
+    for (let i = 1; i <= 10; i++) { const img = new Image(); img.src = `https://${i}.${id}.bash.ws/?${Date.now()}`; }
+    await new Promise((r) => setTimeout(r, 3500));
+    const data = await tryGet(`https://bash.ws/dnsleak/test/${id}?json`, { json: true, timeout: 8000 });
+    if (!Array.isArray(data)) {
+      setState("dns", "unknown", `浏览器无法直接读取结果（跨域限制）。<a href="https://bash.ws/dnsleak/test/${id}" target="_blank" rel="noopener">打开结果</a>，或${manual}`);
+      return;
+    }
+    const servers = data.filter((e) => e.type === "dns");
+    if (!servers.length) { setState("dns", "unknown", "没有观测到解析器，可能命中了缓存，请重新检测。"); return; }
+    const homeName = (HOME_NAMES[home] || home).toLowerCase();
+    const leaked = servers.filter((s) => String(s.country_name || "").toLowerCase().includes(homeName));
+    const g4 = exits[0] ? await geo(exits[0]) : null;
+    const desc = servers.map((s) => `<code>${s.ip}</code>（${s.country_name || "?"}${s.asn ? "，" + s.asn : ""}）`).join("<br>");
+    setState("dns", leaked.length && (!g4 || g4.country !== home) ? "fail" : "pass",
+      leaked.length ? `解析器位于本地，DNS 泄漏：<br>${desc}` : `解析器：<br>${desc}`);
+  }
+
+  // —— 汇总 ——
+  function summarize() {
+    const states = CHECKS.map((c) => $("#state-" + c.id).className.split(" ")[1]);
+    const fail = states.filter((s) => s === "fail").length;
+    const counted = states.filter((s) => s !== "skip");
+    const pass = counted.filter((s) => s === "pass").length;
+    const v = $("#verdict");
+    v.textContent = fail ? "有泄漏" : (pass === counted.length ? "密封" : "待确认");
+    v.setAttribute("class", "verdict " + (fail ? "fail" : pass === counted.length ? "pass" : ""));
+    $("#tally").textContent = fail ? `${fail} 项泄漏，${pass} 项通过` : `${counted.length} 项中 ${pass} 项通过`;
+  }
+
+  async function run(e) {
+    e && e.preventDefault();
+    const btn = $("#run"); btn.disabled = true; btn.textContent = "检测中…";
+    $("#verdict").textContent = "检测中"; $("#verdict").setAttribute("class", "verdict");
+    $("#tally").textContent = "请稍候，约 15 秒";
+    CHECKS.forEach((c) => setState(c.id, "wait", ""));
+    const expect = $("#expect").value.trim(), home = $("#home").value;
+    const rounds = Math.min(30, Math.max(4, +$("#rounds").value || 12));
+    const url = new URL(location.href);
+    expect ? url.searchParams.set("expect", expect) : url.searchParams.delete("expect");
+    history.replaceState(null, "", url);
+    try {
+      const exits = await checkExit(rounds);
+      checkExpect(exits, expect);
+      await Promise.all([checkUdp(exits), checkIpv6(exits, home), checkDns(exits, home)]);
+    } finally {
+      summarize(); btn.disabled = false; btn.textContent = "重新检测";
+    }
+  }
+
+  const q = new URLSearchParams(location.search);
+  if (q.get("expect")) $("#expect").value = q.get("expect");
+  $("#opts").addEventListener("submit", run);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+"""mihomo-js 覆写脚本与 YAML 输出必须语义一致：用 node 执行脚本，与 YAML 逐字段比对"""
+import glob, json, subprocess, sys, yaml
+DEMO = {"name": "demo-airport", "type": "ss", "server": "198.51.100.1", "port": 8388, "cipher": "aes-128-gcm", "password": "x"}
+fail = 0
+for js in sorted(glob.glob("config/scripts/*.js")):
+    name = js.split("/")[-1][:-3]
+    want = yaml.safe_load(open(f"config/topologies/{name}.yaml", encoding="utf-8"))
+    want["proxies"] = [DEMO] + want.get("proxies", [])
+    code = open(js, encoding="utf-8").read() + \
+        f"\nprocess.stdout.write(JSON.stringify(main({json.dumps({'proxies': [DEMO], 'dns': {'enable': False}})})));"
+    got = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+    if got != want:
+        fail = 1
+        diff = sorted(k for k in set(got) | set(want) if got.get(k) != want.get(k))
+        print(f"FAIL {name}: 不一致的字段 {diff}")
+    else:
+        print(f"PASS {name}")
+sys.exit(fail)

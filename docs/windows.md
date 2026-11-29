@@ -9,7 +9,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `-Config auto` | 需安装「服务模式」才能开启 TUN |
 | Clash Party（原 Mihomo Party） | mihomo | 覆写（YAML），设为全局 | `-Config auto` | 同样需要以服务或管理员方式运行 TUN |
-| FlClash | mihomo | 覆写 / 导入配置 | `-Config auto` | 它自带的 DNS 覆写开关会覆盖本配置的 DNS 段，见下文 |
+| **FlClash** | mihomo | **覆写脚本**（`config/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
 | v2rayN | Xray / sing-box | ✗（配置格式不同） | `-NodesFile` | 只能用 kill switch 与检测脚本，DNS 需在 v2rayN 内自行配置 |
 
 ## 三步上手
@@ -46,8 +46,7 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 3. 关闭客户端中「接管 / 控制 DNS」一类的选项，或保持其内容与 Airtight 一致。
 
 ### FlClash
-1. 设置中开启「虚拟网卡 / TUN」。
-2. 如果启用了 **DNS 覆写**，它的 DNS 设置会替代配置文件中的 DNS 段。请在其中设置：默认上游用海外 DoH、开启 `respect-rules`、国内域名使用国内 DoH 的策略，或者干脆关闭覆写，直接使用 Airtight 的 DNS 段。
+完整步骤见 **[FlClash 方案](flclash.md)**。要点：使用 `config/scripts/` 下的覆写脚本、关闭 FlClash 自带的「覆写 DNS」、开启虚拟网卡（TUN）。kill switch 的 `-Config auto` 能自动找到 `%APPDATA%\com.follow\clash`。
 
 ### v2rayN（Xray / sing-box 内核）
 Airtight 生成的是 mihomo 配置，v2rayN 不能直接使用。可以这样配合：
