@@ -17,6 +17,7 @@
 ## 三步上手
 
 <p align="center"><img src="../images/zh/how-it-works.svg" alt="工作原理" width="100%"></p>
+<p align="center"><sub><b>工作原理。</b>左：代理正常运行，应用流量经 TUN 进入内核，再从第一跳节点出去。右：内核被杀，TUN 随之消失。没有 Airtight 时，应用会回落到物理网卡、暴露真实 IP；有 Airtight 时，网卡上的防火墙不放任何流量出去。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ```powershell
 # 0. 允许本次会话运行脚本
@@ -34,6 +35,16 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 ```
 
 防火墙规则**重启后仍然有效**：开机后、代理启动前的这段时间同样受保护，无需额外安装服务。
+
+<p align="center"><img src="../images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
+<p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
+
+## kill switch 放行什么、拦什么
+
+<p align="center"><img src="../images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
+<p align="center"><sub><b>kill switch 放行与拦截。</b>每行是一类出站流量；绿色 ✓＝放行，红色 ✗＝拦截。三列分别是各系统上实现这一行的规则或集合，名称与 <code>status</code> 输出及防火墙界面里看到的一致。</sub></p>
+
+随时可以用 `.\killswitch\windows\airtight.ps1 Status` 查看规则，或打开 **高级安全 Windows Defender 防火墙 → 出站规则**，按组 `Airtight` 筛选。
 
 ## 客户端设置要点
 

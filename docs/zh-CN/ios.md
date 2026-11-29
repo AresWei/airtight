@@ -7,7 +7,7 @@
 先说清楚 iOS 的边界：**iOS 不允许第三方应用设置防火墙，因此没有电脑上那种"进程一死就断网"的硬性 kill switch。** 系统里唯一类似的机制（VPN 配置中的 `includeAllNetworks`）只能由客户端开发者启用，而且有已知问题，主流代理客户端通常没有开放。所以 iPhone 端靠三层保障：**配置层封住泄漏路径，按需求连接缩短断线时间，用检测页验证结果。**
 
 <p align="center"><img src="../images/zh/shadowrocket-setup-zh.png" alt="Shadowrocket 配置、首页、设置三屏，标出八个设置步骤" width="100%"></p>
-<p align="center"><sub>Shadowrocket 真实界面，订阅名与流量信息已模糊处理。</sub></p>
+<p align="center"><sub>Shadowrocket 真实界面，订阅名与流量信息已模糊处理。<br><b>图例：</b>青色框标出要操作的位置，编号与截图下方的步骤一一对应。</sub></p>
 
 ## 1. 导入配置
 
@@ -30,6 +30,7 @@ Shadowrocket 的代理链只能在 App 中设置，配置文件写不了。生�
 3. 回到 **首页**，把 **全局路由** 设为 **配置**。选「代理」时，配置里的规则全部不生效，落地链路和防泄漏规则都不会起作用。
 
 <p align="center"><img src="../images/zh/shadowrocket-chain-zh.png" width="640" alt="Shadowrocket 编辑节点与代理通过页面，标注了设置代理链的四步"></p>
+<p align="center"><sub><b>Shadowrocket 中的代理链。</b>左：落地节点的「编辑节点」页。右：「代理通过」列表，顶部是当前所用配置里的代理分组（截图中的分组来自作者自己的配置；换成 Airtight 配置后会看到「🛫 前置节点」）。订阅名与流量信息已模糊处理。</sub></p>
 
 备注名不一致时，对应的服务组会找不到节点，并回落到 `REJECT`：上不了网，但不会漏。
 
@@ -69,6 +70,7 @@ dns = "balanced"   # 改用国内 DoH：国内网站更快，但国内 DNS 服�
 ## 5. 检测
 
 <p align="center"><img src="../images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="300"></p>
+<p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 在 iPhone 上开着 Shadowrocket，用 Safari 打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)，填入落地 IP 后开始检测。
 

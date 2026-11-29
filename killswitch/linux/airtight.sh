@@ -244,12 +244,13 @@ apply_ruleset() {
 
 # 解析开关类参数（--config/--nodes 原样收集到 PASS 数组）
 PASS=()
+need_val() { [[ $# -ge 2 ]] || die "$1 需要一个参数（$1 needs a value）"; }
 parse_flags() {
   PASS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config|--nodes) PASS+=("$1" "$2"); shift 2 ;;
-      --tun) TUN_NAMES+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+      --config|--nodes) need_val "$@"; PASS+=("$1" "$2"); shift 2 ;;
+      --tun) need_val "$@"; TUN_NAMES+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
       --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
       --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
       --no-forward) OPT_FORWARD=no; PASS+=("$1"); shift ;;

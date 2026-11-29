@@ -212,11 +212,12 @@ apply_rules() {
 }
 
 PASS=()
+need_val() { [[ $# -ge 2 ]] || die "$1 需要一个参数（$1 needs a value）"; }
 parse_flags() {
   PASS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config|--nodes) PASS+=("$1" "$2"); shift 2 ;;
+      --config|--nodes) need_val "$@"; PASS+=("$1" "$2"); shift 2 ;;
       --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
       --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
       *) die "未知参数：$1" ;;

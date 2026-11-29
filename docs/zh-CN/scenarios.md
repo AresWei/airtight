@@ -7,6 +7,7 @@
 ## 速查表
 
 <p align="center"><img src="../images/zh/topologies.svg" alt="五种代理结构" width="100%"></p>
+<p align="center"><sub><b>代理结构。</b>每行一个预设。深色框＝你的设备；青色边框＝网站看到的那一跳；右侧标签是最终出口（青色＝固定，琥珀色＝可能变化）；虚线箭头＝留在机场节点的流量。</sub></p>
 
 | 场景 | 拓扑 | kill switch 参数 | 检测命令 | 关键注意点 |
 |---|---|---|---|---|
@@ -30,6 +31,7 @@
 - 浏览器时区和语言与落地地区保持一致，这属于风控层面的一致性，Airtight 不处理。
 
 <p align="center"><img src="../images/zh/udp-trap.svg" alt="链式代理里的 UDP 陷阱" width="100%"></p>
+<p align="center"><sub><b>UDP 陷阱。</b>左：socks5、http 落地常常不支持 UDP，于是 QUIC、WebRTC、通话从机场节点直接出去，网站会看到两个 IP。右：Airtight 拒绝该服务的 UDP，网站只会看到落地 IP。绿色＝经过落地的 TCP；红色虚线＝UDP。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ### 开发者：容器与虚拟机是盲区
 - **Linux**：kill switch 默认接管 FORWARD 链，Docker、Podman、libvirt 的流量都受保护；不要加 `--no-forward`。

@@ -7,7 +7,7 @@
 First, the limits of iOS: **apps can't install firewall rules, so iOS has no hard kill switch that cuts traffic the moment the proxy dies.** The one system mechanism that comes close (`includeAllNetworks` in a VPN profile) can only be turned on by the app developer, has known problems, and mainstream proxy apps don't expose it. On iPhone, Airtight relies on three layers instead: **a configuration that closes the leak paths, On Demand to shorten any gap, and the leak checker to verify the result.**
 
 <p align="center"><img src="images/en/shadowrocket-setup-en.png" alt="Shadowrocket Config, Home and Settings screens with the eight setup steps marked" width="100%"></p>
-<p align="center"><sub>Real Shadowrocket screens (English UI) with subscription names and usage blurred. The app follows the system language; change it under Settings → Language.</sub></p>
+<p align="center"><sub>Real Shadowrocket screens (English UI) with subscription names and usage blurred. The app follows the system language; change it under Settings → Language.<br><b>Legend:</b> each teal frame marks the control to use; its number matches the step listed under the screens.</sub></p>
 
 ## 1. Import the configuration
 
@@ -30,6 +30,7 @@ Shadowrocket sets proxy chains in the app, not in the config file. The generator
 3. On the Home tab, set **Global Routing** to **Config**. With **Proxy**, every rule in the config is ignored, including the landing routes and leak protections.
 
 <p align="center"><img src="images/en/shadowrocket-chain-en.png" width="640" alt="Shadowrocket Edit Server and Proxy Pass screens with the four chain steps marked"></p>
+<p align="center"><sub><b>Proxy chain in Shadowrocket.</b> Left: Edit Server for your landing node. Right: the Proxy Pass list, where proxy groups from the config in use appear at the top (the groups shown are from the author's own config; with an Airtight config you will see 🛫 Front). Subscription names and usage are blurred.</sub></p>
 
 If the remark doesn't match, the service group can't find the node and falls back to `REJECT`: you lose access, but nothing leaks.
 
@@ -73,6 +74,7 @@ dns = "balanced"   # local DoH: faster local sites, but the local DNS provider s
 With Shadowrocket on, open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in Safari, enter your landing IP and run the checks.
 
 <p align="center"><img src="images/en/checker-result.png" alt="Leak checker result (simulated data)" width="300"></p>
+<p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 - Chain configs include **exit probe** rules: the checker's requests travel through the AI service group, so you see the landing path's real exit.
 - The **UDP exit** check uses WebRTC, which directly confirms that `udp-policy-not-supported-behaviour` works.

@@ -7,6 +7,7 @@
 Proxy rule sets live inside the client process. When that process crashes or is killed, its TUN routes disappear and your system **quietly falls back to your real connection**. Airtight adds the missing safety net at the operating-system firewall, ships configurations that close the common leak paths, and turns every protection into something you can test.
 
 <p align="center"><img src="docs/images/en/how-it-works.svg" alt="Traffic with the proxy running versus after the proxy is killed" width="100%"></p>
+<p align="center"><sub><b>How it works.</b> Left: the proxy is running, so apps go through the TUN to the core and out via the first-hop node. Right: the core has been killed and the TUN is gone. Without Airtight, apps fall back to the network card and your real IP; with Airtight, the firewall on the card lets nothing out.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 | Leak | Usual cause | What Airtight does | Layer |
 |---|---|---|---|
@@ -32,6 +33,7 @@ Then confirm the result with the [leak checker](https://raw.githack.com/AresWei/
 ## Pick a topology
 
 <p align="center"><img src="docs/images/en/topologies.svg" alt="Five proxy topologies and the exit each one produces" width="100%"></p>
+<p align="center"><sub><b>Topologies.</b> One row per preset. Dark box = your device; teal border = the hop whose IP websites see; the pill on the right is the resulting exit (teal = fixed, amber = may change); dashed arrow = traffic that stays on the provider node.</sub></p>
 
 "Provider" below means a commercial proxy subscription (called *airport* / 机场 in Chinese communities). A "landing" is the last hop the website sees, such as a residential IP or your own VPS.
 
@@ -95,6 +97,7 @@ probe_via = "ai"            # route the checker's probes through this group to t
 ### Extra protection for chain proxies
 
 <p align="center"><img src="docs/images/en/udp-trap.svg" alt="UDP bypassing the landing in a chain proxy" width="100%"></p>
+<p align="center"><sub><b>The UDP trap.</b> Left: socks5 and http landings often can't carry UDP, so QUIC, WebRTC and calls leave from the provider node and the site sees two IPs. Right: Airtight refuses that service's UDP, so the site only ever sees the landing. Green = TCP through the landing; red dashed = UDP.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 | Risk | How Airtight handles it |
 |---|---|
@@ -117,6 +120,9 @@ The same commands on Linux, macOS and Windows:
 | `refresh` / `status` / `down` | Reload after node changes / show status / turn off |
 | `install` | Protect from boot (Linux systemd, macOS LaunchDaemon; Windows Firewall rules persist on their own) |
 
+<p align="center"><img src="docs/images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
+<p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
+
 ```bash
 # Linux / macOS (replace linux with macos on a Mac)
 sudo ./killswitch/linux/airtight.sh detect
@@ -133,6 +139,9 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\killswitch\windows\airtight.ps1 Up -Config auto
 ```
 
+<p align="center"><img src="docs/images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
+<p align="center"><sub><b>What the kill switch lets out.</b> Rows are kinds of outbound traffic; ✓ green = allowed, ✗ red = blocked. Each column shows the rule or set that does it on that OS, in the names you'll see in <code>status</code> or the firewall UI.</sub></p>
+
 Besides the egress allowlist, the kill switch also:
 - **Blocks DNS (53/853) to LAN addresses**, so apps can't skip the TUN and ask your router. Add `--allow-lan-dns` if you need an internal DNS server.
 - **Covers the Linux FORWARD chain**, so Docker, virtual machines and hotspot sharing are protected too.
@@ -142,7 +151,7 @@ Besides the egress allowlist, the kill switch also:
 On a phone, open the [leak checker](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html) in the browser. On a computer you can also run the script.
 
 <p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
-<p align="center"><sub>Leak checker result, shown with simulated data</sub></p>
+<p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 ```bash
 python3 check/airtight_check.py

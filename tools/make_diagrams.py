@@ -64,24 +64,41 @@ L = {
         "ud_bad": "The site sees two different IPs",
         "ud_good": "One exit, or UDP refused",
         "ud_blocked": "UDP refused",
-        # iphone
-        "ip_title": "iPhone setup with Shadowrocket",
-        "ip_s1": "Import config", "ip_s1d": "Config tab, then +,\nthen paste the Raw URL",
-        "ip_s2": "Add landing node", "ip_s2d": "Remark must match\nthe name in the config",
-        "ip_s3": "Set Proxy Pass", "ip_s3d": "Tap the info icon,\nthen choose Front",
-        "ip_s4": "On Demand: on", "ip_s4d": "Settings, then turn on\nconnect on demand",
-        "ip_s5": "Run the checker", "ip_s5d": "Open the check page\nin Safari",
-        "ip_url": "…/chain.conf", "ip_remark": "Remark", "ip_landing": "🏠 Landing-US",
-        "ip_via": "Proxy Pass", "ip_front": "🛫 Front", "ip_ondemand": "On Demand",
-        "ip_sealed": "Sealed",
-        # flclash windows
-        "fl_title": "Windows setup with FlClash",
-        "fl_s1": "Paste the script", "fl_s1d": "Profiles, then Script,\nthen New",
-        "fl_s2": "DNS override: off", "fl_s2d": "Otherwise FlClash replaces\nAirtight's DNS",
-        "fl_s3": "TUN: on", "fl_s3d": "Grant admin rights\nwhen asked",
-        "fl_s4": "Kill switch: up", "fl_s4d": "Admin PowerShell",
-        "fl_s5": "Run the checker", "fl_s5d": "Expect the landing IP",
-        "fl_dns": "DNS override", "fl_tun": "Virtual NIC (TUN)",
+        # kill switch: rules
+        "kr_title": "What the kill switch lets out",
+        "kr_sub": "Rules sit on the physical network cards. Traffic inside the TUN is handled by the proxy core.",
+        "kr_traffic": "Outbound traffic", "kr_result": "Result",
+        "kr_os": ["Linux · nftables", "macOS · pf", "Windows · Defender Firewall"],
+        "kr_where": ["table inet airtight", "anchor com.apple/250.Airtight", "rule group Airtight"],
+        "kr_rows": [
+            ("Loopback and the TUN adapter", "allow", ["oifname lo / TUN", "pass on utun", "rules only on physical cards"]),
+            ("Replies to inbound connections", "allow", ["ct direction reply", "pass in keep state", "stateful by default"]),
+            ("LAN devices: printer, NAS, casting", "allow", ["@lan4 / @lan6", "<airtight_lan>", "outside the block ranges"]),
+            ("DNS to LAN addresses (53, 853)", "block", ["drop before LAN accept", "block … port {53 853}", "Block LAN DNS (TCP/UDP)"]),
+            ("First-hop proxy nodes", "allow", ["@nodes4 / @nodes6", "<airtight_nodes>", "outside the block ranges"]),
+            ("Bootstrap DNS servers", "allow", ["tcp 53/443, udp 53", "tcp/udp 53, 443", "outside the block ranges"]),
+            ("Landing nodes of a chain", "block", ["never in @nodes", "never in <airtight_nodes>", "never allowed"]),
+            ("Everything else, incl. IPv6 and DoT", "block", ["policy drop + log", "block drop out log", "block ranges, 2000::/3, 853"]),
+        ],
+        "kr_allow": "Allowed", "kr_block": "Blocked",
+        "kr_flags": "Change with flags: --no-lan / -NoLan blocks LAN too · --allow-lan-dns / -AllowLanDns lets LAN DNS through",
+        # kill switch: commands
+        "kf_title": "Kill switch commands",
+        "kf_setup": "Set up once", "kf_daily": "Day to day",
+        "kf_steps": [
+            ("detect", "Detect", "Find the running core,\nits config and the TUN"),
+            ("doctor", "Doctor", "List leak paths on this\nmachine and how to fix them"),
+            ("up --config auto", "Up -Config auto", "Allow LAN and first-hop\nnodes, block the rest"),
+            ("install", "(rules persist)", "Keep protection\nfrom boot"),
+        ],
+        "kf_daily_items": [
+            ("status", "Status", "Is it on? Which rules?"),
+            ("refresh", "Refresh", "Provider changed node IPs"),
+            ("pause 120", "Pause -Seconds 120", "Hotel Wi-Fi sign-in page"),
+            ("down", "Down", "Turn off, back to normal"),
+        ],
+        "kf_unix": "Linux / macOS", "kf_win": "Windows",
+        "kf_note": "Bold: Linux / macOS, run as  sudo ./killswitch/<os>/airtight.sh <command>\nGrey: Windows, run in an admin PowerShell as  .\\killswitch\\windows\\airtight.ps1 <Command>",
     },
     "zh": {
         "hw_title": "Airtight 补上的是哪一环",
@@ -115,22 +132,41 @@ L = {
         "ud_bad": "网站看到两个不同的 IP",
         "ud_good": "只有一个出口，或 UDP 被拒绝",
         "ud_blocked": "UDP 被拒绝",
-        "ip_title": "iPhone 设置流程（Shadowrocket）",
-        "ip_s1": "导入配置", "ip_s1d": "配置 → ＋\n粘贴 Raw 地址",
-        "ip_s2": "添加落地节点", "ip_s2d": "备注名必须与\n配置中一致",
-        "ip_s3": "设置代理通过", "ip_s3d": "点 ⓘ 图标\n选择前置节点",
-        "ip_s4": "开启按需求连接", "ip_s4d": "设置 → 按需求连接",
-        "ip_s5": "运行检测页", "ip_s5d": "用 Safari 打开\n检测页",
-        "ip_url": "…/chain.conf", "ip_remark": "备注", "ip_landing": "🏠 落地-US",
-        "ip_via": "代理通过", "ip_front": "🛫 前置节点", "ip_ondemand": "按需求连接",
-        "ip_sealed": "密封",
-        "fl_title": "Windows 设置流程（FlClash）",
-        "fl_s1": "粘贴覆写脚本", "fl_s1d": "配置 → 脚本 → 新建",
-        "fl_s2": "关闭覆写 DNS", "fl_s2d": "否则 FlClash 会替换\nAirtight 的 DNS",
-        "fl_s3": "开启 TUN", "fl_s3d": "按提示授予\n管理员权限",
-        "fl_s4": "启用 kill switch", "fl_s4d": "管理员 PowerShell",
-        "fl_s5": "运行检测", "fl_s5d": "出口应为落地 IP",
-        "fl_dns": "覆写 DNS", "fl_tun": "虚拟网卡（TUN）",
+        # kill switch：规则
+        "kr_title": "kill switch 放行什么、拦什么",
+        "kr_sub": "规则只作用于物理网卡；TUN 里的流量交给代理内核处理。",
+        "kr_traffic": "出站流量", "kr_result": "结果",
+        "kr_os": ["Linux · nftables", "macOS · pf", "Windows · Defender 防火墙"],
+        "kr_where": ["table inet airtight", "anchor com.apple/250.Airtight", "规则组 Airtight"],
+        "kr_rows": [
+            ("本机回环与 TUN 虚拟网卡", "allow", ["oifname lo / TUN", "pass on utun", "规则只加在物理网卡上"]),
+            ("入站连接的回包", "allow", ["ct direction reply", "pass in keep state", "防火墙默认有状态"]),
+            ("局域网设备：打印机、NAS、投屏", "allow", ["@lan4 / @lan6", "<airtight_lan>", "不在阻止范围内"]),
+            ("发往局域网的 DNS（53、853）", "block", ["先于局域网放行丢弃", "block … port {53 853}", "阻止局域网 DNS（TCP/UDP）"]),
+            ("第一跳代理节点", "allow", ["@nodes4 / @nodes6", "<airtight_nodes>", "不在阻止范围内"]),
+            ("引导用 DNS 服务器", "allow", ["tcp 53/443、udp 53", "tcp/udp 53、443", "不在阻止范围内"]),
+            ("链式代理的落地节点", "block", ["永不进入 @nodes", "永不进入 <airtight_nodes>", "永不放行"]),
+            ("其余一切，包括 IPv6 与 DoT", "block", ["policy drop + 日志", "block drop out log", "阻止范围、2000::/3、853"]),
+        ],
+        "kr_allow": "放行", "kr_block": "拦截",
+        "kr_flags": "可用参数调整：--no-lan / -NoLan 连局域网也拦截 · --allow-lan-dns / -AllowLanDns 放行局域网 DNS",
+        # kill switch：命令
+        "kf_title": "kill switch 命令",
+        "kf_setup": "首次设置", "kf_daily": "日常使用",
+        "kf_steps": [
+            ("detect", "Detect", "找到正在运行的内核、\n配置文件和 TUN"),
+            ("doctor", "Doctor", "列出本机的泄漏途径\n和修复方法"),
+            ("up --config auto", "Up -Config auto", "放行局域网和第一跳\n节点，其余全部拦截"),
+            ("install", "（规则自动持久）", "开机即受保护"),
+        ],
+        "kf_daily_items": [
+            ("status", "Status", "是否启用？有哪些规则？"),
+            ("refresh", "Refresh", "机场更换了节点 IP"),
+            ("pause 120", "Pause -Seconds 120", "酒店 Wi-Fi 登录页"),
+            ("down", "Down", "关闭，恢复正常上网"),
+        ],
+        "kf_unix": "Linux / macOS", "kf_win": "Windows",
+        "kf_note": "粗体：Linux / macOS，执行  sudo ./killswitch/<系统>/airtight.sh <命令>\n灰色：Windows，在管理员 PowerShell 中执行  .\\killswitch\\windows\\airtight.ps1 <命令>",
     },
 }
 
@@ -342,93 +378,73 @@ def udp_trap(t) -> SVG:
     return s
 
 
-# ---------------------------------------------------------------- 图 4/5：设置流程（示意，不是截图）
-def phone(s: SVG, x, y, w=150, h=230):
-    s.rect(x, y, w, h, "#FFFFFF", INK, rx=26, sw=2.5)
-    s.add(f'<rect x="{x + w/2 - 22}" y="{y + 10}" width="44" height="8" rx="4" fill="{INK}"/>')
-
-
-def window(s: SVG, x, y, w=150, h=230):
-    s.rect(x, y, w, h, "#FFFFFF", INK, rx=10, sw=2.5)
-    s.add(f'<rect x="{x}" y="{y}" width="{w}" height="22" rx="10" fill="{INK}"/>')
-    s.add(f'<rect x="{x}" y="{y + 12}" width="{w}" height="10" fill="{INK}"/>')
-    for i in range(3):
-        s.add(f'<circle cx="{x + w - 38 + i * 12}" cy="{y + 11}" r="3.5" fill="{SEAM}"/>')
-
-
-def toggle(s: SVG, x, y, on=True):
-    s.rect(x, y, 40, 22, SEALED if on else SEAM, "none", rx=11, sw=0)
-    s.add(f'<circle cx="{x + (29 if on else 11)}" cy="{y + 11}" r="8.5" fill="#fff"/>')
-
-
-def steps(t, prefix, frame) -> SVG:
-    s = SVG(1000, 420, t[prefix + "_title"])
-    s.text(40, 52, t[prefix + "_title"], 24, 700)
-    for i in range(5):
-        x = 40 + i * 188
-        frame(s, x + 10, 78)
-        cx = x + 85
-        n = str(i + 1)
-        s.add(f'<circle cx="{x + 10}" cy="{78}" r="15" fill="{SEALED}" stroke="{CHAMBER}" stroke-width="4"/>')
-        s.text(x + 10, 83, n, 14, 700, "#FFFFFF", "middle")
-        draw_screen(s, prefix, i, x + 10, 78, t)
-        s.text(cx, 340, t[f"{prefix}_s{i+1}"], 15, 700, INK, "middle")
-        s.text(cx, 364, t[f"{prefix}_s{i+1}d"], 12, 400, MUTED, "middle")
-        if i < 4:
-            s.arrow(x + 166, 193, x + 194, 193, MUTED)
+# ---------------------------------------------------------------- 图 4：kill switch 规则
+def killswitch_rules(t) -> SVG:
+    rows = t["kr_rows"]
+    x0, cw, rh, top = 40, 230, 54, 176
+    W = x0 * 2 + 300 + 3 * cw
+    s = SVG(W, top + len(rows) * rh + 92, t["kr_title"])
+    s.text(x0, 52, t["kr_title"], 24, 700)
+    s.text(x0, 80, t["kr_sub"], 14, 400, MUTED)
+    s.rect(x0, 100, W - 2 * x0, len(rows) * rh + 80, PLATE, SEAM, rx=16)
+    s.text(x0 + 24, 132, t["kr_traffic"], 13, 700, MUTED)
+    for i, (os_, where) in enumerate(zip(t["kr_os"], t["kr_where"])):
+        cx = x0 + 300 + i * cw
+        s.text(cx + 12, 132, os_, 14, 700, INK)
+        s.text(cx + 12, 152, where, 11, 400, MUTED, mono=True)
+    for r, (label, res, how) in enumerate(rows):
+        y = top + r * rh
+        s.add(f'<line x1="{x0+16}" y1="{y}" x2="{W-x0-16}" y2="{y}" stroke="{SEAM}" stroke-width="1"/>')
+        ok = res == "allow"
+        (s.check if ok else s.cross)(x0 + 38, y + rh / 2, 11)
+        s.text(x0 + 58, y + rh / 2 + 5, label, 14, 600, INK)
+        for i, h in enumerate(how):
+            cx = x0 + 300 + i * cw
+            s.text(cx + 12, y + rh / 2 + 4, h, 12, 400, SEALED if ok else LEAK, mono=True)
+    yl = top + len(rows) * rh + 34
+    s.check(x0 + 30, yl - 4, 9); s.text(x0 + 46, yl + 1, t["kr_allow"], 13, 600, SEALED)
+    lx = x0 + 60 + tw(t["kr_allow"], 13)
+    s.cross(lx + 12, yl - 4, 9); s.text(lx + 28, yl + 1, t["kr_block"], 13, 600, LEAK)
+    s.text(lx + 56 + tw(t["kr_block"], 13), yl + 1, t["kr_flags"], 12, 400, MUTED)
     return s
 
 
-def draw_screen(s: SVG, prefix, i, x, y, t):
-    cx = x + 75
-    if prefix == "ip":
-        if i == 0:
-            s.rect(x + 12, y + 70, 126, 30, CHAMBER, SEAM, rx=8)
-            s.text(x + 20, y + 89, t["ip_url"], 9, 400, INK, mono=True)
-            s.rect(x + 40, y + 116, 70, 28, INK, INK, rx=8)
-            s.text(cx, y + 135, "＋", 16, 700, "#FFFFFF", "middle")
-        elif i == 1:
-            s.text(x + 18, y + 70, t["ip_remark"], 11, 600, MUTED)
-            s.rect(x + 14, y + 78, 122, 30, CHAMBER, SEALED, rx=8, sw=2)
-            s.text(x + 22, y + 98, t["ip_landing"], 12, 600, INK)
-            s.text(x + 18, y + 132, "socks5 · 203.0.113.50", 9, 400, MUTED, mono=True)
-        elif i == 2:
-            s.text(x + 18, y + 70, t["ip_via"], 11, 600, MUTED)
-            s.rect(x + 14, y + 78, 122, 30, "#EAF4F1", SEALED, rx=8, sw=2)
-            s.text(x + 22, y + 98, t["ip_front"], 12, 600, INK)
-            s.check(x + 120, y + 93, 8)
-        elif i == 3:
-            s.text(x + 75, y + 96, t["ip_ondemand"], 13, 600, INK, "middle")
-            toggle(s, x + 55, y + 110)
-        else:
-            s.add(f'<circle cx="{cx}" cy="{y + 112}" r="40" fill="none" stroke="{SEALED}" stroke-width="8"/>')
-            s.text(cx, y + 118, t["ip_sealed"], 15, 700, SEALED, "middle")
-    else:
-        if i == 0:
-            for k in range(5):
-                s.add(f'<rect x="{x + 16}" y="{y + 44 + k * 18}" width="{[96, 70, 110, 84, 60][k]}" height="7" '
-                      f'rx="3.5" fill="{SEALED if k == 0 else SEAM}"/>')
-            s.text(x + 16, y + 160, "function main(config)", 9, 400, INK, mono=True)
-        elif i == 1:
-            s.text(x + 75, y + 96, t["fl_dns"], 13, 600, INK, "middle")
-            toggle(s, x + 55, y + 110, on=False)
-        elif i == 2:
-            s.text(x + 75, y + 96, t["fl_tun"], 13, 600, INK, "middle")
-            toggle(s, x + 55, y + 110)
-        elif i == 3:
-            s.rect(x + 10, y + 40, 130, 120, INK, INK, rx=6)
-            s.text(x + 18, y + 64, "PS> .\\airtight.ps1", 9, 400, "#9FE3D6", mono=True)
-            s.text(x + 18, y + 80, "  Up -Config auto", 9, 400, "#9FE3D6", mono=True)
-            s.text(x + 18, y + 104, "airtight: enabled", 9, 400, "#FFFFFF", mono=True)
-        else:
-            s.add(f'<circle cx="{cx}" cy="{y + 112}" r="40" fill="none" stroke="{SEALED}" stroke-width="8"/>')
-            s.text(cx, y + 118, t["ip_sealed"], 15, 700, SEALED, "middle")
+# ---------------------------------------------------------------- 图 5：kill switch 命令
+def killswitch_flow(t) -> SVG:
+    s = SVG(1000, 520, t["kf_title"])
+    s.text(40, 52, t["kf_title"], 24, 700)
+    s.rect(40, 74, 920, 196, PLATE, SEAM, rx=16)
+    s.text(64, 106, t["kf_setup"], 16, 700, SEALED)
+    bw, gap = 196, 30
+    for i, (unix, win, desc) in enumerate(t["kf_steps"]):
+        x = 64 + i * (bw + gap)
+        s.rect(x, 122, bw, 128, "#FFFFFF", SEALED if i == 2 else SEAM, rx=12, sw=2 if i == 2 else 1.5)
+        s.add(f'<circle cx="{x+20}" cy="{142}" r="11" fill="{SEALED}"/>')
+        s.text(x + 20, 146, str(i + 1), 12, 700, "#FFFFFF", "middle")
+        s.text(x + 38, 147, unix, 14, 700, INK, mono=True)
+        s.text(x + 16, 172, win, 12, 400, MUTED, mono=True)
+        s.text(x + 16, 200, desc, 13, 400, INK)
+        if i < 3:
+            s.arrow(x + bw + 2, 186, x + bw + gap - 2, 186, SEALED)
+    s.rect(40, 290, 920, 152, PLATE, SEAM, rx=16)
+    s.text(64, 322, t["kf_daily"], 16, 700, AMBER)
+    dw = 206
+    for i, (unix, win, desc) in enumerate(t["kf_daily_items"]):
+        x = 64 + i * (dw + 18)
+        s.rect(x, 338, dw, 88, "#FFFFFF", SEAM, rx=12)
+        s.text(x + 14, 362, unix, 14, 700, INK, mono=True)
+        s.text(x + 14, 384, win, 11, 400, MUTED, mono=True)
+        s.text(x + 14, 410, desc, 12, 400, INK)
+    s.text(40, 474, t["kf_note"], 12, 400, MUTED, mono=True)
+    return s
 
 
 DIAGRAMS = {
     "how-it-works": how_it_works,
     "topologies": topologies,
     "udp-trap": udp_trap,
+    "killswitch-rules": killswitch_rules,
+    "killswitch-commands": killswitch_flow,
 }
 
 

@@ -5,6 +5,7 @@
 Find your situation, then follow the guide for your device: [iPhone](ios.md) · [FlClash](flclash.md) · [Windows](windows.md) · [macOS](macos.md) · [Linux](linux.md).
 
 <p align="center"><img src="images/en/topologies.svg" alt="Five proxy topologies" width="100%"></p>
+<p align="center"><sub><b>Topologies.</b> One row per preset. Dark box = your device; teal border = the hop whose IP websites see; the pill on the right is the resulting exit (teal = fixed, amber = may change); dashed arrow = traffic that stays on the provider node.</sub></p>
 
 ## At a glance
 
@@ -30,6 +31,7 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 - Match your browser's time zone and language to the landing's region. That's consistency at the risk-scoring level, which Airtight doesn't handle.
 
 <p align="center"><img src="images/en/udp-trap.svg" alt="The UDP trap in chain proxies" width="100%"></p>
+<p align="center"><sub><b>The UDP trap.</b> Left: socks5 and http landings often can't carry UDP, so QUIC, WebRTC and calls leave from the provider node and the site sees two IPs. Right: Airtight refuses that service's UDP, so the site only ever sees the landing. Green = TCP through the landing; red dashed = UDP.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 ### Developers: containers and VMs are blind spots
 - **Linux**: the kill switch covers the FORWARD chain, so Docker, Podman and libvirt traffic is protected. Don't add `--no-forward`.

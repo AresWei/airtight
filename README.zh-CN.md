@@ -17,6 +17,7 @@
 ## 工作原理
 
 <p align="center"><img src="docs/images/zh/how-it-works.svg" alt="代理正常运行与被杀时的流量对比" width="100%"></p>
+<p align="center"><sub><b>工作原理。</b>左：代理正常运行，应用流量经 TUN 进入内核，再从第一跳节点出去。右：内核被杀，TUN 随之消失。没有 Airtight 时，应用会回落到物理网卡、暴露真实 IP；有 Airtight 时，网卡上的防火墙不放任何流量出去。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ## 目录
 
@@ -37,6 +38,7 @@ docs/                           分系统方案（Windows / macOS / Linux）与�
 ## 选择你的代理结构
 
 <p align="center"><img src="docs/images/zh/topologies.svg" alt="五种代理结构与各自的出口" width="100%"></p>
+<p align="center"><sub><b>代理结构。</b>每行一个预设。深色框＝你的设备；青色边框＝网站看到的那一跳；右侧标签是最终出口（青色＝固定，琥珀色＝可能变化）；虚线箭头＝留在机场节点的流量。</sub></p>
 
 | 预设 | 链路 | 适合 | 出口 |
 |---|---|---|---|
@@ -96,6 +98,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 ### 链式代理的额外防护
 
 <p align="center"><img src="docs/images/zh/udp-trap.svg" alt="链式代理中 UDP 绕开落地的问题" width="100%"></p>
+<p align="center"><sub><b>UDP 陷阱。</b>左：socks5、http 落地常常不支持 UDP，于是 QUIC、WebRTC、通话从机场节点直接出去，网站会看到两个 IP。右：Airtight 拒绝该服务的 UDP，网站只会看到落地 IP。绿色＝经过落地的 TCP；红色虚线＝UDP。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 | 风险 | Airtight 的处理 |
 |---|---|
@@ -128,6 +131,9 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | `refresh` / `status` / `down` | 节点变更后重新加载 / 查看状态 / 关闭 |
 | `install` | 开机兜底（Linux systemd、macOS LaunchDaemon；Windows 防火墙规则本身就会持久保存） |
 
+<p align="center"><img src="docs/images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
+<p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
+
 ## 快速开始
 
 ### 1. 应用防泄漏配置
@@ -154,6 +160,9 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 也可以手动指定配置文件（`--config FILE`，可重复），或用 `--nodes nodes.txt` 直接提供节点列表。链式代理会被自动识别：只放行第一跳，落地不允许直连。
 
+<p align="center"><img src="docs/images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
+<p align="center"><sub><b>kill switch 放行与拦截。</b>每行是一类出站流量；绿色 ✓＝放行，红色 ✗＝拦截。三列分别是各系统上实现这一行的规则或集合，名称与 <code>status</code> 输出及防火墙界面里看到的一致。</sub></p>
+
 除了物理网卡出站白名单，kill switch 还会：
 - **封锁发往局域网的 DNS（53/853）**：防止系统绕开 TUN 直接问路由器。内网 DNS 必需时可加 `--allow-lan-dns`。
 - **接管 Linux 的 FORWARD 链**：Docker、虚拟机、热点共享的流量同样受保护。
@@ -163,7 +172,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 手机上用浏览器打开[网页检测页](https://raw.githack.com/AresWei/airtight/main/docs/check/index.html?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，由 raw.githack.com 直接从本仓库提供，也可以下载后在本地打开）；电脑上也可以运行脚本：
 
 <p align="center"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></p>
-<p align="center"><sub>检测页结果示例（模拟数据）</sub></p>
+<p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 ```bash
 python3 check/airtight_check.py
