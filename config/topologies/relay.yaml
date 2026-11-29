@@ -75,7 +75,7 @@ proxies:
     server: "198.51.100.10"
     port: 8388
     cipher: "2022-blake3-aes-128-gcm"
-    password: "CHANGE_ME_BASE64_KEY"
+    password: "AAAAAAAAAAAAAAAAAAAAAA=="
     udp: true
     udp-over-tcp: true
   - name: "🏠 落地-JP"

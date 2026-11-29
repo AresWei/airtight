@@ -12,7 +12,7 @@ type = "ss"
 server = "198.51.100.10"
 port = 8388
 cipher = "2022-blake3-aes-128-gcm"
-password = "CHANGE_ME_BASE64_KEY"
+password = "AAAAAAAAAAAAAAAAAAAAAA=="   # 占位：替换为 openssl rand -base64 16 生成的密钥
 udp = true
 udp-over-tcp = true
 
