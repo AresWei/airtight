@@ -3,17 +3,20 @@
 # Airtight kill switch · Linux (nftables)
 #
 # 模型：物理网卡出站白名单。
-#   只有「局域网 / 节点服务器 / 引导 DNS」可以直接从物理网卡出去，
-#   其余一切流量必须经过 TUN。代理进程一旦被杀，TUN 消失 → 全部断网，而不是直连。
+#   只有「局域网 / 第一跳节点 / 引导 DNS」可以直接从物理网卡出去，其余一切必须经过 TUN。
+#   代理进程一旦被杀，TUN 消失 → 全部断网，而不是直连。
+#   OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的流量。
 #
 # 用法：
-#   sudo ./airtight.sh up --config ~/.config/mihomo/config.yaml [--config providers/a.yaml ...]
-#                         [--nodes nodes.txt] [--tun NAME] [--no-lan]
-#   sudo ./airtight.sh refresh        # 用上次的参数重新解析节点（机场换 IP 后）
-#   sudo ./airtight.sh down
-#   sudo ./airtight.sh status
-#   sudo ./airtight.sh install        # 安装 systemd 服务，开机即生效（早于代理启动）
-#   sudo ./airtight.sh uninstall
+#   sudo ./airtight.sh detect                  # 识别正在运行的客户端/内核、配置文件、TUN 网卡
+#   sudo ./airtight.sh doctor                  # 检查本机的系统级泄漏隐患
+#   sudo ./airtight.sh up --config auto        # 自动从运行中的内核读取配置（推荐）
+#   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
+#        选项：--tun NAME  --no-lan  --allow-lan-dns  --no-forward
+#   sudo ./airtight.sh nodes --config auto     # 预览将被放行的第一跳地址
+#   sudo ./airtight.sh pause 120               # 临时放行 120 秒（酒店/机场 Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
+#   sudo ./airtight.sh refresh | down | status
+#   sudo ./airtight.sh install | uninstall     # systemd 开机兜底（早于代理启动）
 # ==============================================================================
 set -euo pipefail
 
@@ -23,26 +26,30 @@ ARGS_FILE="$STATE_DIR/linux.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 
-# 用于解析节点域名的国内 DoH（与 config/mihomo-airtight.yaml 的 proxy-server-nameserver 对应）
+# 用于解析节点域名的国内 DoH（与生成配置的 proxy-server-nameserver 对应）
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 TUN_NAMES=("Meta" "Mihomo" "mihomo" "tun*" "utun*" "clash*" "sing-box*")
 LAN_V4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255/32)
 LAN_V6=(fe80::/10 fc00::/7 ff00::/8)
+# 常见 mihomo 系内核进程名（Clash Verge Rev / Clash Party / FlClash / 裸 mihomo …）
+CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|FlClashCor)$'
+
+OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes
 
 die()  { echo "airtight: $*" >&2; exit 1; }
 info() { echo "airtight: $*"; }
 note() { echo "airtight: $*" >&2; }
-is_ip_any() { is_ipv4 "$1" || is_ipv6 "$1"; }
-
 need_root() { [[ $EUID -eq 0 ]] || die "需要 root 权限（sudo）"; }
 need_nft()  { command -v nft >/dev/null || die "未找到 nft，请安装 nftables"; }
 
 is_ipv4() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ ]]; }
 is_ipv6() { [[ $1 == *:* ]]; }
+is_ip_any() { is_ipv4 "$1" || is_ipv6 "$1"; }
 
+# ------------------------------------------------------------------ 节点解析
 # 解析 proxies 列表：按条目拆分，区分「第一跳」与「落地」（带 dialer-proxy 的节点）
 # 落地节点只能经由链路访问，绝不放行直连 —— 否则配置失误时会暴露真实 IP 给落地服务商
-AWK_PROG=$(cat <<'AWK'
+IFS= read -r -d '' AWK_PROG <<'AWK' || true
 function flush(   s, land) {
   if (item == "") return
   land = (item ~ /dialer-proxy:[ \t]*[^ \t,}]/)
@@ -65,7 +72,6 @@ inlist {
 }
 END { flush() }
 AWK
-)
 
 # extract_servers first|landing file...
 extract_servers() {
@@ -78,16 +84,80 @@ extract_servers() {
 
 resolve_host() {
   local h=$1
-  if is_ipv4 "$h" || is_ipv6 "$h"; then echo "$h"; return; fi
+  if is_ip_any "$h"; then echo "$h"; return; fi
   getent ahosts "$h" 2>/dev/null | awk '{print $1}' | sort -u || true
+}
+
+# ------------------------------------------------------------------ 客户端识别
+# 从运行中的内核进程命令行读取 -d / -f，与具体客户端无关
+core_processes() {
+  local p comm
+  for p in /proc/[0-9]*; do
+    comm=$(cat "$p/comm" 2>/dev/null) || continue
+    [[ $comm =~ $CORE_RE ]] && echo "${p#/proc/} $comm"
+  done
+  return 0
+}
+
+core_args() {  # pid → 打印 "dir<TAB>file"
+  local -a argv; local dir="" file="" i
+  mapfile -d '' -t argv < "/proc/$1/cmdline" 2>/dev/null || return 0
+  for ((i = 0; i < ${#argv[@]}; i++)); do
+    case ${argv[i]} in
+      -d) dir=${argv[i+1]:-} ;;
+      -f) file=${argv[i+1]:-} ;;
+    esac
+  done
+  [[ -z $dir ]] && dir=$(readlink "/proc/$1/cwd" 2>/dev/null || true)
+  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"
+  [[ -z $file && -n $dir && -r $dir/config.yaml ]] && file="$dir/config.yaml"
+  printf '%s\t%s\n' "$dir" "$file"
+}
+
+user_home() { getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6; }
+
+known_dirs() {
+  local h; h=$(user_home)
+  printf '%s\n' \
+    "$h/.local/share/io.github.clash-verge-rev.clash-verge-rev" \
+    "$h/.config/io.github.clash-verge-rev.clash-verge-rev" \
+    "$h/.config/mihomo-party" "$h/.config/clash-party" \
+    "$h/.local/share/com.follow.clash" "$h/.config/mihomo" "$h/.config/clash" \
+    /etc/mihomo /etc/clash /opt/mihomo
+}
+
+# 打印自动识别出的配置文件（运行中的内核优先，其次已知目录）
+auto_configs() {
+  local pid comm dir file found=""
+  while read -r pid comm; do
+    IFS=$'\t' read -r dir file < <(core_args "$pid")
+    [[ -n $file && -r $file ]] && { echo "$file"; found=1; }
+    [[ -n $dir && -d $dir ]] && find "$dir" -maxdepth 3 -name '*.yaml' -size -20M \
+      -exec grep -l '^proxies:' {} + 2>/dev/null && found=1
+  done < <(core_processes)
+  if [[ -z $found ]]; then
+    while read -r dir; do
+      [[ -d $dir ]] && find "$dir" -maxdepth 3 -name '*.yaml' -size -20M -exec grep -l '^proxies:' {} + 2>/dev/null
+    done < <(known_dirs)
+  fi
+  return 0
 }
 
 collect_nodes() {
   local -a configs=(); local nodes_file="" line
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config) configs+=("$2"); shift 2 ;;
-      --nodes)  nodes_file=$2; shift 2 ;;
+      --config)
+        if [[ $2 == auto ]]; then
+          mapfile -t _auto < <(auto_configs | sort -u)
+          [[ ${#_auto[@]} -gt 0 ]] || die "未自动识别到配置：请先启动代理客户端，或用 --config 指定文件"
+          note "自动识别到 ${#_auto[@]} 个配置文件"
+          configs+=("${_auto[@]}")
+        else
+          configs+=("$2")
+        fi
+        shift 2 ;;
+      --nodes) nodes_file=$2; shift 2 ;;
       *) shift ;;
     esac
   done
@@ -119,76 +189,97 @@ collect_nodes() {
   fi
 }
 
+# ------------------------------------------------------------------ 规则
 join_by() { local IFS=","; echo "$*"; }
 
 render_ruleset() {
-  local allow_lan=$1; shift
-  local -a v4=() v6=() ; local a
+  local -a v4=() v6=(); local a t
   for a in "$@"; do if is_ipv6 "$a"; then v6+=("$a"); else v4+=("$a"); fi; done
-
   local e4="" e6=""
   [[ ${#v4[@]} -gt 0 ]] && e4=" elements = { $(join_by "${v4[@]}") };"
   [[ ${#v6[@]} -gt 0 ]] && e6=" elements = { $(join_by "${v6[@]}") };"
+
   echo "table inet $TABLE {"
   echo "  set nodes4 { type ipv4_addr; flags interval; auto-merge;$e4 }"
   echo "  set nodes6 { type ipv6_addr; flags interval; auto-merge;$e6 }"
   echo "  set boot4  { type ipv4_addr; elements = { $(join_by "${BOOTSTRAP_V4[@]}") }; }"
-  if [[ $allow_lan == yes ]]; then
-    echo "  set lan4 { type ipv4_addr; flags interval; elements = { $(join_by "${LAN_V4[@]}") }; }"
-    echo "  set lan6 { type ipv6_addr; flags interval; elements = { $(join_by "${LAN_V6[@]}") }; }"
-  fi
-  echo "  chain output {"
-  echo "    type filter hook output priority filter; policy drop;"
-  echo "    oifname \"lo\" accept"
-  local t; for t in "${TUN_NAMES[@]}"; do echo "    oifname \"$t\" accept"; done
-  echo "    ct direction reply accept            # 入站连接的回包（保住 SSH 等远程会话）"
-  if [[ $allow_lan == yes ]]; then
-    echo "    ip daddr @lan4 accept"
-    echo "    ip6 daddr @lan6 accept"
-  fi
-  echo "    udp sport 68 udp dport 67 accept      # DHCP"
-  echo "    ip daddr @nodes4 accept"
-  echo "    ip6 daddr @nodes6 accept"
-  echo "    ip daddr @boot4 tcp dport { 53, 443 } accept"
-  echo "    ip daddr @boot4 udp dport 53 accept"
-  echo "    limit rate 10/minute log prefix \"airtight-drop: \" level info"
-  echo "    counter drop"
-  echo "  }"
+  echo "  set lan4 { type ipv4_addr; flags interval; elements = { $(join_by "${LAN_V4[@]}") }; }"
+  echo "  set lan6 { type ipv6_addr; flags interval; elements = { $(join_by "${LAN_V6[@]}") }; }"
+
+  local chain
+  for chain in output forward; do
+    [[ $chain == forward && $OPT_FORWARD == no ]] && continue
+    echo "  chain $chain {"
+    echo "    type filter hook $chain priority filter; policy drop;"
+    [[ $chain == output ]] && echo "    oifname \"lo\" accept"
+    for t in "${TUN_NAMES[@]}"; do echo "    oifname \"$t\" accept"; done
+    echo "    ct direction reply accept            # 入站连接的回包（保住 SSH、端口映射）"
+    if [[ $OPT_LAN == yes ]]; then
+      if [[ $OPT_LAN_DNS == no ]]; then
+        echo "    ip daddr @lan4 meta l4proto { tcp, udp } th dport { 53, 853 } counter drop   # 禁止绕过 TUN 直接问路由器 DNS"
+        echo "    ip6 daddr @lan6 meta l4proto { tcp, udp } th dport { 53, 853 } counter drop"
+      fi
+      echo "    ip daddr @lan4 accept"
+      echo "    ip6 daddr @lan6 accept"
+    fi
+    [[ $chain == output ]] && echo "    udp sport 68 udp dport 67 accept      # DHCP"
+    echo "    ip daddr @nodes4 accept"
+    echo "    ip6 daddr @nodes6 accept"
+    echo "    ip daddr @boot4 tcp dport { 53, 443 } accept"
+    echo "    ip daddr @boot4 udp dport 53 accept"
+    echo "    limit rate 10/minute log prefix \"airtight-$chain-drop: \" level info"
+    echo "    counter drop"
+    echo "  }"
+  done
   echo "}"
 }
 
-cmd_up() {
-  need_root; need_nft
-  local allow_lan=yes ; local -a pass=()
+apply_ruleset() {
+  local tmp; tmp=$(mktemp)
+  render_ruleset "$@" > "$tmp"
+  nft -c -f "$tmp" || { rm -f "$tmp"; die "规则校验失败"; }
+  nft list table inet "$TABLE" >/dev/null 2>&1 && nft delete table inet "$TABLE"
+  nft -f "$tmp"; rm -f "$tmp"
+}
+
+# 解析开关类参数（--config/--nodes 原样收集到 PASS 数组）
+PASS=()
+parse_flags() {
+  PASS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config|--nodes) pass+=("$1" "$2"); shift 2 ;;
-      --tun) TUN_NAMES+=("$2"); pass+=("$1" "$2"); shift 2 ;;
-      --no-lan) allow_lan=no; pass+=("$1"); shift ;;
+      --config|--nodes) PASS+=("$1" "$2"); shift 2 ;;
+      --tun) TUN_NAMES+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+      --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
+      --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
+      --no-forward) OPT_FORWARD=no; PASS+=("$1"); shift ;;
       *) die "未知参数：$1" ;;
     esac
   done
-  [[ ${#pass[@]} -gt 0 ]] || die "至少提供 --config 或 --nodes"
+}
+
+load_saved_flags() {
+  [[ -r $ARGS_FILE ]] || return 0
+  local -a saved; eval "saved=($(cat "$ARGS_FILE"))"
+  parse_flags "${saved[@]}"
+}
+
+# ------------------------------------------------------------------ 命令
+cmd_up() {
+  need_root; need_nft
+  parse_flags "$@"
+  local -a pass=("${PASS[@]}")
+  printf '%s\n' "${pass[@]}" | grep -qE '^--(config|nodes)$' || die "至少提供 --config（可用 auto）或 --nodes"
 
   local -a addrs
   mapfile -t addrs < <(collect_nodes "${pass[@]}")
-  [[ ${#addrs[@]} -gt 0 ]] || die "没有解析到任何节点地址，拒绝启用（否则代理也会被挡住）"
+  [[ ${#addrs[@]} -gt 0 ]] || die "没有解析到任何第一跳节点地址，拒绝启用（否则代理也会被挡住）"
 
   mkdir -p "$STATE_DIR"
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
-
-  apply_ruleset "$allow_lan" "${addrs[@]}"
-  info "已启用：放行 ${#addrs[@]} 个节点地址，其余流量必须经过 TUN"
-}
-
-apply_ruleset() {
-  local allow_lan=$1; shift
-  local tmp; tmp=$(mktemp)
-  render_ruleset "$allow_lan" "$@" > "$tmp"
-  nft -c -f "$tmp" || { rm -f "$tmp"; die "规则校验失败"; }
-  nft list table inet "$TABLE" >/dev/null 2>&1 && nft delete table inet "$TABLE"
-  nft -f "$tmp"; rm -f "$tmp"
+  apply_ruleset "${addrs[@]}"
+  info "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)；转发流量 $([[ $OPT_FORWARD == yes ]] && echo 受控 || echo 不管)"
 }
 
 cmd_refresh() {
@@ -197,15 +288,14 @@ cmd_refresh() {
   cmd_up "${saved[@]}"
 }
 
-# 开机时使用缓存的已解析地址（此时代理尚未启动，无需 DNS）
+# 开机/恢复时使用缓存的已解析地址（无需 DNS，也无需代理在运行）
 cmd_boot() {
   need_root; need_nft
   [[ -r $NODES_CACHE ]] || die "无节点缓存，请先执行 up"
-  local allow_lan=yes
-  [[ -r $ARGS_FILE ]] && grep -q -- '--no-lan' "$ARGS_FILE" && allow_lan=no
+  load_saved_flags
   local -a addrs; mapfile -t addrs < "$NODES_CACHE"
-  apply_ruleset "$allow_lan" "${addrs[@]}"
-  info "开机兜底已生效（${#addrs[@]} 个节点地址）"
+  apply_ruleset "${addrs[@]}"
+  info "兜底规则已生效（${#addrs[@]} 个第一跳地址）"
 }
 
 cmd_down() {
@@ -217,14 +307,83 @@ cmd_down() {
   fi
 }
 
+cmd_pause() {
+  need_root; need_nft
+  local secs=${1:-120}
+  [[ $secs =~ ^[0-9]+$ ]] || die "pause 需要秒数"
+  [[ -r $NODES_CACHE ]] || die "无节点缓存，请先执行 up"
+  trap 'cmd_boot >/dev/null; info "已恢复防护"' EXIT INT TERM
+  cmd_down >/dev/null
+  info "已临时放行 ${secs} 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。"
+  sleep "$secs"
+}
+
 cmd_status() {
   need_nft
   if nft list table inet "$TABLE" >/dev/null 2>&1; then
     info "状态：已启用"
-    nft list chain inet "$TABLE" output | grep -E 'counter' || true
+    nft list table inet "$TABLE" | grep -E 'chain|counter packets [1-9]' || true
   else
     info "状态：未启用"
   fi
+}
+
+cmd_detect() {
+  local found=0 pid comm dir file
+  echo "== 运行中的内核"
+  while read -r pid comm; do
+    found=1
+    IFS=$'\t' read -r dir file < <(core_args "$pid")
+    echo "  $comm (pid $pid)"
+    echo "    工作目录：${dir:-?}"
+    echo "    配置文件：${file:-?}"
+  done < <(core_processes)
+  [[ $found == 1 ]] || echo "  未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）"
+  echo "== TUN 网卡"
+  ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^(Meta|Mihomo|mihomo|tun|utun|clash|sing-box)' \
+    | sed 's/^/  /' || echo "  未发现（请在客户端中开启 TUN 模式）"
+  echo "== 可用于 --config auto 的配置"
+  auto_configs | sort -u | sed 's/^/  /'
+  echo "== 建议命令"
+  echo "  sudo $0 up --config auto"
+}
+
+cmd_doctor() {
+  local ok=0 warn=0
+  pass_() { echo "  [OK]   $*"; ok=$((ok+1)); }
+  warn_() { echo "  [WARN] $*"; warn=$((warn+1)); }
+  echo "== Linux 防泄漏体检"
+  command -v nft >/dev/null && pass_ "nftables 可用" || warn_ "未安装 nftables：kill switch 无法工作"
+  if [[ -n $(core_processes) ]]; then pass_ "代理内核正在运行"; else warn_ "未发现代理内核进程"; fi
+  if ip -o link show 2>/dev/null | grep -qE ': (Meta|Mihomo|mihomo|tun|utun|clash|sing-box)'; then
+    pass_ "TUN 网卡存在"; else warn_ "没有 TUN 网卡：不认系统代理的程序会直连"; fi
+  if nft list table inet "$TABLE" >/dev/null 2>&1; then pass_ "kill switch 已启用"; else warn_ "kill switch 未启用"; fi
+  if [[ $(sysctl -n net.ipv6.conf.all.disable_ipv6 2>/dev/null || echo 1) == 0 ]] \
+     && ip -6 route show default 2>/dev/null | grep -q .; then
+    warn_ "存在 IPv6 默认路由：若 kill switch 未启用，IPv6 可能直连（启用后 IPv6 全球地址会被拦截）"
+  else pass_ "无 IPv6 默认路由"; fi
+  local dns lan_dns=""
+  dns=$( { resolvectl dns 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}'
+           awk '/^nameserver/{print $2}' /etc/resolv.conf 2>/dev/null; } | sort -u)
+  for s in $dns; do
+    [[ $s =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]] && lan_dns+="$s "
+  done
+  if [[ -n $lan_dns ]]; then
+    warn_ "系统 DNS 指向局域网（$lan_dns）：这类查询走局域网路由、绕过 TUN，本身就是泄漏。Airtight 会封锁它们（解析将失败）——请把系统 DNS 改为公网地址（如 223.5.5.5），它会被 TUN 劫持交给内核"
+  else pass_ "系统 DNS 不指向局域网"; fi
+  if command -v resolvectl >/dev/null && systemctl is-active -q systemd-resolved 2>/dev/null; then
+    if resolvectl status 2>/dev/null | grep -qiE 'DNSOverTLS.*yes|\+DNSOverTLS'; then
+      warn_ "systemd-resolved 启用了 DNS over TLS：会绕开 TUN 的 DNS 劫持（853 端口已被 Airtight 规则封锁）"
+    else pass_ "systemd-resolved 未启用 DoT"; fi
+  fi
+  if command -v docker >/dev/null || ip -o link show 2>/dev/null | grep -qE ': (docker0|br-|virbr)'; then
+    if nft list chain inet "$TABLE" forward >/dev/null 2>&1; then pass_ "检测到容器/虚拟机网桥，FORWARD 链已受控"
+    else warn_ "检测到容器/虚拟机网桥：请不要使用 --no-forward，否则容器流量不受 kill switch 保护"; fi
+  fi
+  for fw in ufw firewalld; do
+    systemctl is-active -q "$fw" 2>/dev/null && warn_ "$fw 正在运行：可共存，但若其规则先放行出站，请确认 Airtight 规则仍生效（status 查看计数）"
+  done
+  echo "== 结果：$ok 项正常，$warn 项需要注意"
 }
 
 cmd_install() {
@@ -260,15 +419,25 @@ cmd_uninstall() {
   info "已卸载服务（当前规则如仍在，请执行 down）"
 }
 
+cmd_render() {
+  local -a flags=() addrs=(); local a
+  for a in "$@"; do if [[ $a == --* ]]; then flags+=("$a"); else addrs+=("$a"); fi; done
+  parse_flags ${flags[@]+"${flags[@]}"}
+  render_ruleset ${addrs[@]+"${addrs[@]}"}
+}
+
 case ${1:-} in
   up)        shift; cmd_up "$@" ;;
   refresh)   cmd_refresh ;;
   boot)      cmd_boot ;;
   down)      cmd_down ;;
+  pause)     shift; cmd_pause "${1:-120}" ;;
   status)    cmd_status ;;
+  detect)    cmd_detect ;;
+  doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
-  nodes)     shift; collect_nodes "$@" ;;      # 预览：将被放行的第一跳地址
-  render)    shift; render_ruleset yes "$@" ;;   # 调试：仅打印规则
-  *) sed -n '2,20p' "$0"; exit 1 ;;
+  nodes)     shift; collect_nodes "$@" ;;                    # 预览：将被放行的第一跳地址
+  render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
+  *) sed -n '2,21p' "$0"; exit 1 ;;
 esac

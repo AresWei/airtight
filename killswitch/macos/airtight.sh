@@ -2,17 +2,21 @@
 # ==============================================================================
 # Airtight kill switch · macOS (pf)
 #
-# 模型与 Linux 相同：物理网卡出站白名单。只放行 utun / 局域网 / 节点 / 引导 DNS，
-# 代理进程被杀后 utun 消失 → 全部断网。
-#
+# 模型与 Linux 相同：物理网卡出站白名单。只放行 utun / 局域网 / 第一跳节点 / 引导 DNS，
+# 代理进程被杀后 utun 消失 → 全部断网。pf 的 out 规则同样作用于「互联网共享」与虚拟机 NAT 流量。
 # 规则以锚点 com.apple/250.Airtight 加载，不改动 /etc/pf.conf。
 #
 # 用法：
-#   sudo ./airtight.sh up --config ~/.config/mihomo/config.yaml [--nodes nodes.txt] [--no-lan]
+#   sudo ./airtight.sh detect                  # 识别运行中的客户端/内核、配置文件、utun
+#   sudo ./airtight.sh doctor                  # 检查本机的系统级泄漏隐患
+#   sudo ./airtight.sh up --config auto        # 自动从运行中的内核读取配置（推荐）
+#   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns]
+#   sudo ./airtight.sh nodes --config auto     # 预览将被放行的第一跳地址
+#   sudo ./airtight.sh pause 120               # 临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
 #   sudo ./airtight.sh refresh | down | status
+#   sudo ./airtight.sh install | uninstall     # LaunchDaemon 开机兜底
 #
-# 注意：macOS 重启后 pf 锚点不会自动恢复；需要开机兜底时，
-#       执行 `sudo ./airtight.sh install` 安装 LaunchDaemon。
+# 兼容 macOS 自带的 bash 3.2。
 # ==============================================================================
 set -euo pipefail
 
@@ -25,18 +29,20 @@ PLIST="/Library/LaunchDaemons/dev.airtight.killswitch.plist"
 
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 LAN=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255 fe80::/10 fc00::/7 ff00::/8)
+CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)$'
+
+OPT_LAN=yes OPT_LAN_DNS=no
 
 die()  { echo "airtight: $*" >&2; exit 1; }
 info() { echo "airtight: $*"; }
 note() { echo "airtight: $*" >&2; }
-is_ip_any() { is_ip "$1"; }
 need_root() { [[ $EUID -eq 0 ]] || die "需要 root 权限（sudo）"; }
 
 is_ip() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ || $1 == *:* ]]; }
+is_ip_any() { is_ip "$1"; }
 
-# 解析 proxies 列表：按条目拆分，区分「第一跳」与「落地」（带 dialer-proxy 的节点）
-# 落地节点只能经由链路访问，绝不放行直连 —— 否则配置失误时会暴露真实 IP 给落地服务商
-AWK_PROG=$(cat <<'AWK'
+# ------------------------------------------------------------------ 节点解析
+IFS= read -r -d '' AWK_PROG <<'AWK' || true
 function flush(   s, land) {
   if (item == "") return
   land = (item ~ /dialer-proxy:[ \t]*[^ \t,}]/)
@@ -59,9 +65,7 @@ inlist {
 }
 END { flush() }
 AWK
-)
 
-# extract_servers first|landing file...
 extract_servers() {
   local mode=$1 f; shift
   for f in "$@"; do
@@ -76,22 +80,79 @@ resolve_host() {
   { dig +short A "$h"; dig +short AAAA "$h"; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+$' | grep -E '[.:]' || true
 }
 
+# ------------------------------------------------------------------ 客户端识别
+core_processes() {  # 打印 "pid name"
+  ps -axo pid=,comm= 2>/dev/null | while read -r pid path; do
+    local name=${path##*/}
+    [[ $name =~ $CORE_RE ]] && echo "$pid $name"
+  done
+  return 0
+}
+
+core_args() {  # pid → "dir<TAB>file"（路径可含空格，如 Application Support）
+  local args dir="" file="" re_d=' -d (.*)' re_f=' -f (.*)'
+  args=$(ps -o args= -p "$1" 2>/dev/null) || return 0
+  if [[ $args =~ $re_d ]]; then dir=${BASH_REMATCH[1]}; dir=${dir%% -[a-zA-Z]*}; fi
+  if [[ $args =~ $re_f ]]; then file=${BASH_REMATCH[1]}; file=${file%% -[a-zA-Z]*}; fi
+  [[ -z $dir ]] && dir=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
+  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"
+  [[ -z $file && -n $dir && -r $dir/config.yaml ]] && file="$dir/config.yaml"
+  printf '%s\t%s\n' "$dir" "$file"
+}
+
+user_home() {
+  dscl . -read "/Users/${SUDO_USER:-$(id -un)}" NFSHomeDirectory 2>/dev/null | awk '{print $2}'
+}
+
+known_dirs() {
+  local h; h=$(user_home)
+  printf '%s\n' \
+    "$h/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev" \
+    "$h/Library/Application Support/mihomo-party" \
+    "$h/Library/Application Support/clash-party" \
+    "$h/Library/Application Support/com.follow.clash" \
+    "$h/.config/mihomo" "$h/.config/clash"
+}
+
+yaml_with_proxies() {  # dir → 含 proxies 的 yaml
+  find "$1" -maxdepth 3 -name '*.yaml' -size -20M -exec grep -l '^proxies:' {} + 2>/dev/null || true
+}
+
+auto_configs() {
+  local pid name dir file found=""
+  while read -r pid name; do
+    IFS=$'\t' read -r dir file < <(core_args "$pid")
+    if [[ -n $file && -r $file ]]; then echo "$file"; found=1; fi
+    if [[ -n $dir && -d $dir ]]; then yaml_with_proxies "$dir"; found=1; fi
+  done < <(core_processes)
+  if [[ -z $found ]]; then
+    while read -r dir; do [[ -d $dir ]] && yaml_with_proxies "$dir"; done < <(known_dirs)
+  fi
+  return 0
+}
+
 collect_nodes() {
-  local -a configs=(); local nodes_file="" line
+  local -a configs=(); local nodes_file="" line f
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config) configs+=("$2"); shift 2 ;;
-      --nodes)  nodes_file=$2; shift 2 ;;
+      --config)
+        if [[ $2 == auto ]]; then
+          local n=0
+          while IFS= read -r f; do [[ -n $f ]] && { configs+=("$f"); n=$((n+1)); }; done < <(auto_configs | sort -u)
+          [[ $n -gt 0 ]] || die "未自动识别到配置：请先启动代理客户端，或用 --config 指定文件"
+          note "自动识别到 $n 个配置文件"
+        else
+          configs+=("$2")
+        fi
+        shift 2 ;;
+      --nodes) nodes_file=$2; shift 2 ;;
       *) shift ;;
     esac
   done
   local first land
   first=$({
     [[ ${#configs[@]} -gt 0 ]] && extract_servers first "${configs[@]}"
-    if [[ -n $nodes_file ]]; then
-      [[ -r $nodes_file ]] || die "无法读取节点列表：$nodes_file"
-      grep -vE '^[[:space:]]*(#|$)' "$nodes_file"
-    fi
+    if [[ -n $nodes_file ]]; then grep -vE '^[[:space:]]*(#|$)' "$nodes_file"; fi
   } | sort -u | while read -r line; do resolve_host "$line"; done | sort -u)
   land=""
   if [[ ${#configs[@]} -gt 0 ]]; then
@@ -113,15 +174,20 @@ collect_nodes() {
   fi
 }
 
+# ------------------------------------------------------------------ 规则
 render_rules() {
-  local allow_lan=$1; shift
   echo "table <airtight_nodes> persist { $* }"
   echo "table <airtight_boot> persist { ${BOOTSTRAP_V4[*]} }"
-  [[ $allow_lan == yes ]] && echo "table <airtight_lan> persist { ${LAN[*]} }"
+  echo "table <airtight_lan> persist { ${LAN[*]} }"
   echo "set skip on lo0"
   echo "pass in all keep state                      # 入站连接的回包"
   echo "pass out quick on utun all keep state       # utun 接口组：所有 TUN"
-  [[ $allow_lan == yes ]] && echo "pass out quick to <airtight_lan> keep state"
+  if [[ $OPT_LAN == yes ]]; then
+    if [[ $OPT_LAN_DNS == no ]]; then
+      echo "block drop out quick proto { tcp udp } to <airtight_lan> port { 53 853 }   # 禁止绕过 TUN 直接问路由器 DNS"
+    fi
+    echo "pass out quick to <airtight_lan> keep state"
+  fi
   echo "pass out quick proto udp from any port 68 to any port 67"
   echo "pass out quick to <airtight_nodes> keep state"
   echo "pass out quick proto { tcp udp } to <airtight_boot> port { 53 443 } keep state"
@@ -129,16 +195,14 @@ render_rules() {
 }
 
 ensure_pf_main() {
-  # 确保主规则集包含 com.apple/* 锚点（macOS 默认 /etc/pf.conf 自带）
   if ! pfctl -sr 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
     pfctl -q -f /etc/pf.conf
   fi
 }
 
 apply_rules() {
-  local allow_lan=$1; shift
   local tmp; tmp=$(mktemp)
-  render_rules "$allow_lan" "$@" > "$tmp"
+  render_rules "$@" > "$tmp"
   pfctl -nf "$tmp" -a "$ANCHOR" || { rm -f "$tmp"; die "规则校验失败"; }
   ensure_pf_main
   pfctl -q -a "$ANCHOR" -f "$tmp"; rm -f "$tmp"
@@ -147,24 +211,39 @@ apply_rules() {
   fi
 }
 
-cmd_up() {
-  need_root
-  local allow_lan=yes; local -a pass=()
+PASS=()
+parse_flags() {
+  PASS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
-      --config|--nodes) pass+=("$1" "$2"); shift 2 ;;
-      --no-lan) allow_lan=no; pass+=("$1"); shift ;;
+      --config|--nodes) PASS+=("$1" "$2"); shift 2 ;;
+      --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
+      --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
       *) die "未知参数：$1" ;;
     esac
   done
-  [[ ${#pass[@]} -gt 0 ]] || die "至少提供 --config 或 --nodes"
-  local -a addrs=(); while IFS= read -r l; do addrs+=("$l"); done < <(collect_nodes "${pass[@]}")
-  [[ ${#addrs[@]} -gt 0 ]] || die "没有解析到任何节点地址，拒绝启用"
+}
+
+load_saved_flags() {
+  [[ -r $ARGS_FILE ]] || return 0
+  local -a saved; eval "saved=($(cat "$ARGS_FILE"))"
+  parse_flags "${saved[@]}"
+}
+
+# ------------------------------------------------------------------ 命令
+cmd_up() {
+  need_root
+  parse_flags "$@"
+  [[ ${#PASS[@]} -gt 0 ]] || die "至少提供 --config（可用 auto）或 --nodes"
+  local -a pass=("${PASS[@]}")
+  local -a addrs=(); local l
+  while IFS= read -r l; do addrs+=("$l"); done < <(collect_nodes "${pass[@]}")
+  [[ ${#addrs[@]} -gt 0 ]] || die "没有解析到任何第一跳节点地址，拒绝启用"
   mkdir -p "$STATE_DIR"
   printf '%q ' "${pass[@]}" > "$ARGS_FILE"
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
-  apply_rules "$allow_lan" "${addrs[@]}"
-  info "已启用：放行 ${#addrs[@]} 个节点地址，其余流量必须经过 utun"
+  apply_rules "${addrs[@]}"
+  info "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)"
 }
 
 cmd_refresh() {
@@ -176,12 +255,11 @@ cmd_refresh() {
 cmd_boot() {
   need_root
   [[ -r $NODES_CACHE ]] || die "无节点缓存，请先执行 up"
-  local allow_lan=yes
-  [[ -r $ARGS_FILE ]] && grep -q -- '--no-lan' "$ARGS_FILE" && allow_lan=no
-  rm -f "$TOKEN_FILE"
-  local -a addrs=(); while IFS= read -r l; do addrs+=("$l"); done < "$NODES_CACHE"
-  apply_rules "$allow_lan" "${addrs[@]}"
-  info "开机兜底已生效"
+  load_saved_flags
+  local -a addrs=(); local l
+  while IFS= read -r l; do addrs+=("$l"); done < "$NODES_CACHE"
+  apply_rules "${addrs[@]}"
+  info "兜底规则已生效（${#addrs[@]} 个第一跳地址）"
 }
 
 cmd_down() {
@@ -192,6 +270,17 @@ cmd_down() {
   info "已关闭，网络恢复正常"
 }
 
+cmd_pause() {
+  need_root
+  local secs=${1:-120}
+  [[ $secs =~ ^[0-9]+$ ]] || die "pause 需要秒数"
+  [[ -r $NODES_CACHE ]] || die "无节点缓存，请先执行 up"
+  trap 'cmd_boot >/dev/null; info "已恢复防护"' EXIT INT TERM
+  cmd_down >/dev/null
+  info "已临时放行 ${secs} 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。"
+  sleep "$secs"
+}
+
 cmd_status() {
   need_root
   if pfctl -a "$ANCHOR" -sr 2>/dev/null | grep -q block; then
@@ -199,6 +288,48 @@ cmd_status() {
   else
     info "状态：未启用"
   fi
+}
+
+cmd_detect() {
+  local found=0 pid name dir file
+  echo "== 运行中的内核"
+  while read -r pid name; do
+    found=1
+    IFS=$'\t' read -r dir file < <(core_args "$pid")
+    echo "  $name (pid $pid)"; echo "    工作目录：${dir:-?}"; echo "    配置文件：${file:-?}"
+  done < <(core_processes)
+  [[ $found == 1 ]] || echo "  未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）"
+  echo "== utun 网卡（含系统自带的 utun，可能有多个）"
+  ifconfig -l 2>/dev/null | tr ' ' '\n' | grep '^utun' | sed 's/^/  /' || echo "  未发现"
+  echo "== 可用于 --config auto 的配置"
+  auto_configs | sort -u | sed 's/^/  /'
+  echo "== 建议命令"
+  echo "  sudo $0 up --config auto"
+}
+
+cmd_doctor() {
+  local ok=0 warn=0 s lan_dns=""
+  pass_() { echo "  [OK]   $*"; ok=$((ok+1)); }
+  warn_() { echo "  [WARN] $*"; warn=$((warn+1)); }
+  echo "== macOS 防泄漏体检"
+  if [[ -n $(core_processes) ]]; then pass_ "代理内核正在运行"; else warn_ "未发现代理内核进程"; fi
+  if pfctl -a "$ANCHOR" -sr 2>/dev/null | grep -q block; then pass_ "kill switch 已启用"; else warn_ "kill switch 未启用"; fi
+  if pfctl -si 2>/dev/null | grep -q 'Status: Enabled'; then pass_ "pf 已开启"; else warn_ "pf 未开启（执行 up 时会自动开启）"; fi
+  for s in $(scutil --dns 2>/dev/null | awk '/nameserver\[/{print $3}' | sort -u); do
+    [[ $s =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]] && lan_dns+="$s "
+  done
+  if [[ -n $lan_dns ]]; then
+    warn_ "系统 DNS 指向局域网（$lan_dns）：这类查询绕过 TUN。Airtight 会封锁它们（解析将失败）——请在「系统设置 → 网络 → 详细信息 → DNS」改为公网地址（如 223.5.5.5），或开启客户端的「TUN 时自动设置 DNS」"
+  else pass_ "系统 DNS 不指向局域网"; fi
+  local v6=""
+  while read -r svc; do
+    networksetup -getinfo "$svc" 2>/dev/null | grep -q '^IPv6: Automatic' && v6+="$svc "
+  done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
+  if [[ -n $v6 ]]; then
+    warn_ "这些网络服务开启了 IPv6 自动配置：$v6。kill switch 启用前 IPv6 可能直连（启用后会被拦截）；可在网络设置中将 IPv6 设为「仅本地链接」"
+  else pass_ "IPv6 自动配置已关闭"; fi
+  echo "  [INFO] 请手动确认已关闭 iCloud 专用代理（Private Relay）：它会让 Safari 流量从 Apple 中继出网，出口与代理不一致"
+  echo "== 结果：$ok 项正常，$warn 项需要注意"
 }
 
 cmd_install() {
@@ -225,15 +356,25 @@ cmd_uninstall() {
   info "已卸载（当前规则如仍在，请执行 down）"
 }
 
+cmd_render() {
+  local -a flags=() addrs=(); local a
+  for a in "$@"; do if [[ $a == --* ]]; then flags+=("$a"); else addrs+=("$a"); fi; done
+  parse_flags ${flags[@]+"${flags[@]}"}
+  render_rules ${addrs[@]+"${addrs[@]}"}
+}
+
 case ${1:-} in
   up)        shift; cmd_up "$@" ;;
   refresh)   cmd_refresh ;;
   boot)      cmd_boot ;;
   down)      cmd_down ;;
+  pause)     shift; cmd_pause "${1:-120}" ;;
   status)    cmd_status ;;
+  detect)    cmd_detect ;;
+  doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
-  nodes)     shift; collect_nodes "$@" ;;      # 预览：将被放行的第一跳地址
-  render)    shift; render_rules yes "$@" ;;
-  *) sed -n '2,17p' "$0"; exit 1 ;;
+  nodes)     shift; collect_nodes "$@" ;;
+  render)    shift; cmd_render "$@" ;;                          # 调试：仅打印规则
+  *) sed -n '2,20p' "$0"; exit 1 ;;
 esac
