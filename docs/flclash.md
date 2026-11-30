@@ -18,7 +18,7 @@ Both give the same result: CI runs the JS script and compares it field by field 
 
 ### 1. Generate your configuration
 
-Use a preset as is, or copy a profile, fill in your landing details and generate:
+The quickest way is the [config generator](https://areswei.github.io/airtight/generate/): pick FlClash, then copy or download the script. Or use a preset as is, or copy a profile, fill in your landing details and generate:
 
 ```powershell
 python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js

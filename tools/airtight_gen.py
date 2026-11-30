@@ -232,8 +232,9 @@ def T(en: str, zh: str) -> str:
     return zh if ZH else en
 
 
-UDP_CAPABLE_HINT = T("socks5/http landings usually don't carry UDP; if yours does, set udp = true",
-                     "socks5/http 落地通常不转发 UDP；如落地支持请显式写 udp = true")
+def udp_capable_hint() -> str:  # a function, so it follows ZH when the web generator changes it
+    return T("socks5/http landings usually don't carry UDP; if yours does, set udp = true",
+             "socks5/http 落地通常不转发 UDP；如落地支持请显式写 udp = true")
 
 BASE = """\
 # ==============================================================================
@@ -430,6 +431,13 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     else:
         raise ProfileError(T("front.source must be airport or nodes", "front.source 只能是 airport 或 nodes"))
 
+    subscription = front.get("subscription")
+    if subscription is not None:
+        if front_source != "airport":
+            raise ProfileError(T('front.subscription needs front.source = "airport"', 'front.subscription 需要 front.source = "airport"'))
+        if not re.match(r"^https?://\S+$", str(subscription)):
+            raise ProfileError(T("front.subscription must be an http(s) URL", "front.subscription 必须是 http(s) 地址"))
+
     front_group = {"name": FRONT, "type": strategy, **pool}
     if strategy in ("url-test", "fallback"):
         front_group.update({"url": TEST_URL, "interval": 300, "lazy": True})
@@ -495,7 +503,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         warnings.append(T(f"The landing of {', '.join(udp_blocked)} doesn't declare udp = true, so UDP is blocked for it "
                           "to stop UDP from skipping the landing and leaving from the front. ",
                           f"服务 {', '.join(udp_blocked)} 的落地未声明 udp = true，已封锁其 UDP，"
-                          "防止 UDP 绕开落地从前置出网。") + UDP_CAPABLE_HINT)
+                          "防止 UDP 绕开落地从前置出网。") + udp_capable_hint())
     d_members, _, d_udp = resolve_target("default", default_target)
     groups.append({"name": DEFAULT, "type": "select",
                    "proxies": d_members + [x for x in (FIXED, FRONT) if x not in d_members]})
@@ -528,6 +536,11 @@ def compile_profile(profile: dict, strict: bool) -> dict:
     body = {}
     if proxies:
         body["proxies"] = proxies
+    if subscription:
+        # Only the full YAML needs this: an override script keeps the client's own subscription
+        body["proxy-providers"] = {"provider": {
+            "type": "http", "url": str(subscription), "path": "./providers/airtight.yaml", "interval": 86400,
+            "health-check": {"enable": True, "url": TEST_URL, "interval": 300, "lazy": True}}}
     body["proxy-groups"] = groups
     body["rules"] = rules
     return {
@@ -541,6 +554,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         "probe": all_services[probe][0] if probe else None,
         "custom": dict(custom),
         "sr": profile.get("shadowrocket", {}),
+        "needs_subscription": front_source == "airport" and not subscription,
         "region": region,
     }
 
@@ -789,6 +803,27 @@ def _check_cycles(landings: list[dict]) -> None:
             cur = via[cur]
 
 
+def generate(profile: dict, target: str = "mihomo", source: str = "profile.toml",
+             lang: str | None = None, strict: bool = False) -> tuple[str, list[str], list[str]]:
+    """One profile → (text, warnings, notes). Used by the command line and by the web generator."""
+    set_output_lang(lang or profile.get("lang", "en"))
+    model = compile_profile(profile, strict)
+    if target == "mihomo":
+        warnings = list(model["warnings"])
+        if model["needs_subscription"]:
+            warnings.append(T("This YAML lists no provider nodes. Import it as an override script instead (-t mihomo-js), "
+                              "or set front.subscription so the YAML downloads your subscription itself",
+                              "这份 YAML 里没有机场节点。请改用覆写脚本（-t mihomo-js），"
+                              "或设置 front.subscription，让 YAML 自己下载订阅"))
+        return render_mihomo(model, source), warnings, []
+    if target == "mihomo-js":
+        return render_mihomo_js(model, source), list(model["warnings"]), []
+    if target == "shadowrocket":
+        text, notes = render_shadowrocket(model, source)
+        return text, list(model["warnings"]), notes
+    raise ProfileError(T(f"Unknown target: {target}", f"未知输出格式：{target}"))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=T("Airtight topology generator", "Airtight 拓扑生成器"))
     ap.add_argument("profile", nargs="?", help=T("TOML topology profile", "TOML 拓扑描述文件"))
@@ -816,16 +851,7 @@ def main() -> int:
     path = Path(a.profile)
     try:
         profile = tomllib.loads(path.read_text(encoding="utf-8"))
-        set_output_lang(a.lang or profile.get("lang", "en"))
-        notes: list[str] = []
-        model = compile_profile(profile, a.strict)
-        warnings = list(model["warnings"])
-        if a.target == "mihomo":
-            text = render_mihomo(model, path.as_posix())
-        elif a.target == "mihomo-js":
-            text = render_mihomo_js(model, path.as_posix())
-        else:
-            text, notes = render_shadowrocket(model, path.as_posix())
+        text, warnings, notes = generate(profile, a.target, path.as_posix(), a.lang, a.strict)
     except (ProfileError, tomllib.TOMLDecodeError, KeyError) as e:
         print(T(f"airtight-gen: error: {e}", f"airtight-gen: 错误：{e}"), file=sys.stderr)
         return 2

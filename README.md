@@ -28,6 +28,8 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
+Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
+
 Then confirm the result with the [leak checker](https://areswei.github.io/airtight/check/). It runs in any browser, including Safari on iPhone. It is a single file, [`docs/check/index.html`](docs/check/index.html), published with GitHub Pages; you can also download it and open it locally.
 
 ## Where you are matters
@@ -107,6 +109,7 @@ direct_rules = ["DOMAIN-SUFFIX,chase.com"]   # extra sites to send direct
 [front]                     # first hop
 source = "airport"          # airport = every node in your subscription; nodes = only [[front.nodes]]
 strategy = "url-test"       # url-test / select / fallback
+# subscription = "https://…"  # only for the full YAML: download the subscription itself (override scripts keep the client's)
 
 [[landing]]                 # landing nodes (any number). Fields other than name/via go straight to mihomo
 name = "🏠 Landing-US"
@@ -197,6 +200,18 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 mihomo"     # test the
 python3 check/airtight_check.py --expect-exit JP --home US            # pinned region: every exit in Japan; you are in the US
 ```
 
+## How it's tested
+
+Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.yml)):
+
+| Check | What it proves |
+|---|---|
+| **End to end on Linux** ([`tests/e2e_linux.sh`](tests/e2e_linux.sh)) | A real mihomo core, TUN and nftables in two network namespaces. First it shows the leak paths are open and that killing the core leaks when there is no kill switch. Then, with the kill switch on: sites go through the relay, the landing service goes relay → landing, DIRECT sites open, apps bound to the network card are blocked, nothing reaches the landing directly (not even the core), and after the core is killed TCP, UDP and DIRECT sites are all blocked |
+| Windows firewall | The kill switch's main rule blocks a normal user and lets SYSTEM (the proxy core) through, on a real Windows runner |
+| macOS pf | The generated rules load in `pfctl`; the script runs on macOS's bash 3.2 |
+| Configs | Every preset loads in mihomo; the override script gives the same config as the YAML; the files in `config/` match the generator |
+| Web generator | It produces the same files as the command line, also under Pyodide (the browser's Python) |
+
 ## Good to know
 
 - **Losing connectivity is by design.** With the kill switch on, nothing reaches the internet unless the proxy is running. Run `down` when you need a direct connection.
@@ -215,8 +230,9 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 - [x] mihomo JS (FlClash) and Shadowrocket output
 - [x] Browser leak checker that works on iPhone
 - [x] Per-OS guides with `detect` / `doctor` / `pause`
+- [x] End-to-end leak regression with a real mihomo core in CI
+- [x] Config generator in the browser
 - [ ] Stash and sing-box output
-- [ ] End-to-end leak regression with a real mihomo core in CI
 - [ ] OpenWrt gateway mode
 
 ## Contributing

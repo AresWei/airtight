@@ -11,9 +11,11 @@
 
 ## 1. 导入配置
 
-在 [`config/zh-CN/shadowrocket/`](../../config/shadowrocket/) 中选择拓扑，复制该文件在 GitHub 上的 **Raw** 地址：
+在 [`config/zh-CN/shadowrocket/`](../../config/zh-CN/shadowrocket/) 中选择拓扑，复制该文件在 GitHub 上的 **Raw** 地址：
 
 > **配置** 页 → 右上角 ＋ → 粘贴地址 → 下载 → 点击该配置 → **使用配置**。出现 ✓ 表示正在使用。
+
+也可以用[网页配置生成器](https://areswei.github.io/airtight/generate/?lang=zh)：选 Shadowrocket，在 iPhone 上点「下载」，在「文件」App 里打开并分享到 Shadowrocket，再到「配置」页点它 →「使用配置」。生成器会列出你这套配置需要在 App 内完成的步骤。
 
 也可以用自己的 profile 生成：
 

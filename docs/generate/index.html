@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Airtight config generator</title>
+<style>
+  :root {
+    --chamber: #E6ECF0;      /* background: the leak checker's pressure-chamber grey-blue */
+    --plate:   #F5F8FA;      /* panels */
+    --ink:     #13283B;      /* text: deep navy */
+    --muted:   #5C7080;
+    --seam:    #C9D4DC;      /* dividers */
+    --sealed:  #0E7A6B;      /* through the proxy */
+    --direct:  #B7791F;      /* direct, made by the core (same amber dashes as the docs' diagrams) */
+    --leak:    #D23F2A;
+    --focus:   #2B63D9;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--chamber); color: var(--ink);
+    font: 16px/1.6 -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(40px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  a { color: var(--focus); }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; color: var(--muted); }
+  .top b { color: var(--ink); font-weight: 600; letter-spacing: .01em; }
+  .top nav { display: flex; gap: 16px; white-space: nowrap; }
+  .top nav a { text-decoration: none; }
+  h1 { font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; margin: 20px 0 8px; }
+  .lede { color: var(--muted); margin: 0 0 24px; font-size: 15px; max-width: 34em; }
+
+  /* -- Route map: the page's one visual focus. It redraws as the answers change. -- */
+  .map { background: var(--plate); border-radius: 16px; padding: 8px 18px 14px; margin-bottom: 28px; }
+  .route { padding: 12px 0 10px; border-top: 1px solid var(--seam); }
+  .route:first-child { border-top: 0; }
+  .route h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  .path { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .path::before {               /* the line the stops sit on */
+    content: ""; position: absolute; left: 12px; right: 12px; top: 50%;
+    border-top: 2px solid var(--sealed); transform: translateY(-1px);
+  }
+  .path.direct::before { border-top: 2px dashed var(--direct); }
+  .stop {
+    position: relative; font-size: 13px; line-height: 1.3; padding: 5px 10px; border-radius: 999px;
+    background: #fff; border: 1.5px solid var(--sealed); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    min-width: 0; max-width: 46%;
+  }
+  .path.direct .stop { border-color: var(--direct); }
+  .stop.end { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .stop.you { background: var(--plate); }
+  .stop code { font: 12px var(--mono); }
+  .seen { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  .seen strong { color: var(--ink); font-weight: 600; }
+  .map .foot { font-size: 13px; color: var(--muted); margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--seam); }
+
+  /* -- Questions -- */
+  form { display: grid; gap: 14px; }
+  fieldset { border: 0; margin: 0; padding: 18px; background: var(--plate); border-radius: 16px; display: grid; gap: 12px; min-width: 0; }
+  legend { float: left; width: 100%; padding: 0; font-size: 17px; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+  legend .n { font: 600 13px var(--mono); color: var(--muted); }
+  legend + * { clear: both; }
+  .hint { font-size: 13px; color: var(--muted); margin: -4px 0 0; }
+  label.field { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
+  input[type=text], input[type=number], input[type=password], input[type=url], select {
+    font: 16px var(--mono); color: var(--ink); background: #fff; border: 1px solid var(--seam);
+    border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0;
+  }
+  select { font-family: inherit; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .grid-sp { display: grid; grid-template-columns: 1fr 110px; gap: 12px; }
+  .choice { display: grid; gap: 8px; }
+  .choice label { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; cursor: pointer; }
+  .choice input { margin: 4px 0 0; accent-color: var(--ink); flex: none; }
+  .choice small { display: block; color: var(--muted); font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    font: 14px/1 inherit; font-family: inherit; color: var(--ink); background: #fff;
+    border: 1px solid var(--seam); border-radius: 999px; padding: 8px 12px; cursor: pointer;
+  }
+  .chip[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .switch { display: flex; gap: 10px; align-items: center; font-size: 15px; cursor: pointer; }
+  .switch input { width: 18px; height: 18px; accent-color: var(--ink); }
+  .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+  .seg label { position: relative; }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg span {
+    display: block; text-align: center; font-size: 14px; padding: 10px 8px; border-radius: 10px;
+    background: #fff; border: 1px solid var(--seam);
+  }
+  .seg small { display: block; font-size: 12px; color: var(--muted); }
+  .seg input:checked + span { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .seg input:checked + span small { color: #C9D4DC; }
+  .seg input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* -- Result -- */
+  .out { margin-top: 28px; background: var(--plate); border-radius: 16px; padding: 18px; }
+  .out .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+  .file { font: 600 15px var(--mono); }
+  .file small { display: block; font: 13px/1.4 inherit; font-family: -apple-system, sans-serif; color: var(--muted); font-weight: 400; }
+  .actions { display: flex; gap: 8px; }
+  button.primary, button.secondary {
+    font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer; border: 0;
+  }
+  button.primary { color: #fff; background: var(--ink); }
+  button.secondary { color: var(--ink); background: #fff; border: 1px solid var(--seam); }
+  button:disabled { opacity: .5; cursor: progress; }
+  .out h3 { font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
+  .out ol, .out ul { margin: 0; padding-left: 1.3em; font-size: 14px; }
+  .out li { margin: 4px 0; }
+  .out ul.warn li::marker { color: var(--direct); }
+  .error { color: var(--leak); font-size: 14px; margin: 12px 0 0; }
+  details { margin-top: 18px; }
+  summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+  pre {
+    margin: 10px 0 0; padding: 14px; background: #fff; border: 1px solid var(--seam); border-radius: 10px;
+    font: 12px/1.55 var(--mono); max-height: 420px; overflow: auto; white-space: pre;
+  }
+  .status { font-size: 14px; color: var(--muted); margin: 0; display: flex; gap: 10px; align-items: center; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seam); flex: none; }
+  .status.busy .dot { background: var(--direct); animation: pulse 1.2s ease-in-out infinite; }
+  .status.bad .dot { background: var(--leak); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .fine { font-size: 13px; color: var(--muted); margin: 20px 4px 0; }
+  .fine a { color: inherit; }
+  @media (max-width: 420px) {
+    h1 { font-size: 26px; }
+    .grid2 { grid-template-columns: 1fr; }
+    .stop { font-size: 12px; padding: 4px 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .status.busy .dot { animation: none; } }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.js"
+        integrity="sha384-0Tw0jFeRF+UzB1HbzjzDi5ZNMyMclQPHmYkEquv9V+lAj/rZBHxu1c35Uq28kDPo"
+        crossorigin="anonymous" defer></script>
+</head>
+<body>
+<main>
+  <div class="top">
+    <b>Airtight</b>
+    <nav><a id="nav-check" href="../check/"></a><a href="https://github.com/AresWei/airtight">GitHub</a><a id="lang-switch" href="#"></a></nav>
+  </div>
+  <h1 data-t="title"></h1>
+  <p class="lede" data-t="lede"></p>
+
+  <section class="map" id="map" aria-live="polite" aria-labelledby="map-title">
+    <h2 id="map-title" class="sr" hidden data-t="mapTitle"></h2>
+    <div id="routes"></div>
+    <p class="foot" id="map-foot"></p>
+  </section>
+
+  <form id="form" autocomplete="off">
+    <fieldset>
+      <legend><span class="n">1</span><span data-t="q1"></span></legend>
+      <label class="field"><span data-t="homeLabel"></span><select id="home"></select></label>
+      <div class="choice" role="radiogroup">
+        <label><input type="radio" name="direct" value="home" checked><span><span id="direct-home"></span><small id="direct-home-sub"></small></span></label>
+        <label><input type="radio" name="direct" value="none"><span><span data-t="directNone"></span><small id="direct-none-sub"></small></span></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend><span class="n">2</span><span data-t="q2"></span></legend>
+      <p class="hint" data-t="q2Hint"></p>
+      <div class="chips" id="exits"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend><span class="n">3</span><span data-t="q3"></span></legend>
+      <p class="hint" data-t="q3Hint"></p>
+      <label class="switch"><input type="checkbox" id="use-landing"><span data-t="useLanding"></span></label>
+      <div id="landing" hidden>
+        <div style="display:grid;gap:12px">
+          <div class="grid2">
+            <label class="field"><span data-t="ltype"></span>
+              <select id="l-type"><option value="socks5">SOCKS5</option><option value="http">HTTP</option><option value="ss">Shadowsocks</option></select></label>
+            <label class="field"><span data-t="lname"></span><input type="text" id="l-name" spellcheck="false"></label>
+          </div>
+          <div class="grid-sp">
+            <label class="field"><span data-t="lserver"></span><input type="text" id="l-server" inputmode="decimal" spellcheck="false" placeholder="203.0.113.50"></label>
+            <label class="field"><span data-t="lport"></span><input type="number" id="l-port" min="1" max="65535" value="1080"></label>
+          </div>
+          <div class="grid2" id="l-auth">
+            <label class="field"><span data-t="luser"></span><input type="text" id="l-user" spellcheck="false"></label>
+            <label class="field"><span data-t="lpass"></span><input type="password" id="l-pass" autocomplete="new-password"></label>
+          </div>
+          <div class="grid2" id="l-ss" hidden>
+            <label class="field"><span data-t="lcipher"></span>
+              <select id="l-cipher">
+                <option>2022-blake3-aes-128-gcm</option><option>2022-blake3-aes-256-gcm</option>
+                <option>2022-blake3-chacha20-poly1305</option><option>aes-128-gcm</option>
+                <option>aes-256-gcm</option><option>chacha20-ietf-poly1305</option>
+              </select></label>
+            <label class="field"><span data-t="lpass"></span><input type="password" id="l-sspass" autocomplete="new-password"></label>
+          </div>
+          <label class="switch"><input type="checkbox" id="l-udp"><span data-t="ludp"></span></label>
+          <div class="field" style="display:grid;gap:8px"><span class="hint" style="margin:0" data-t="viaLanding"></span><div class="chips" id="services"></div></div>
+          <div class="choice" role="radiogroup">
+            <span class="hint" style="margin:0" data-t="restLabel"></span>
+            <label><input type="radio" name="rest" value="front" checked><span data-t="restFront"></span></label>
+            <label><input type="radio" name="rest" value="landing"><span data-t="restLanding"></span></label>
+          </div>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend><span class="n">4</span><span data-t="q4"></span></legend>
+      <div class="seg" id="apps"></div>
+      <div class="choice" id="form-choice" role="radiogroup">
+        <label><input type="radio" name="kind" value="script" checked><span><span data-t="kindScript"></span><small data-t="kindScriptSub"></small></span></label>
+        <label><input type="radio" name="kind" value="yaml"><span><span data-t="kindYaml"></span><small data-t="kindYamlSub"></small></span></label>
+      </div>
+      <div class="choice" id="sr-dns" role="radiogroup" hidden>
+        <span class="hint" style="margin:0" data-t="dnsLabel"></span>
+        <label><input type="radio" name="srdns" value="strict" checked><span><span data-t="dnsStrict"></span><small data-t="dnsStrictSub"></small></span></label>
+        <label><input type="radio" name="srdns" value="balanced"><span><span data-t="dnsBalanced"></span><small data-t="dnsBalancedSub"></small></span></label>
+      </div>
+      <label class="field" id="sub-field" hidden><span data-t="subLabel"></span>
+        <input type="url" id="sub" spellcheck="false" placeholder="https://…"></label>
+    </fieldset>
+  </form>
+
+  <section class="out" id="out" aria-live="polite">
+    <p class="status busy" id="status"><span class="dot"></span><span id="status-text"></span></p>
+    <div id="result" hidden>
+      <div class="head">
+        <div class="file"><span id="filename"></span><small id="file-sub"></small></div>
+        <div class="actions"><button type="button" class="secondary" id="copy"></button><button type="button" class="primary" id="download"></button></div>
+      </div>
+      <h3 data-t="next"></h3>
+      <ol id="steps"></ol>
+      <div id="warn-box" hidden><h3 data-t="warnings"></h3><ul class="warn" id="warnings"></ul></div>
+      <details><summary data-t="showFile"></summary><pre id="code"></pre></details>
+    </div>
+    <p class="error" id="error" hidden></p>
+  </section>
+
+  <p class="fine" id="fine"></p>
+</main>
+
+<script>
+(() => {
+  const PYODIDE = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const GEN = local ? "../../tools/airtight_gen.py"
+                    : "https://raw.githubusercontent.com/AresWei/airtight/main/tools/airtight_gen.py";
+
+  // [English, Chinese, English inside a sentence]
+  const COUNTRIES = {
+    CN: ["China", "中国"], US: ["United States", "美国", "the US"], UK: ["United Kingdom", "英国", "the UK"],
+    CA: ["Canada", "加拿大"], AU: ["Australia", "澳大利亚"], DE: ["Germany", "德国"], FR: ["France", "法国"],
+    JP: ["Japan", "日本"], KR: ["South Korea", "韩国"], SG: ["Singapore", "新加坡"], HK: ["Hong Kong", "香港"],
+    TW: ["Taiwan", "台湾"],
+  };
+  const inSentence = (c) => (lang === "en" && COUNTRIES[c][2]) || COUNTRIES[c][zi];
+  const EXITS = ["HK", "TW", "JP", "SG", "KR", "US", "UK", "DE", "FR", "CA", "AU"];
+  const SERVICES = { ai: ["AI", "AI 服务"], payment: ["Payments", "支付"], crypto: ["Crypto", "加密货币"],
+    social: ["Social", "社交"], streaming: ["Streaming", "流媒体"], dev: ["GitHub", "GitHub"], google: ["Google", "Google"] };
+  const APPS = {
+    shadowrocket: { name: "Shadowrocket", sub: ["iPhone · iPad · Mac", "iPhone · iPad · Mac"] },
+    flclash:      { name: "FlClash",      sub: ["Windows · Mac · Android", "Windows · Mac · 安卓"] },
+    verge:        { name: "Clash Verge Rev", sub: ["Windows · Mac · Linux", "Windows · Mac · Linux"] },
+    party:        { name: "Clash Party",  sub: ["Windows · Mac · Linux", "Windows · Mac · Linux"] },
+    mihomo:       { name: "mihomo",       sub: ["Other mihomo clients", "其他 mihomo 客户端"] },
+  };
+
+  const TEXT = {
+    en: {
+      title: "Make a leak-proof config",
+      lede: "Four questions, one config for your app. It is made in this browser: your subscription link and landing password never leave this page.",
+      check: "Leak check", switchTo: "中文",
+      q1: "Where are you?", homeLabel: "Country or region you are in",
+      directHome: (c) => `Sites in ${c} open directly`, directHomeSub: "Fast, and they see your own address, like a local visitor.",
+      directNone: "Everything goes through the proxy",
+      directNoneSub: (c) => `Sites in ${c} see the proxy too, not where you are.`,
+      q2: "Which country should sites see?", q2Hint: "Picks your provider's nodes by flag, country or city in the node name. Leave it on Any to use the fastest node.",
+      any: "Any",
+      q3: "Your own landing node", q3Hint: "Optional. A residential IP or your own server that a few services always see, whichever provider node is in front.",
+      useLanding: "I have a landing node", ltype: "Type", lname: "Name in the app", lserver: "Server IP", lport: "Port",
+      luser: "Username", lpass: "Password", lcipher: "Cipher", ludp: "This landing carries UDP",
+      viaLanding: "Through the landing", restLabel: "Everything else",
+      restFront: "Through the provider (saves landing bandwidth)", restLanding: "Through the landing too",
+      q4: "Which app?",
+      kindScript: "Override script", kindScriptSub: "Recommended. Your subscription keeps updating; Airtight takes over DNS, TUN, groups and rules.",
+      kindYaml: "Full config file", kindYamlSub: "One YAML file that downloads your subscription itself.",
+      subLabel: "Subscription link (stays in this browser)",
+      needSub: "Add your subscription link above: without it this file has no provider nodes and every site is refused.",
+      dnsLabel: "DNS",
+      dnsStrict: "Strict", dnsStrictSub: "Every lookup goes to overseas DNS through the proxy. No provider in China sees what you look up; Chinese sites may open a little slower.",
+      dnsBalanced: "Balanced", dnsBalancedSub: "Chinese sites look up through Chinese DNS and open faster, but that DNS provider sees those lookups.",
+      landingName: "🏠 Landing",
+      you: "You", site: "Site", provider: "Provider", landing: "Landing", fastest: "fastest",
+      rowHome: (c) => `Sites in ${c}`, rowRest: "Everything else", rowLanding: (s) => s,
+      seen: "They see", seenYou: "your own address", seenProvider: (x) => x ? `a provider node in ${x}` : "a provider node",
+      seenLanding: (ip) => ip ? `your landing, ${ip}` : "your landing",
+      footDesktop: "If the app stops, nothing gets out: run the kill switch for your system.",
+      footIos: "iOS has no kill switch: turn on On Demand in Shadowrocket.",
+      next: "Next", warnings: "Check these", showFile: "Show the file",
+      download: "Download", copy: "Copy", copied: "Copied",
+      loading: "Loading the generator (about 6 MB, once)…", ready: "Ready. The file updates as you answer.",
+      failed: "The generator could not load. Check your connection and reload the page.",
+      fileSub: { shadowrocket: "Shadowrocket config", script: "mihomo override script", yaml: "mihomo config" },
+      steps: {
+        shadowrocket: ["On your iPhone, tap Download, open the file in Files and share it to Shadowrocket.",
+                       "In Shadowrocket's Config tab, tap the new config → Use Config."],
+        flclash: ["Tools → Advanced configuration → Script → add, and paste this file.",
+                  "Profiles → right-click your subscription (long-press on a phone) → Extend → Script → Extend script → choose it.",
+                  "Leave Advanced configuration → DNS → Override empty, or it replaces Airtight's DNS."],
+        verge: ["Profiles → Global Extend Script → Edit File, paste this file and save.", "Turn on TUN mode (Service Mode on Windows)."],
+        party: ["Override → New → paste this file as a JavaScript override, and set it to global.", "Turn on TUN."],
+        yaml: ["Import the file as a local profile and select it.", "Turn on TUN mode."],
+      },
+      checkStep: (u) => `Then open the <a href="${u}">leak check</a> on that device.`,
+      killStep: (u) => `On a computer, add the <a href="${u}">kill switch</a> so nothing leaves if the app stops.`,
+      fine: (u) => `Runs <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>, the same generator as the command line, in your browser with Pyodide (from jsDelivr). <a href="#" id="save-profile">Save your answers as a profile</a> to regenerate later.`,
+      mapTitle: "Where each kind of site goes",
+    },
+    zh: {
+      title: "生成防泄漏配置",
+      lede: "回答四个问题，得到一份适合你的 App 的配置。全部在这个浏览器里生成：订阅链接和落地密码不会离开本页。",
+      check: "泄漏检测", switchTo: "English",
+      q1: "你在哪里？", homeLabel: "你所在的国家或地区",
+      directHome: (c) => `${c}网站直接打开`, directHomeSub: "速度快，网站看到的是你自己的地址，和本地用户一样。",
+      directNone: "全部走代理",
+      directNoneSub: (c) => `${c}网站看到的也是代理，而不是你所在的地方。`,
+      q2: "希望网站看到哪个国家？", q2Hint: "按节点名里的国旗、国家或城市挑选机场节点。保持「不限」则用最快的节点。",
+      any: "不限",
+      q3: "你自己的落地节点", q3Hint: "可选。住宅 IP 或自建服务器：无论前面用哪个机场节点，指定的服务看到的永远是它。",
+      useLanding: "我有落地节点", ltype: "类型", lname: "在 App 里的名字", lserver: "服务器 IP", lport: "端口",
+      luser: "用户名", lpass: "密码", lcipher: "加密方式", ludp: "这个落地支持 UDP",
+      viaLanding: "走落地的服务", restLabel: "其他流量",
+      restFront: "走机场（节省落地流量）", restLanding: "也走落地",
+      q4: "用哪个 App？",
+      kindScript: "覆写脚本", kindScriptSub: "推荐。订阅照常更新，Airtight 接管 DNS、TUN、代理组和规则。",
+      kindYaml: "完整配置文件", kindYamlSub: "一个 YAML 文件，自己下载你的订阅。",
+      subLabel: "订阅链接（只留在这个浏览器里）",
+      needSub: "请在上面填写订阅链接：没有它，这个文件里没有机场节点，所有网站都会被拒绝。",
+      dnsLabel: "DNS",
+      dnsStrict: "严格", dnsStrictSub: "所有查询经代理发往海外 DNS，国内服务商看不到你查了什么；国内网站可能稍慢。",
+      dnsBalanced: "平衡", dnsBalancedSub: "国内网站用国内 DNS 查询，打开更快，但该 DNS 服务商能看到这些查询。",
+      landingName: "🏠 落地",
+      you: "你", site: "网站", provider: "机场", landing: "落地", fastest: "最快",
+      rowHome: (c) => `${c}网站`, rowRest: "其他网站", rowLanding: (s) => s,
+      seen: "网站看到", seenYou: "你自己的地址", seenProvider: (x) => x ? `${x}的机场节点` : "机场节点",
+      seenLanding: (ip) => ip ? `你的落地 ${ip}` : "你的落地",
+      footDesktop: "App 停止时什么都出不去：请为你的系统开启 kill switch。",
+      footIos: "iOS 没有 kill switch：请在 Shadowrocket 里开启「按需求连接」。",
+      next: "接下来", warnings: "请留意", showFile: "查看文件内容",
+      download: "下载", copy: "复制", copied: "已复制",
+      loading: "正在加载生成器（约 6 MB，只需一次）…", ready: "已就绪。回答问题时文件会同步更新。",
+      failed: "生成器加载失败。请检查网络后刷新页面。",
+      fileSub: { shadowrocket: "Shadowrocket 配置", script: "mihomo 覆写脚本", yaml: "mihomo 配置" },
+      steps: {
+        shadowrocket: ["在 iPhone 上点「下载」，在「文件」App 里打开它，分享到 Shadowrocket。",
+                       "在 Shadowrocket 的「配置」页点新配置 →「使用配置」。"],
+        flclash: ["工具 → 进阶配置 → 脚本 → 添加，粘贴这个文件。",
+                  "配置 → 右键订阅（手机上长按）→ 扩展 → 脚本 → 扩展脚本 → 选择它。",
+                  "「进阶配置 → DNS」的覆写保持为空，否则会替换 Airtight 的 DNS。"],
+        verge: ["订阅 → 全局扩展脚本 → 编辑文件，粘贴这个文件并保存。", "开启 TUN 模式（Windows 需安装服务模式）。"],
+        party: ["覆写 → 新建 → 以 JavaScript 覆写粘贴这个文件，并设为全局。", "开启 TUN。"],
+        yaml: ["把文件作为本地配置导入并选中。", "开启 TUN 模式。"],
+      },
+      checkStep: (u) => `然后在这台设备上打开<a href="${u}">泄漏检测</a>。`,
+      killStep: (u) => `电脑上再加上 <a href="${u}">kill switch</a>，App 停止时什么都出不去。`,
+      fine: (u) => `在你的浏览器里用 Pyodide（来自 jsDelivr）运行 <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>，与命令行是同一个生成器。<a href="#" id="save-profile">把答案保存为 profile</a>，以后可以重新生成。`,
+      mapTitle: "每类网站的去向",
+    },
+  };
+
+  const q = new URLSearchParams(location.search);
+  const lang = q.get("lang") === "zh" ? "zh" : "en";
+  const L = TEXT[lang], zi = lang === "zh" ? 1 : 0;
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = lang === "zh" ? "Airtight 配置生成器" : "Airtight config generator";
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = L[el.dataset.t]; });
+  const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
+  $("#lang-switch").href = sw.pathname + sw.search; $("#lang-switch").textContent = L.switchTo;
+  const checkUrl = "../check/" + (lang === "zh" ? "?lang=zh" : "");
+  $("#nav-check").href = checkUrl; $("#nav-check").textContent = L.check;
+  $("#fine").innerHTML = L.fine();
+  $("#download").textContent = L.download; $("#copy").textContent = L.copy;
+
+  // -- controls
+  for (const [code, names] of Object.entries(COUNTRIES)) $("#home").add(new Option(names[zi], code));
+  $("#home").value = q.get("home") && COUNTRIES[q.get("home")] ? q.get("home") : (lang === "zh" ? "CN" : "US");
+  const exits = new Set();
+  const chip = (label, pressed, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.textContent = label; b.setAttribute("aria-pressed", pressed);
+    b.addEventListener("click", onClick); return b;
+  };
+  const anyChip = chip(L.any, true, () => { exits.clear(); syncExits(); update(); });
+  $("#exits").append(anyChip);
+  const exitChips = EXITS.map((c) => {
+    const b = chip(COUNTRIES[c][zi], false, () => { exits.has(c) ? exits.delete(c) : exits.add(c); syncExits(); update(); });
+    b.dataset.code = c; $("#exits").append(b); return b;
+  });
+  function syncExits() {
+    anyChip.setAttribute("aria-pressed", exits.size === 0);
+    exitChips.forEach((b) => b.setAttribute("aria-pressed", exits.has(b.dataset.code)));
+  }
+  const viaLanding = new Set(["ai", "payment"]);
+  for (const [k, names] of Object.entries(SERVICES)) {
+    const b = chip(names[zi], viaLanding.has(k), () => {
+      viaLanding.has(k) ? viaLanding.delete(k) : viaLanding.add(k);
+      b.setAttribute("aria-pressed", viaLanding.has(k)); update();
+    });
+    $("#services").append(b);
+  }
+  for (const [k, a] of Object.entries(APPS)) {
+    const l = document.createElement("label");
+    l.innerHTML = `<input type="radio" name="app" value="${k}"${k === "shadowrocket" ? " checked" : ""}><span>${a.name}<small>${a.sub[zi]}</small></span>`;
+    $("#apps").append(l);
+  }
+  $("#l-name").value = L.landingName;
+  const val = (name) => document.querySelector(`input[name=${name}]:checked`).value;
+  $("#form").addEventListener("input", () => update());
+  $("#form").addEventListener("submit", (e) => e.preventDefault());
+
+  // -- the profile, the same shape as profiles/*.toml
+  function profile() {
+    const region = { home: $("#home").value, direct: val("direct") };
+    if (exits.size) region.exit = EXITS.filter((c) => exits.has(c));
+    const p = { lang, topology: "web generator", region, front: { source: "airport", strategy: "url-test" } };
+    const app = val("app");
+    if (app === "shadowrocket" && !$("#sr-dns").hidden && val("srdns") === "balanced") p.shadowrocket = { dns: "balanced" };
+    if (app !== "shadowrocket" && val("kind") === "yaml" && $("#sub").value.trim()) p.front.subscription = $("#sub").value.trim();
+    if ($("#use-landing").checked) {
+      const name = $("#l-name").value.trim() || L.landingName, type = $("#l-type").value;
+      const l = { name, type, server: $("#l-server").value.trim() || "203.0.113.50", port: Number($("#l-port").value) || 1080 };
+      if (type === "ss") { l.cipher = $("#l-cipher").value; l.password = $("#l-sspass").value || "CHANGE_ME"; }
+      else { if ($("#l-user").value) l.username = $("#l-user").value; if ($("#l-pass").value) l.password = $("#l-pass").value; }
+      l.udp = $("#l-udp").checked; l.via = "front";
+      p.landing = [l];
+      p.services = {};
+      for (const k of Object.keys(SERVICES)) if (viaLanding.has(k)) p.services[k] = name;
+      p.services.default = val("rest") === "landing" ? name : "front";
+      const probe = Object.keys(p.services).find((k) => k !== "default");
+      if (probe) p.check = { probe_via: probe };
+    } else {
+      p.services = { ai: "fixed", payment: "fixed", default: "fixed" };
+    }
+    return p;
+  }
+
+  // -- route map
+  function drawMap(p) {
+    const home = inSentence(p.region.home);
+    const exitName = (p.region.exit || []).map((c) => COUNTRIES[c][zi]).join(lang === "zh" ? "、" : " / ");
+    const prov = `${L.provider}${exitName ? " · " + exitName : ""}`;
+    const land = p.landing && p.landing[0];
+    const row = (title, stops, seen, direct) =>
+      `<div class="route"><h2>${esc(title)}</h2><div class="path${direct ? " direct" : ""}">` +
+      stops.map((s, i) => `<span class="stop${i === 0 ? " you" : ""}${i === stops.length - 1 ? " end" : ""}">${s}</span>`).join("") +
+      `</div><p class="seen">${L.seen}: <strong>${esc(seen)}</strong></p></div>`;
+    const rows = [];
+    if (p.region.direct === "home") rows.push(row(L.rowHome(home), [L.you, L.site], L.seenYou, true));
+    else rows.push(row(L.rowHome(home), [L.you, esc(prov), L.site], L.seenProvider(exitName)));
+    if (land) {
+      const svc = Object.keys(p.services).filter((k) => k !== "default").map((k) => SERVICES[k][zi]);
+      const landStop = `${L.landing} <code>${esc(land.server)}</code>`;
+      if (svc.length) rows.push(row(L.rowLanding(svc.join(lang === "zh" ? "、" : ", ")), [L.you, esc(prov), landStop, L.site], L.seenLanding(land.server)));
+      if (p.services.default === land.name) rows.push(row(L.rowRest, [L.you, esc(prov), landStop, L.site], L.seenLanding(land.server)));
+      else rows.push(row(L.rowRest, [L.you, esc(prov), L.site], L.seenProvider(exitName)));
+    } else {
+      rows.push(row(L.rowRest, [L.you, esc(prov), L.site], L.seenProvider(exitName)));
+    }
+    $("#routes").innerHTML = rows.join("");
+    $("#map-foot").textContent = val("app") === "shadowrocket" ? L.footIos : L.footDesktop;
+  }
+
+  // -- generation
+  let web = null, current = null, timer = 0;
+  const target = () => val("app") === "shadowrocket" ? "shadowrocket" : (val("kind") === "yaml" ? "mihomo" : "mihomo-js");
+  function update() {
+    const app = val("app"), yaml = val("kind") === "yaml";
+    const lt = $("#l-type").value;
+    $("#landing").hidden = !$("#use-landing").checked;
+    $("#l-ss").hidden = lt !== "ss"; $("#l-auth").hidden = lt === "ss";
+    $("#form-choice").hidden = app === "shadowrocket";
+    $("#sub-field").hidden = app === "shadowrocket" || !yaml;
+    const home = inSentence($("#home").value);
+    $("#sr-dns").hidden = !(app === "shadowrocket" && $("#home").value === "CN" && val("direct") === "home");
+    $("#direct-home").textContent = L.directHome(home);
+    $("#direct-home-sub").textContent = L.directHomeSub;
+    $("#direct-none-sub").textContent = L.directNoneSub(home);
+    const p = profile();
+    drawMap(p);
+    clearTimeout(timer);
+    timer = setTimeout(() => generate(p), 120);
+  }
+  function generate(p) {
+    if (!web) return;
+    const t = target();
+    const r = JSON.parse(web.run(JSON.stringify(p), t, lang));
+    $("#error").hidden = r.ok; $("#result").hidden = !r.ok;
+    if (!r.ok) { $("#error").textContent = r.error; current = null; return; }
+    const app = val("app");
+    const ext = { "shadowrocket": "conf", "mihomo-js": "js", "mihomo": "yaml" }[t];
+    current = { text: r.text, name: `airtight.${ext}`, profile: p };
+    $("#filename").textContent = current.name;
+    $("#file-sub").textContent = L.fileSub[t === "shadowrocket" ? "shadowrocket" : t === "mihomo-js" ? "script" : "yaml"];
+    const steps = (t === "mihomo" ? L.steps.yaml : L.steps[app] || L.steps.yaml).map(esc);
+    // The generator's notes are written for the command line: drop the step prefix and the profile hint
+    steps.push(...r.notes.filter((n) => !/\[shadowrocket\] dns/.test(n))
+                         .map((n) => esc(n.replace(/^(In the app, step \d+: |App 内操作 \d+：)/, ""))));
+    steps.push(L.checkStep(checkUrl));
+    if (app !== "shadowrocket") steps.push(L.killStep(`https://github.com/AresWei/airtight/blob/main/${lang === "zh" ? "README.zh-CN.md#2-启用-kill-switch" : "README.md#kill-switch"}`));
+    $("#steps").innerHTML = steps.map((s) => `<li>${s}</li>`).join("");
+    const warn = r.warnings.filter((w) => !/mihomo-js/.test(w)).map(esc);
+    if (t === "mihomo" && !p.front.subscription) warn.unshift(esc(L.needSub));
+    $("#warn-box").hidden = !warn.length;
+    $("#warnings").innerHTML = warn.map((w) => `<li>${w}</li>`).join("");
+    $("#code").textContent = r.text;
+  }
+  function save(text, name, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  $("#download").addEventListener("click", () => current && save(current.text, current.name, "text/plain;charset=utf-8"));
+  $("#copy").addEventListener("click", async () => {
+    if (!current) return;
+    try { await navigator.clipboard.writeText(current.text); $("#copy").textContent = L.copied; }
+    catch { $("#code").closest("details").open = true; }
+    setTimeout(() => { $("#copy").textContent = L.copy; }, 1500);
+  });
+  document.addEventListener("click", (e) => {
+    if (e.target.id !== "save-profile") return;
+    e.preventDefault();
+    if (web) save(web.to_toml(JSON.stringify(profile())), "airtight.toml", "text/plain;charset=utf-8");
+  });
+
+  function status(text, cls) { $("#status").className = "status " + (cls || ""); $("#status-text").textContent = text; }
+  async function boot() {
+    status(L.loading, "busy");
+    try {
+      const text = (u) => fetch(u, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(u); return r.text(); });
+      const [py, gen, glue] = await Promise.all([loadPyodide({ indexURL: PYODIDE }), text(GEN), text("airtight_web.py")]);
+      py.FS.writeFile("/home/pyodide/airtight_gen.py", gen);
+      py.FS.writeFile("/home/pyodide/airtight_web.py", glue);
+      web = py.pyimport("airtight_web");
+      status(L.ready);
+      update();
+    } catch (e) {
+      console.error(e); status(L.failed, "bad");
+    }
+  }
+  update();
+  if (window.loadPyodide) boot(); else window.addEventListener("load", boot);
+})();
+</script>
+</body>
+</html>

@@ -19,7 +19,7 @@ FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持
 
 ### 1. 生成你的配置
 
-直接使用预设，或者复制一份 profile，填入你的落地信息后生成：
+最省事的是用[网页配置生成器](https://areswei.github.io/airtight/generate/?lang=zh)：选 FlClash，直接复制或下载脚本。也可以直接使用预设，或者复制一份 profile，填入你的落地信息后生成：
 
 ```powershell
 python tools\airtight_gen.py profiles\chain.toml -t mihomo-js -o my-airtight.js

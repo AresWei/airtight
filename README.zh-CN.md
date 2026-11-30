@@ -111,6 +111,7 @@ direct_rules = ["DOMAIN-SUFFIX,example.cn"]   # 额外需要直连的网站
 [front]                     # 第一跳
 source = "airport"          # airport = 订阅里的全部节点；nodes = 只用 [[front.nodes]]
 strategy = "url-test"       # url-test / select / fallback
+# subscription = "https://…"  # 仅完整 YAML 需要：由配置自己下载订阅（覆写脚本沿用客户端里的订阅）
 
 [[landing]]                 # 落地（可多个）。除 name / via 外的字段原样写入 mihomo
 name = "🏠 落地-US"
@@ -177,7 +178,9 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 
 ### 1. 应用防泄漏配置
 
-按上文选好拓扑，把对应的 YAML 作为 Clash Verge Rev 的「全局扩展配置」，或作为 Clash Party / FlClash 的覆写导入。**必须开启 TUN 模式**，并关闭客户端自带的「DNS 覆写」（或保持与 Airtight 一致），详见各系统文档。
+最省事的方式：用[网页配置生成器](https://areswei.github.io/airtight/generate/?lang=zh)回答四个问题（你在哪里、希望网站看到哪个国家、有没有落地、用哪个 App），直接在浏览器里生成 Shadowrocket、FlClash、Clash Verge Rev、Clash Party 或 mihomo 的配置。订阅链接和落地密码都留在你的设备上。
+
+也可以手动选择：按上文选好拓扑，把对应的 YAML 作为 Clash Verge Rev 的「全局扩展配置」，或作为 Clash Party / FlClash 的覆写导入。**必须开启 TUN 模式**，并关闭客户端自带的「DNS 覆写」（或保持与 Airtight 一致），详见各系统文档。
 
 ### 2. 启用 kill switch
 
@@ -230,6 +233,18 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 [SKIP] webrtc  需浏览器检测：https://browserleaks.com/webrtc
 ```
 
+## 如何验证
+
+每次推送都会在 GitHub 的真实运行环境里跑这些检查（[`ci.yml`](.github/workflows/ci.yml)）：
+
+| 检查 | 证明了什么 |
+|---|---|
+| **Linux 端到端**（[`tests/e2e_linux.sh`](tests/e2e_linux.sh)） | 在两个网络命名空间里运行真实的 mihomo 内核、TUN 和 nftables。先证明泄漏途径确实存在，且没有 kill switch 时杀掉内核会泄漏；再开启 kill switch 验证：网站经中转访问，落地服务走「中转 → 落地」，直连网站能打开，绑定物理网卡的程序被拦截，任何程序（包括内核）都无法直连落地，内核被杀后 TCP、UDP 和直连网站全部断开 |
+| Windows 防火墙 | 在真实 Windows 环境中验证：kill switch 的主规则拦住普通用户，放行 SYSTEM（代理内核） |
+| macOS pf | 生成的规则能被 `pfctl` 加载；脚本能在 macOS 自带的 bash 3.2 上运行 |
+| 配置 | 每个预设都能被 mihomo 加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |
+| 网页生成器 | 与命令行生成的文件完全一致，并在 Pyodide（浏览器里的 Python）中实际运行 |
+
 ## 须知
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
@@ -248,7 +263,8 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 - [x] 生成器输出 mihomo JS（FlClash）与 Shadowrocket
 - [x] 网页检测页（iPhone 可用）
 - [ ] 生成器输出 Stash / sing-box
-- [ ] CI 中启动 mihomo 内核做端到端泄漏回归
+- [x] CI 中启动 mihomo 内核做端到端泄漏回归
+- [x] 网页配置生成器
 - [ ] 节点名识别正则 + 真实样本测试集
 - [x] 分系统方案与 detect / doctor / pause
 - [ ] OpenWrt 网关模式

@@ -84,7 +84,7 @@
 </head>
 <body>
 <main>
-  <div class="top"><h1 data-t="title"></h1><span class="lang"><a id="lang-switch" href="#"></a></span></div>
+  <div class="top"><h1 data-t="title"></h1><span class="lang"><a id="gen-link" href="../generate/"></a> · <a id="lang-switch" href="#"></a></span></div>
   <p class="lede" data-t="lede"></p>
 
   <div class="gauge" aria-live="polite">
@@ -125,7 +125,7 @@
       home_label: "Your real country", rounds_label: "Requests",
       run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
       fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
-      switchTo: "中文",
+      switchTo: "中文", gen: "Make a config",
       homes: { US: "United States", CN: "Mainland China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
       state: { pass: "Pass", fail: "Leak", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
       verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
@@ -173,7 +173,7 @@
       home_label: "你所在的国家或地区", rounds_label: "请求次数",
       run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
       fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
-      switchTo: "English",
+      switchTo: "English", gen: "生成配置",
       homes: { CN: "中国大陆", US: "美国", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
       state: { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" },
       verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
@@ -228,6 +228,7 @@
   document.querySelectorAll("[data-t]").forEach((el) => { el.innerHTML = T[el.dataset.t]; });
   const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
   $("#lang-switch").href = sw.toString(); $("#lang-switch").textContent = T.switchTo;
+  $("#gen-link").href = "../generate/" + (lang === "zh" ? "?lang=zh" : ""); $("#gen-link").textContent = T.gen;
   $("#home").innerHTML = Object.entries(T.homes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("#home").value = q.get("home") || (lang === "zh" ? "CN" : "US");
   $("#run").textContent = T.run;

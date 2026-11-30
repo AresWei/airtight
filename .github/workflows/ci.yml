@@ -45,6 +45,15 @@ jobs:
           pip install -q pyyaml
           python tests/test_js_equivalence.py
 
+      - name: web generator gives the same files as the command line
+        run: python tests/test_web_generator.py
+
+      - name: web generator under Pyodide (the browser's Python)
+        run: |
+          V=$(grep -o 'pyodide@[0-9.]*' docs/generate/index.html | head -1)
+          npm install --no-save --silent "$V"
+          node tests/test_web_pyodide.mjs
+
       - name: shadowrocket configs never route to DIRECT except LAN/CN
         run: |
           for f in config/shadowrocket/*.conf config/zh-CN/shadowrocket/*.conf; do

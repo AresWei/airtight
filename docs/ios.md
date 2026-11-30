@@ -15,6 +15,8 @@ Pick a topology in [`config/shadowrocket/`](../config/shadowrocket/) and copy th
 
 > **Config** tab → **+** in the top right → paste the URL → download → tap the config → **Use Config**. A ✓ marks the config in use.
 
+Or make one in the browser with the [config generator](https://areswei.github.io/airtight/generate/): pick Shadowrocket, tap **Download** on your iPhone, open the file in **Files** and share it to Shadowrocket, then tap it under **Config** → **Use Config**. The generator lists the in-app steps for your setup.
+
 Or generate one from your own profile:
 
 ```bash
