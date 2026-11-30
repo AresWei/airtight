@@ -107,14 +107,12 @@ jobs:
           done
       - name: kill switch end to end
         run: sudo env MIHOMO=./m GEODATA=/tmp/geo bash tests/e2e_linux.sh
-      - name: nothing from the test is left running
+      - name: the test leaves the host as it was
         if: always()
         run: |
-          ip netns list
           if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
-          echo clean
-          ip route; ip -br link
-          curl -sS -o /dev/null -w 'github api: %{http_code}\n' https://api.github.com
+          [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-'
+          curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
 
   windows:
     runs-on: windows-latest
