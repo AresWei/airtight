@@ -24,7 +24,7 @@
 set -euo pipefail
 
 TABLE="airtight"
-STATE_DIR="/etc/airtight"
+STATE_DIR="${AIRTIGHT_STATE_DIR:-/etc/airtight}"   # overridable for tests
 ARGS_FILE="$STATE_DIR/linux.args"
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 BOOT_CACHE="$STATE_DIR/boot.resolved"

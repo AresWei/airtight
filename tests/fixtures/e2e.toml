@@ -1,0 +1,41 @@
+# End-to-end test profile (tests/e2e_linux.sh). 11.0.0.0/8 stands in for the internet: it is not
+# private in GeoIP (documentation ranges are) and lives in throwaway network namespaces.
+#   11.0.0.10  relay node (socks5)        first hop: the kill switch allows it
+#   11.0.0.30  landing node (socks5, auth) reached only through the relay
+#   11.0.0.20  ordinary site                  through the relay
+#   11.0.0.21  site that only the landing can reach
+#   11.0.0.40  "local" site                   sent DIRECT by a direct rule
+topology = "e2e · relay → landing, one direct site"
+
+[region]
+home = "DE"
+direct_rules = ["IP-CIDR,11.0.0.40/32"]
+
+[front]
+source = "nodes"
+strategy = "select"
+
+[[front.nodes]]
+name = "relay"
+type = "socks5"
+server = "11.0.0.10"
+port = 1080
+udp = true
+
+[[landing]]
+name = "landing"
+type = "socks5"
+server = "11.0.0.30"
+port = 1080
+username = "e2e"
+password = "e2e"
+udp = false
+via = "front"
+
+[custom_services.secure]
+name = "secure"
+rules = ["IP-CIDR,11.0.0.21/32"]
+via = "landing"
+
+[services]
+default = "front"

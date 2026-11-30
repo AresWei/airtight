@@ -10,7 +10,7 @@ jobs:
         with: {python-version: "3.12"}
 
       - name: shellcheck
-        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh tools/regen.sh
+        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh tests/e2e_linux.sh tools/regen.sh
 
       - name: kill switch parsing (first hop vs landing)
         run: bash tests/test_parsing.sh
@@ -31,7 +31,7 @@ jobs:
 
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py tools/airtight_gen.py tools/make_diagrams.py
+          python -m py_compile check/airtight_check.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date (EN and ZH)
@@ -75,6 +75,28 @@ jobs:
           PY
             echo "== $f"; ./m -t -d /tmp/mh -f /tmp/mh/config.yaml
           done
+
+  e2e-linux:
+    # A real mihomo core, TUN and nftables in two network namespaces: proves that apps cannot
+    # leave around the TUN, landings are never reached directly, DIRECT sites still work, and
+    # nothing gets out once the core is killed (while without the kill switch it would leak).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+      - name: mihomo and geodata
+        run: |
+          V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
+          curl -fsSL --retry 5 --retry-all-errors -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
+          gunzip m.gz && chmod +x m
+          mkdir -p /tmp/geo
+          R=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
+          for f in geosite.dat:GeoSite.dat country.mmdb:Country.mmdb geoip.metadb:geoip.metadb; do
+            curl -fsSL --retry 5 --retry-all-errors -o "/tmp/geo/${f#*:}" "$R/${f%%:*}"
+          done
+      - name: kill switch end to end
+        run: sudo env MIHOMO=./m GEODATA=/tmp/geo bash tests/e2e_linux.sh
 
   windows:
     runs-on: windows-latest
