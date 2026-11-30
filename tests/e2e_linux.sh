@@ -42,9 +42,8 @@ trap cleanup EXIT
 # ------------------------------------------------------------------ the world
 ip netns add at-client
 ip netns add at-wan
-ip link add at-c0 type veth peer name at-w0
-ip link set at-c0 netns at-client
-ip link set at-w0 netns at-wan
+# created inside the namespaces, so the host never sees a new network card
+ip -n at-client link add at-c0 type veth peer name at-w0 netns at-wan
 in_c ip addr add "$CLIENT_IP/24" dev at-c0
 in_w ip addr add 198.51.100.1/24 dev at-w0
 for n in at-client at-wan; do
