@@ -90,6 +90,7 @@ jobs:
     # leave around the TUN, landings are never reached directly, DIRECT sites still work, and
     # nothing gets out once the core is killed (while without the kill switch it would leak).
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: tools
@@ -106,6 +107,12 @@ jobs:
           done
       - name: kill switch end to end
         run: sudo env MIHOMO=./m GEODATA=/tmp/geo bash tests/e2e_linux.sh
+      - name: nothing from the test is left running
+        if: always()
+        run: |
+          ip netns list
+          if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
+          echo clean
 
   windows:
     runs-on: windows-latest

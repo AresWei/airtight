@@ -28,6 +28,12 @@ cleanup() {
   set +e
   [[ -n $CORE_PID ]] && kill -9 "$CORE_PID" 2>/dev/null
   for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+  # Then everything still running inside the namespaces, so no root process outlives the test
+  local n pid
+  for n in at-client at-wan; do
+    for pid in $(ip netns pids "$n" 2>/dev/null); do kill -9 "$pid" 2>/dev/null; done
+  done
+  sleep 0.3
   ip netns del at-client 2>/dev/null; ip netns del at-wan 2>/dev/null
   rm -rf "$W"
 }
