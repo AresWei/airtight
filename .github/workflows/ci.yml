@@ -113,6 +113,8 @@ jobs:
           ip netns list
           if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
           echo clean
+          ps -eo pid,ppid,user,stat,etime,args --forest | grep -v '\[' | tail -40
+          sudo grep -l RUNNER_TRACKING_ID /proc/[0-9]*/environ 2>/dev/null | head -20 | while read -r f; do p=${f#/proc/}; p=${p%/environ}; echo "tracked: $(ps -o pid,user,stat,args -p "$p" | tail -1)"; done
 
   windows:
     runs-on: windows-latest
