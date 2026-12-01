@@ -9,6 +9,14 @@ on:
     paths: ["app/**", "docs/generate/**", "docs/audit/**", "docs/check/**", "tools/airtight_gen.py",
             "check/airtight_audit.py", ".github/workflows/app.yml"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Publish a release with this tag, created at this commit (for example v0.5.0-beta.1). Empty: build only"
+        default: ""
+
+env:
+  # the version tag being released: a pushed tag, or the one typed when starting the run by hand
+  TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 
 permissions:
   contents: read
@@ -40,9 +48,9 @@ jobs:
         working-directory: app
         run: npm ci
       - name: the tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.TAG != ''
         shell: bash
-        run: test "v$(node -p "require('./app/src-tauri/tauri.conf.json').version")" = "${GITHUB_REF_NAME%%-*}"
+        run: test "v$(node -p "require('./app/src-tauri/tauri.conf.json').version")" = "${TAG%%-*}"
       - name: tests
         working-directory: app
         shell: bash
@@ -65,7 +73,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -87,19 +95,19 @@ jobs:
         with: {subject-path: "dist/*"}
       - name: release notes from CHANGELOG.md
         run: |
-          V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"
+          V="${TAG#v}"; V="${V%%-*}"
           awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md
           printf '\n---\nVerify a download: `gh attestation verify <file> -R %s`, or compare it with `SHA256SUMS`.\n' "$GITHUB_REPOSITORY" >> notes.md
       - name: publish
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
-          PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md $PRE
+          PRE=""; case "$TAG" in *-*) PRE="--prerelease";; esac
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md $PRE
 
   # The one-line installers, run for real against the release that was just published
   verify-install:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
     needs: release
     strategy:
       fail-fast: false
@@ -112,14 +120,14 @@ jobs:
       - name: install.sh
         if: runner.os != 'Windows'
         run: |
-          bash app/install.sh "$GITHUB_REF_NAME"
+          bash app/install.sh "$TAG"
           if [ "$RUNNER_OS" = macOS ]; then test -d /Applications/Airtight.app || test -d "$HOME/Applications/Airtight.app"
           else test -x "$HOME/.local/bin/airtight-app"; fi
       - name: install.ps1 (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          & .\app\install.ps1 -Version $env:GITHUB_REF_NAME
+          & .\app\install.ps1 -Version $env:TAG
           $exe = Get-ChildItem "$env:LOCALAPPDATA\Airtight" -Filter *.exe -Recurse | Select-Object -First 1
           if (-not $exe) { throw "Airtight was not installed" }
           Write-Host "installed: $($exe.FullName)"
