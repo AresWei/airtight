@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Airtight",
+  "version": "0.5.0",
+  "identifier": "io.github.areswei.airtight",
+  "build": {
+    "frontendDist": "../ui-dist",
+    "beforeBuildCommand": "node build-ui.mjs"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "label": "main", "title": "Airtight", "width": 760, "height": 920, "minWidth": 380, "minHeight": 560 }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "shortDescription": "Leak-proof configs for mihomo / Clash and Shadowrocket",
+    "category": "Utility"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "airtight-app",
+  "private": true,
+  "version": "0.5.0",
+  "type": "module",
+  "scripts": {
+    "ui": "node build-ui.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
+    "js-yaml": "5.5.0",
+    "pyodide": "314.0.8",
+    "qrcode-generator": "^1.4.4"
+  }
+}

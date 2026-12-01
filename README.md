@@ -28,6 +28,8 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
+Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer.
+
 Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks, each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`.
 
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
@@ -249,6 +251,7 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 - [x] End-to-end leak regression with a real mihomo core in CI
 - [x] Config generator in the browser
 - [x] Config audit for any mihomo / Clash or Shadowrocket config
+- [x] Desktop app with one-click import
 - [ ] Stash and sing-box output
 - [ ] OpenWrt gateway mode
 

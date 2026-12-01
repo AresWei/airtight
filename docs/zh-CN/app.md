@@ -1,0 +1,53 @@
+# 桌面应用
+
+[English](../app.md)
+
+把三个工具放进一个窗口：生成配置、体检配置、检测泄漏。可以离线使用，还能做到网页做不到的事：把配置直接交给代理客户端。
+
+从[最新发布](https://github.com/AresWei/airtight/releases/latest)下载：
+
+| 系统 | 文件 |
+|---|---|
+| Windows | `Airtight_…_x64-setup.exe` |
+| macOS（Intel 和 Apple 芯片通用） | `Airtight_…_universal.dmg` |
+| Linux | `.AppImage`、`.deb` 或 `.rpm` |
+
+应用目前还没有代码签名，首次启动时系统会提示：
+
+- **Windows**：出现「Windows 已保护你的电脑」→ 点**更多信息** → **仍要运行**。
+- **macOS**：先打开一次，然后到**系统设置 → 隐私与安全性**，点**仍要打开**。
+
+可以验证下载的文件确实由本仓库的 CI 从对应标签的源码构建：
+
+```bash
+gh attestation verify Airtight_0.5.0_x64-setup.exe -R AresWei/airtight
+```
+
+也可以与发布页里的 `SHA256SUMS` 比对。
+
+## 一键导入
+
+回答四个问题，选好客户端，点**导入**。
+
+| 客户端 | 会发生什么 |
+|---|---|
+| FlClash、Clash Verge Rev、Clash Party | 客户端打开并提示添加配置「Airtight」。选中它，开启 TUN |
+| 其他 mihomo 客户端 | 得到一个本机地址，作为配置添加即可 |
+| Shadowrocket（iPhone） | 显示二维码。用 iPhone 相机扫描，在 Shadowrocket 中打开 |
+
+配置是怎么传过去的：
+
+- **给本机的代理客户端**：客户端从 `127.0.0.1` 获取，地址以一段随机密钥开头。除此之外没有任何服务器。订阅链接和落地密码会写进配置，只留在这台电脑上。
+- **给 iPhone**：手机通过 Wi-Fi 从这台电脑获取，每次都是新地址，五分钟后失效。文件在局域网内是明文传输的，所以在公共或多人共用的 Wi-Fi 下，请改为下载文件后用隔空投送发送。
+
+一键导入用的是完整配置文件，它会自己下载订阅，所以需要填写订阅链接。客户端之后会从同一个本机地址更新配置；更新时请保持 Airtight 打开，或者修改答案后重新导入。
+
+## 自己构建
+
+```bash
+cd app
+npm ci
+npx tauri build        # 需要 Rust；Linux 上还需要 libwebkit2gtk-4.1-dev 和 libgtk-3-dev
+```
+
+页面来自 `docs/`，与网站是同一份文件。`app/build-ui.mjs` 负责复制它们，并把 Pyodide 和 Python 源码打包进应用，所以不会从 CDN 加载任何内容。

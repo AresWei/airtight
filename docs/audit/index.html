@@ -138,9 +138,10 @@
 
 <script>
 (() => {
-  const PYODIDE = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
+  const APP = window.AIRTIGHT_APP || null;   // set by the desktop app, which ships everything locally
+  const PYODIDE = APP ? APP.pyodide : "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-  const SRC = local ? "../../check/airtight_audit.py"
+  const SRC = APP ? APP.src + "airtight_audit.py" : local ? "../../check/airtight_audit.py"
                     : "https://raw.githubusercontent.com/AresWei/airtight/main/check/airtight_audit.py";
   const HOMES = {
     "": ["Not set", "不指定"], CN: ["Mainland China", "中国大陆"], US: ["United States", "美国"], UK: ["United Kingdom", "英国"],

@@ -234,6 +234,7 @@
         <div class="file"><span id="filename"></span><small id="file-sub"></small></div>
         <div class="actions"><button type="button" class="secondary" id="copy"></button><button type="button" class="primary" id="download"></button></div>
       </div>
+      <div id="app-actions" hidden></div>
       <h3 data-t="next"></h3>
       <ol id="steps"></ol>
       <div id="warn-box" hidden><h3 data-t="warnings"></h3><ul class="warn" id="warnings"></ul></div>
@@ -247,9 +248,10 @@
 
 <script>
 (() => {
-  const PYODIDE = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
+  const APP = window.AIRTIGHT_APP || null;   // set by the desktop app, which ships everything locally
+  const PYODIDE = APP ? APP.pyodide : "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   const local = ["localhost", "127.0.0.1"].includes(location.hostname);
-  const GEN = local ? "../../tools/airtight_gen.py"
+  const GEN = APP ? APP.src + "airtight_gen.py" : local ? "../../tools/airtight_gen.py"
                     : "https://raw.githubusercontent.com/AresWei/airtight/main/tools/airtight_gen.py";
 
   // [English, Chinese, English inside a sentence]
@@ -504,7 +506,7 @@
     const t = target();
     const r = JSON.parse(web.run(JSON.stringify(p), t, lang));
     $("#error").hidden = r.ok; $("#result").hidden = !r.ok;
-    if (!r.ok) { $("#error").textContent = r.error; current = null; return; }
+    if (!r.ok) { $("#error").textContent = r.error; current = null; document.dispatchEvent(new CustomEvent("airtight:generated", { detail: null })); return; }
     const app = val("app");
     const ext = { "shadowrocket": "conf", "mihomo-js": "js", "mihomo": "yaml" }[t];
     current = { text: r.text, name: `airtight.${ext}`, profile: p };
@@ -528,6 +530,7 @@
     $("#warn-box").hidden = !warn.length;
     $("#warnings").innerHTML = warn.map((w) => `<li>${w}</li>`).join("");
     $("#code").textContent = r.text;
+    document.dispatchEvent(new CustomEvent("airtight:generated", { detail: { ...current, target: t, app, lang } }));
   }
   function save(text, name, type) {
     const a = document.createElement("a");

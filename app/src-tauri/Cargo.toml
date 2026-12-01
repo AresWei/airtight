@@ -1,0 +1,25 @@
+[package]
+name = "airtight"
+version = "0.5.0"
+description = "Airtight: leak-proof configs for mihomo / Clash and Shadowrocket"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "airtight_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+tiny_http = "0.12"
+getrandom = "0.2"
+open = "5"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

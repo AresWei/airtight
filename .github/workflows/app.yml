@@ -1,0 +1,98 @@
+name: app
+
+# Builds the desktop app for Windows, macOS and Linux. On a version tag it also publishes the release:
+# installers, the scripts, SHA256SUMS and a build provenance attestation for every file.
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["app/**", "docs/generate/**", "docs/audit/**", "docs/check/**", "tools/airtight_gen.py",
+            "check/airtight_audit.py", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, name: linux, args: ""}
+          - {os: windows-latest, name: windows, args: ""}
+          - {os: macos-latest, name: macos, args: "--target universal-apple-darwin"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - name: Linux libraries
+        if: matrix.name == 'linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: macOS Intel target
+        if: matrix.name == 'macos'
+        run: rustup target add x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with: {workspaces: app/src-tauri}
+      - name: install
+        working-directory: app
+        run: npm ci
+      - name: the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: test "v$(node -p "require('./app/src-tauri/tauri.conf.json').version")" = "${GITHUB_REF_NAME%%-*}"
+      - name: tests
+        working-directory: app
+        shell: bash
+        run: node build-ui.mjs && cd src-tauri && cargo test
+      - name: build
+        working-directory: app
+        run: npx tauri build ${{ matrix.args }}
+      - name: collect installers
+        shell: bash
+        run: |
+          mkdir out
+          find app/src-tauri/target -path '*/release/bundle/*' -type f \
+            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            -exec cp {} out/ \;
+          ls -la out && test -n "$(ls out)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airtight-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {path: dist, merge-multiple: true}
+      - name: scripts and checksums
+        run: |
+          cp killswitch/linux/airtight.sh dist/airtight-killswitch-linux.sh
+          cp killswitch/macos/airtight.sh dist/airtight-killswitch-macos.sh
+          cp killswitch/windows/airtight.ps1 dist/airtight-killswitch-windows.ps1
+          cp check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py dist/
+          cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with: {subject-path: "dist/*"}
+      - name: release notes from CHANGELOG.md
+        run: |
+          V="${GITHUB_REF_NAME#v}"; V="${V%%-*}"
+          awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          printf '\n---\nVerify a download: `gh attestation verify <file> -R %s`, or compare it with `SHA256SUMS`.\n' "$GITHUB_REPOSITORY" >> notes.md
+      - name: publish
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md $PRE
