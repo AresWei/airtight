@@ -239,7 +239,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 
 | 检查 | 证明了什么 |
 |---|---|
-| **Linux 端到端**（[`tests/e2e_linux.sh`](tests/e2e_linux.sh)） | 在两个网络命名空间里运行真实的 mihomo 内核、TUN 和 nftables。先证明泄漏途径确实存在，且没有 kill switch 时杀掉内核会泄漏；再开启 kill switch 验证：网站经中转访问，落地服务走「中转 → 落地」，直连网站能打开，绑定物理网卡的程序被拦截，任何程序（包括内核）都无法直连落地，内核被杀后 TCP、UDP 和直连网站全部断开 |
+| **Linux 端到端**（[`tests/e2e_linux.sh`](tests/e2e_linux.sh)） | 在两个网络命名空间里运行真实的 mihomo 内核、TUN 和 nftables，并放置会记录每个来访者的「运营商 DNS」、DoT 服务器和 STUN 服务器。先证明泄漏途径确实存在，且没有 kill switch 时杀掉内核会泄漏；再开启 kill switch 验证：网站经中转访问，域名在远端解析；运营商 DNS 收不到你的任何查询，直接发给它的也不行；DoT 连不到任何地方；STUN（WebRTC 用的就是它）看到的是中转而不是你；不支持 UDP 的落地，其 UDP 被拒绝而不是绕路发出；直连网站能打开；绑定物理网卡的程序被拦截；任何程序（包括内核）都无法直连落地。内核被杀后，TCP、UDP、DNS 和直连网站全部断开 |
 | Windows 防火墙 | 在真实 Windows 环境中验证：kill switch 的主规则拦住普通用户，放行 SYSTEM（代理内核） |
 | macOS pf | 生成的规则能被 `pfctl` 加载；脚本能在 macOS 自带的 bash 3.2 上运行 |
 | 配置 | 每个预设都能被 mihomo 加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |

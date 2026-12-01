@@ -111,7 +111,7 @@ jobs:
         if: always()
         run: |
           if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
-          [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-'
+          [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-' && [ ! -e /etc/netns/at-client ]
           curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
 
   windows:

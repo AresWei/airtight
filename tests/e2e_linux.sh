@@ -2,7 +2,9 @@
 # End-to-end test of the Linux kill switch with a real mihomo core, a real TUN and real nftables.
 #
 # Two network namespaces stand in for the world: "client" (this computer: the kill switch,
-# mihomo and the apps) and "wan" (the internet: a relay node, a landing node and test sites).
+# mihomo and the apps) and "wan" (the internet: a relay node, a landing node, test sites, the ISP's
+# DNS server, a DoT server and STUN servers that log every visitor). A leak is anything that reaches
+# them from the client's own address.
 # Nothing touches the host's own network. Needs root, iproute2, nftables, python3 and:
 #   MIHOMO=/path/to/mihomo  GEODATA=/dir/with/GeoSite.dat,Country.mmdb,geoip.metadb
 #
@@ -35,7 +37,7 @@ cleanup() {
   done
   sleep 0.3
   ip netns del at-client 2>/dev/null; ip netns del at-wan 2>/dev/null
-  rm -rf "$W"
+  rm -rf "$W" /etc/netns/at-client /etc/netns/at-wan; rmdir /etc/netns 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -53,7 +55,9 @@ done
 in_c ip link set at-c0 up
 in_w ip link set at-w0 up
 in_c ip route add default via 198.51.100.1
-for a in 10 20 21 30 40; do in_w ip addr add "11.0.0.$a/32" dev lo; done
+for a in 10 20 21 30 40 53; do in_w ip addr add "11.0.0.$a/32" dev lo; done
+# 11.0.0.53 is "your ISP's DNS", the resolver the system was given (ip netns exec reads these)
+for n in at-client at-wan; do mkdir -p "/etc/netns/$n"; echo "nameserver 11.0.0.53" > "/etc/netns/$n/resolv.conf"; done
 
 # Only the landing (running as nobody) may reach 11.0.0.21, so reaching it proves the chain.
 # Background jobs start with ip netns exec directly (not a function), so $! is the real process.
@@ -71,7 +75,8 @@ table inet wan {
 }
 NFT
 
-ip netns exec at-wan $NET serve & PIDS+=($!)
+WANLOG="$W/wan.log"
+ip netns exec at-wan $NET serve "$WANLOG" & PIDS+=($!)
 
 mkdir -p "$W/relay" "$W/landing" "$W/client"
 cat > "$W/relay/config.yaml" <<'YAML'
@@ -126,6 +131,18 @@ peer_is() {  # peer_is URL ip|not:ip  — the site saw this source address
 c_get()   { in_c $NET get "$@"; }
 c_udp()   { in_c $NET udp "$@"; }
 c_conn()  { in_c $NET connect "$@"; }
+c_resolve() { in_c $NET resolve "$@"; }
+c_dnsq()  { in_c $NET dnsq "$@"; }
+stun_is() {  # stun_is HOST ip|not:ip|any  — the STUN server saw this source address
+  local seen; seen=$(in_c $NET stun "$1") || return 1
+  if [[ $2 == any ]]; then return 0; fi
+  if [[ $2 == not:* ]]; then [[ $seen != "${2#not:}" ]]; else [[ $seen == "$2" ]]; fi
+}
+# Did the DNS / DoT / STUN servers ever see the client's own address (since the log was cleared)?
+from_client() { grep -q "^$1 [^ ]* $CLIENT_IP\b" "$WANLOG"; }
+none_from_client() { ! from_client "$1"; }
+nothing_at() { ! grep -q "^$1 $2 " "$WANLOG"; }   # nothing_at KIND LOCAL-ADDRESS, from anyone
+clear_log() { : > "$WANLOG"; }
 
 for i in $(seq 25); do c_conn 11.0.0.10 1080 && c_conn 11.0.0.30 1080 && break; sleep 0.2; done
 [[ $i -lt 25 ]] || { echo "test nodes did not start"; cat "$W"/*.log; exit 1; }
@@ -136,6 +153,9 @@ check "UDP reaches a site directly" ok c_udp 11.0.0.20 7
 check "a socket bound to the network card gets out" ok c_get http://11.0.0.20/ at-c0
 check "a direct connection to the landing gets through" ok c_conn 11.0.0.30 1080 at-c0
 check "only the landing can reach the landing-only site" blocked c_get http://11.0.0.21/
+check "a lookup goes to your ISP's DNS" ok c_resolve leak.airtight-e2e.com
+check "  … and the ISP's DNS sees it from your address" ok from_client dns
+check "STUN (what WebRTC uses) sees your own address" ok stun_is 11.0.0.20 "$CLIENT_IP"
 start_core
 kill_core
 check "with no kill switch, killing the core sends traffic out from your address" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
@@ -151,6 +171,18 @@ check "a socket bound to the network card is blocked" blocked c_get http://11.0.
 check "a core-marked socket on the card may go direct" ok c_conn 11.0.0.20 80 at-c0 6666
 check "a core-marked socket may not reach the landing directly" blocked c_conn 11.0.0.30 1080 at-c0 6666
 check "an app may not reach the landing directly" blocked c_conn 11.0.0.30 1080 at-c0
+clear_log
+check "sites open by name (the name is resolved at the far end)" ok peer_is http://site.airtight-e2e.com/ "not:$CLIENT_IP"
+check "a lookup with the system resolver is answered by the core" ok c_resolve lookup.airtight-e2e.com
+check "a query sent straight to the ISP's DNS is answered by the core" ok c_dnsq 11.0.0.53 direct.airtight-e2e.com
+check "a DNS query bound to the network card is blocked" blocked c_dnsq 11.0.0.53 card.airtight-e2e.com at-c0
+c_conn 11.0.0.53 853 >/dev/null 2>&1 || true
+check "DoT (port 853) reaches nobody" ok nothing_at dot 11.0.0.53
+check "STUN sees the relay, not your address" ok stun_is 11.0.0.20 "not:$CLIENT_IP"
+check "UDP for the landing-only service is refused, not sent around the landing" blocked stun_is 11.0.0.21 any
+check "  … and the STUN server there never hears it" ok nothing_at stun 11.0.0.21
+check "your ISP's DNS never saw a query from your address" ok none_from_client dns
+check "no STUN request ever came from your address" ok none_from_client stun
 
 echo "3. The core is killed: nothing gets out"
 kill_core
@@ -158,6 +190,10 @@ check "TCP to a site" blocked c_get http://11.0.0.20/
 check "UDP to a site" blocked c_udp 11.0.0.20 7
 check "the DIRECT site" blocked c_get http://11.0.0.40/
 check "a socket bound to the network card" blocked c_get http://11.0.0.20/ at-c0
+check "a DNS lookup" blocked c_resolve after-kill.airtight-e2e.com
+check "STUN (WebRTC)" blocked stun_is 11.0.0.20 any
+check "your ISP's DNS never saw a query from your address" ok none_from_client dns
+check "no STUN request ever came from your address" ok none_from_client stun
 
 echo "4. Kill switch off: the network is back"
 ks down

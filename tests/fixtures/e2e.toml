@@ -32,6 +32,13 @@ password = "e2e"
 udp = false
 via = "front"
 
+# A public-looking domain (reserved ones like .test count as private and go direct).
+# Listed first, so no IP rule makes the core look the name up before it is matched
+[custom_services.named]
+name = "named"
+rules = ["DOMAIN-SUFFIX,airtight-e2e.com"]
+via = "front"
+
 [custom_services.secure]
 name = "secure"
 rules = ["IP-CIDR,11.0.0.21/32"]
