@@ -271,6 +271,11 @@ def check_dns(v4: str | None, home: str) -> None:
     if leaked and exit_country != want:
         record("dns", FAIL, T(f"DNS leak: a resolver is in your home country ({home}) → {desc}",
                               f"DNS 泄漏：解析器位于本地（{home}）→ {desc}"))
+    elif exit_country and any(s["cc"] and s["cc"] != exit_country for s in servers.values()):
+        record("dns", WARN, T(f"No resolver is in your country, but some are not where your exit is ({exit_country}). "
+                              f"Sites that locate visitors by their resolver see these countries → {desc}",
+                              f"没有解析器位于你所在的国家，但有的不在出口所在地（{exit_country}）。"
+                              f"按解析器判断访客位置的网站会看到这些国家 → {desc}"))
     else:
         record("dns", PASS, T(f"Resolvers: {desc}", f"解析器：{desc}"))
 

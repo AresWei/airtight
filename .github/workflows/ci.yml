@@ -64,7 +64,7 @@ jobs:
 
       - name: mihomo loads every topology
         run: |
-          V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
+          V=$(curl -fsSL --retry 5 --retry-all-errors https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
           curl -fsSL -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m
           mkdir -p /tmp/mh
@@ -97,7 +97,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
       - name: mihomo and geodata
         run: |
-          V=$(curl -fsSL https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
+          V=$(curl -fsSL --retry 5 --retry-all-errors https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
           curl -fsSL --retry 5 --retry-all-errors -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
           gunzip m.gz && chmod +x m
           mkdir -p /tmp/geo

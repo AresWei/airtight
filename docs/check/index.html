@@ -40,7 +40,7 @@
   .gauge .arc { stroke: var(--seam); transition: stroke .5s ease, stroke-dashoffset .9s cubic-bezier(.2,.7,.2,1); }
   .gauge .arc.pass { stroke: var(--sealed); }
   .gauge .arc.fail { stroke: var(--leak); }
-  .gauge .arc.unknown { stroke: var(--unknown); }
+  .gauge .arc.unknown, .gauge .arc.warn { stroke: var(--unknown); }
   .gauge .arc.skip { stroke: var(--seam); stroke-dasharray: 2 6; }
   .verdict { font-size: 44px; font-weight: 600; fill: var(--ink); letter-spacing: 0.04em; }
   .verdict.pass { fill: var(--sealed); } .verdict.fail { fill: var(--leak); }
@@ -74,7 +74,7 @@
   .check .result code { font: 13px var(--mono); color: var(--ink); }
   .state { font-size: 14px; font-weight: 600; white-space: nowrap; }
   .state.pass { color: var(--sealed); } .state.fail { color: var(--leak); }
-  .state.unknown { color: var(--unknown); } .state.skip, .state.wait { color: var(--muted); }
+  .state.unknown, .state.warn { color: var(--unknown); } .state.skip, .state.wait { color: var(--muted); }
 
   .fine { font-size: 13px; color: var(--muted); margin: 20px 4px 0; }
   .fine a { color: inherit; }
@@ -127,7 +127,7 @@
       fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
       switchTo: "中文", gen: "Make a config",
       homes: { US: "United States", CN: "Mainland China", UK: "United Kingdom", CA: "Canada", AU: "Australia", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea", SG: "Singapore", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
-      state: { pass: "Pass", fail: "Leak", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
+      state: { pass: "Pass", fail: "Leak", warn: "Notice", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
       verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
       tallyFail: (f, p) => `${f} leaking, ${p} passed`, tallyOk: (n, p) => `${p} of ${n} passed`,
       checks: {
@@ -168,6 +168,7 @@
         dnsNone: "No resolver observed. It may be cached, so run the checks again.",
         dnsLeak: (d) => `Resolver is in your country. DNS is leaking:<br>${d}`,
         dnsOk: (d) => `Resolvers:<br>${d}`,
+        dnsElsewhere: (d, x) => `No resolver is in your country, but some are not where your exit is (<code>${x}</code>). Sites that locate visitors by their DNS resolver see these countries, and their operators see the names you look up:<br>${d}`,
       },
     },
     zh: {
@@ -180,7 +181,7 @@
       fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
       switchTo: "English", gen: "生成配置",
       homes: { CN: "中国大陆", US: "美国", UK: "英国", CA: "加拿大", AU: "澳大利亚", DE: "德国", FR: "法国", JP: "日本", KR: "韩国", SG: "新加坡", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
-      state: { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" },
+      state: { pass: "通过", fail: "泄漏", warn: "注意", unknown: "无法判断", skip: "跳过", wait: "检测中" },
       verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
       tallyFail: (f, p) => `${f} 项泄漏，${p} 项通过`, tallyOk: (n, p) => `${n} 项中 ${p} 项通过`,
       checks: {
@@ -221,6 +222,7 @@
         dnsNone: "没有观测到解析器，可能命中了缓存，请重新检测。",
         dnsLeak: (d) => `解析器位于本地，DNS 泄漏：<br>${d}`,
         dnsOk: (d) => `解析器：<br>${d}`,
+        dnsElsewhere: (d, x) => `没有解析器位于你所在的国家，但有的不在出口所在地（<code>${x}</code>）。按 DNS 解析器判断访客位置的网站会看到这些国家，这些解析器的运营方也能看到你查询的域名：<br>${d}`,
       },
     },
   };
@@ -387,7 +389,11 @@
     const g4 = exits[0] ? await geo(exits[0]) : null;
     const d = servers.map((s) => `<code>${s.ip}</code> (${s.country_name || "?"}${s.asn ? ", " + s.asn : ""})`).join("<br>");
     const leak = leaked.length && (!g4 || g4.country !== want);
-    setState("dns", leak ? "fail" : "pass", leak ? T.m.dnsLeak(d) : T.m.dnsOk(d));
+    if (leak) { setState("dns", "fail", T.m.dnsLeak(d)); return; }
+    // anycast resolvers (Cloudflare, Google, Quad9) answer from near the exit; a resolver elsewhere gives the game away
+    const exitCC = g4 && g4.country;
+    const elsewhere = exitCC && servers.some((s) => String(s.country || "").toUpperCase() !== exitCC);
+    setState("dns", elsewhere ? "warn" : "pass", elsewhere ? T.m.dnsElsewhere(d, exitCC) : T.m.dnsOk(d));
   }
 
   // -- summary --
