@@ -1,0 +1,40 @@
+"""The audit finds every leak in deliberately leaky configs, and none (high or medium) in Airtight's own.
+
+    python tests/test_audit.py
+"""
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "check"))
+import airtight_audit as audit  # noqa: E402
+
+EXPECT = {
+    "leaky.yaml": {"tun-off", "dns-not-fakeip", "dns-plain-direct", "dns-cn-default", "dns-fallback", "dot-open",
+                   "match-direct", "group-direct-auto", "group-direct-select", "group-empty-direct", "landing-udp",
+                   "ipv6-on", "controller-open", "allow-lan", "no-routing-mark"},
+    "loose-tun.yaml": {"tun-loose", "dns-not-hijacked", "dns-direct", "dot-open", "no-match"},
+    "leaky.conf": {"sr-udp", "sr-ipv6", "sr-dns-system", "sr-dns-cn", "sr-dns-plain", "sr-final-direct", "sr-dot",
+                   "sr-on-demand"},
+}
+failed = 0
+for name, want in EXPECT.items():
+    r = audit.audit((ROOT / "tests/fixtures/audit" / name).read_text(encoding="utf-8"), home="CN")
+    got = {f["id"] for f in r["findings"]}
+    ok = got == want and r["grade"] in ("D", "F") if "leaky" in name else got == want
+    print(("PASS " if ok else "FAIL ") + f"{name}: grade {r['grade']}" +
+          ("" if ok else f"\n  missing {sorted(want - got)}\n  unexpected {sorted(got - want)}"))
+    failed += not ok
+
+own = sorted(ROOT.glob("config/**/*.yaml")) + sorted(ROOT.glob("config/**/*.conf"))
+own_failed = 0
+for path in own:
+    r = audit.audit(path.read_text(encoding="utf-8"), home="CN")
+    bad = [f["id"] for f in r["findings"] if f["level"] in (audit.HIGH, audit.MEDIUM, audit.LOW)]
+    if bad or r["grade"] != "A":
+        print(f"FAIL {path.relative_to(ROOT)}: {r['grade']} {bad}")
+        own_failed += 1
+if not own_failed:
+    print(f"PASS Airtight's own {len(own)} configs: no risks found")
+failed += own_failed
+sys.exit(1 if failed else 0)

@@ -144,7 +144,7 @@
 <main>
   <div class="top">
     <b>Airtight</b>
-    <nav><a id="nav-check" href="../check/"></a><a href="https://github.com/AresWei/airtight">GitHub</a><a id="lang-switch" href="#"></a></nav>
+    <nav><a id="nav-audit" href="../audit/"></a><a id="nav-check" href="../check/"></a><a href="https://github.com/AresWei/airtight">GitHub</a><a id="lang-switch" href="#"></a></nav>
   </div>
   <h1 data-t="title"></h1>
   <p class="lede" data-t="lede"></p>
@@ -275,7 +275,7 @@
     en: {
       title: "Make a leak-proof config",
       lede: "Four questions, one config for your app. It is made in this browser: your subscription link and landing password never leave this page.",
-      check: "Leak check", switchTo: "中文",
+      check: "Leak check", audit: "Config audit", switchTo: "中文",
       q1: "Where are you?", homeLabel: "Country or region you are in",
       directHome: (c) => `Sites in ${c} open directly`, directHomeSub: "Fast, and they see your own address, like a local visitor.",
       directNone: "Everything goes through the proxy",
@@ -325,7 +325,7 @@
     zh: {
       title: "生成防泄漏配置",
       lede: "回答四个问题，得到一份适合你的 App 的配置。全部在这个浏览器里生成：订阅链接和落地密码不会离开本页。",
-      check: "泄漏检测", switchTo: "English",
+      check: "泄漏检测", audit: "配置体检", switchTo: "English",
       q1: "你在哪里？", homeLabel: "你所在的国家或地区",
       directHome: (c) => `${c}网站直接打开`, directHomeSub: "速度快，网站看到的是你自己的地址，和本地用户一样。",
       directNone: "全部走代理",
@@ -386,6 +386,7 @@
   $("#lang-switch").href = sw.pathname + sw.search; $("#lang-switch").textContent = L.switchTo;
   const checkUrl = "../check/" + (lang === "zh" ? "?lang=zh" : "");
   $("#nav-check").href = checkUrl; $("#nav-check").textContent = L.check;
+  $("#nav-audit").href = "../audit/" + (lang === "zh" ? "?lang=zh" : ""); $("#nav-audit").textContent = L.audit;
   $("#fine").innerHTML = L.fine();
   $("#download").textContent = L.download; $("#copy").textContent = L.copy;
 

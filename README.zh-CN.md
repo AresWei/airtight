@@ -152,6 +152,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 |---|---|---|
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
+| 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：逐项列出泄漏风险和修法 |
 | 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对） |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
@@ -177,6 +178,8 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 ## 快速开始
 
 ### 1. 应用防泄漏配置
+
+已经有配置了？用[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)检查它：机场给的、自己写的 mihomo / Clash YAML 或 Shadowrocket `.conf` 都行，逐项列出泄漏风险和修法。在浏览器里完成，电脑上也可以运行 `python3 check/airtight_audit.py config.yaml`。
 
 最省事的方式：用[网页配置生成器](https://areswei.github.io/airtight/generate/?lang=zh)回答四个问题（你在哪里、希望网站看到哪个国家、有没有落地、用哪个 App），直接在浏览器里生成 Shadowrocket、FlClash、Clash Verge Rev、Clash Party 或 mihomo 的配置。订阅链接和落地密码都留在你的设备上。
 
@@ -244,6 +247,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 | macOS pf | 生成的规则能被 `pfctl` 加载；脚本能在 macOS 自带的 bash 3.2 上运行 |
 | 配置 | 每个预设都能被 mihomo 加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |
 | 网页生成器 | 与命令行生成的文件完全一致，并在 Pyodide（浏览器里的 Python）中实际运行 |
+| 配置体检 | 故意埋入的每个泄漏都能查出，Airtight 自己的预设零风险；同样在 Pyodide 中运行 |
 
 ## 须知
 
@@ -266,6 +270,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 - [ ] 生成器输出 Stash / sing-box
 - [x] CI 中启动 mihomo 内核做端到端泄漏回归
 - [x] 网页配置生成器
+- [x] 任意 mihomo / Clash 与 Shadowrocket 配置的体检
 - [ ] 节点名识别正则 + 真实样本测试集
 - [x] 分系统方案与 detect / doctor / pause
 - [ ] OpenWrt 网关模式

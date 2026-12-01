@@ -31,7 +31,7 @@ jobs:
 
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py
+          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date (EN and ZH)
@@ -48,11 +48,17 @@ jobs:
       - name: web generator gives the same files as the command line
         run: python tests/test_web_generator.py
 
-      - name: web generator under Pyodide (the browser's Python)
+      - name: config audit finds every planted leak, and none in Airtight's own configs
+        run: python tests/test_audit.py
+
+      - name: web generator and config audit under Pyodide (the browser's Python)
         run: |
           V=$(grep -o 'pyodide@[0-9.]*' docs/generate/index.html | head -1)
-          npm install --no-save --silent "$V"
+          Y=$(grep -o 'js-yaml@[0-9.]*' docs/audit/index.html | head -1)
+          [ "$V" = "$(grep -o 'pyodide@[0-9.]*' docs/audit/index.html | head -1)" ]
+          npm install --no-save --silent "$V" "$Y"
           node tests/test_web_pyodide.mjs
+          node tests/test_audit_pyodide.mjs
 
       - name: shadowrocket configs never route to DIRECT except LAN/CN
         run: |

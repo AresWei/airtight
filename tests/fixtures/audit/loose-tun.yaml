@@ -1,0 +1,8 @@
+# TUN on, but loose: no strict-route, no DNS hijack, DNS queries leave directly (and no MATCH rule)
+tun: {enable: true, auto-route: true}
+dns:
+  enable: true
+  enhanced-mode: fake-ip
+  nameserver: [https://1.1.1.1/dns-query]
+rules:
+  - DOMAIN-SUFFIX,google.com,Proxy

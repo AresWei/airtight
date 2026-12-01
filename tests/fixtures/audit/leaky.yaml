@@ -1,0 +1,22 @@
+# A config with the leaks commonly seen in provider configs (tests/test_audit.py expects every one to be found)
+mixed-port: 7890
+allow-lan: true
+mode: rule
+ipv6: true
+external-controller: 0.0.0.0:9090
+dns:
+  enable: true
+  enhanced-mode: redir-host
+  nameserver: [114.114.114.114, 223.5.5.5]
+  fallback: [https://1.1.1.1/dns-query]
+proxies:
+  - {name: front, type: ss, server: 198.51.100.1, port: 8388, cipher: aes-128-gcm, password: x}
+  - {name: landing, type: socks5, server: 203.0.113.50, port: 1080, dialer-proxy: front}
+proxy-groups:
+  - {name: Auto, type: url-test, proxies: [front, DIRECT], url: "https://www.gstatic.com/generate_204", interval: 300}
+  - {name: Japan, type: select, include-all: true, filter: "(?i)japan"}
+  - {name: Pick, type: select, proxies: [Auto, DIRECT]}
+rules:
+  - DOMAIN-SUFFIX,openai.com,landing
+  - GEOIP,CN,DIRECT
+  - MATCH,DIRECT

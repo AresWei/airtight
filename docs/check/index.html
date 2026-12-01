@@ -84,7 +84,7 @@
 </head>
 <body>
 <main>
-  <div class="top"><h1 data-t="title"></h1><span class="lang"><a id="gen-link" href="../generate/"></a> · <a id="lang-switch" href="#"></a></span></div>
+  <div class="top"><h1 data-t="title"></h1><span class="lang"><a id="gen-link" href="../generate/"></a> · <a id="audit-link" href="../audit/"></a> · <a id="lang-switch" href="#"></a></span></div>
   <p class="lede" data-t="lede"></p>
 
   <div class="gauge" aria-live="polite">
@@ -125,7 +125,7 @@
       home_label: "Your real country", rounds_label: "Requests",
       run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
       fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
-      switchTo: "中文", gen: "Make a config",
+      switchTo: "中文", gen: "Make a config", audit: "Config audit",
       homes: { US: "United States", CN: "Mainland China", UK: "United Kingdom", CA: "Canada", AU: "Australia", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea", SG: "Singapore", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
       state: { pass: "Pass", fail: "Leak", warn: "Notice", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
       verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
@@ -179,7 +179,7 @@
       home_label: "你所在的国家或地区", rounds_label: "请求次数",
       run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
       fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
-      switchTo: "English", gen: "生成配置",
+      switchTo: "English", gen: "生成配置", audit: "配置体检",
       homes: { CN: "中国大陆", US: "美国", UK: "英国", CA: "加拿大", AU: "澳大利亚", DE: "德国", FR: "法国", JP: "日本", KR: "韩国", SG: "新加坡", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
       state: { pass: "通过", fail: "泄漏", warn: "注意", unknown: "无法判断", skip: "跳过", wait: "检测中" },
       verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
@@ -240,6 +240,7 @@
   const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
   $("#lang-switch").href = sw.toString(); $("#lang-switch").textContent = T.switchTo;
   $("#gen-link").href = "../generate/" + (lang === "zh" ? "?lang=zh" : ""); $("#gen-link").textContent = T.gen;
+  $("#audit-link").href = "../audit/" + (lang === "zh" ? "?lang=zh" : ""); $("#audit-link").textContent = T.audit;
   $("#home").innerHTML = Object.entries(T.homes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("#home").value = q.get("home") || (lang === "zh" ? "CN" : "US");
   $("#run").textContent = T.run;

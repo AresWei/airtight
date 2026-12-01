@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Airtight config audit</title>
+<style>
+  :root {
+    --chamber: #E6ECF0;      /* background: the same pressure-chamber grey-blue as the checker and generator */
+    --plate:   #F5F8FA;
+    --ink:     #13283B;
+    --muted:   #5C7080;
+    --seam:    #C9D4DC;
+    --sealed:  #0E7A6B;      /* no risk */
+    --amber:   #B7791F;      /* medium */
+    --leak:    #D23F2A;      /* high */
+    --low:     #3F6E8C;      /* low */
+    --focus:   #2B63D9;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--chamber); color: var(--ink);
+    font: 16px/1.6 -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    padding: max(24px, env(safe-area-inset-top)) 20px max(40px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 680px; margin: 0 auto; }
+  a { color: var(--focus); }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; color: var(--muted); }
+  .top b { color: var(--ink); font-weight: 600; }
+  .top nav { display: flex; gap: 16px; flex-wrap: wrap; justify-content: flex-end; }
+  .top nav a { text-decoration: none; }
+  h1 { font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; margin: 20px 0 8px; }
+  .lede { color: var(--muted); margin: 0 0 24px; font-size: 15px; max-width: 36em; }
+
+  form { background: var(--plate); border-radius: 16px; padding: 18px; display: grid; gap: 12px; }
+  textarea {
+    width: 100%; min-height: 220px; resize: vertical; font: 13px/1.5 var(--mono); color: var(--ink);
+    background: #fff; border: 1px solid var(--seam); border-radius: 10px; padding: 12px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+  .row .left { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  label.field { font-size: 14px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  select { font: 15px inherit; font-family: inherit; color: var(--ink); background: #fff; border: 1px solid var(--seam); border-radius: 10px; padding: 8px 10px; }
+  button, .file {
+    font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer;
+  }
+  button.primary { color: #fff; background: var(--ink); border: 0; }
+  button:disabled { opacity: .5; cursor: progress; }
+  .file { color: var(--ink); background: #fff; border: 1px solid var(--seam); position: relative; }
+  .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .hint { font-size: 13px; color: var(--muted); margin: 0; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .file:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .status { font-size: 14px; color: var(--muted); margin: 14px 4px 0; display: flex; gap: 10px; align-items: center; }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--seam); flex: none; }
+  .status.busy .dot { background: var(--amber); animation: pulse 1.2s ease-in-out infinite; }
+  .status.bad .dot { background: var(--leak); }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  /* -- Result: the grade is the page's one visual focus -- */
+  .result { margin-top: 28px; }
+  .grade { display: grid; grid-template-columns: auto 1fr; gap: 20px; align-items: center; background: var(--plate); border-radius: 16px; padding: 18px 22px; }
+  .letter {
+    font: 600 84px/1 var(--mono); width: 104px; height: 104px; display: grid; place-items: center;
+    border-radius: 50%; border: 6px solid currentColor; color: var(--sealed);
+  }
+  .letter.mid { color: var(--amber); } .letter.bad { color: var(--leak); }
+  .grade h2 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+  .grade p { margin: 0; color: var(--muted); font-size: 14px; }
+  ol.findings { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
+  .finding { background: var(--plate); border-radius: 14px; padding: 14px 16px 14px 18px; border-left: 4px solid var(--seam); }
+  .finding.high { border-left-color: var(--leak); } .finding.medium { border-left-color: var(--amber); }
+  .finding.low { border-left-color: var(--low); } .finding.info { border-left-color: var(--seam); }
+  .finding h3 { font-size: 16px; margin: 0; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+  .level { font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .high .level { color: var(--leak); } .medium .level { color: var(--amber); } .low .level { color: var(--low); } .info .level { color: var(--muted); }
+  .finding p { margin: 6px 0 0; font-size: 14px; }
+  .finding .fix { color: var(--ink); }
+  .finding .fix b { font-weight: 600; }
+  .finding .detail { color: var(--muted); }
+  .clean { background: var(--plate); border-radius: 14px; padding: 14px 16px; margin-top: 14px; font-size: 15px; }
+  .next { font-size: 14px; color: var(--muted); margin: 16px 4px 0; }
+  .fine { font-size: 13px; color: var(--muted); margin: 24px 4px 0; }
+  .fine a { color: inherit; }
+  [hidden] { display: none !important; }
+  @media (max-width: 460px) {
+    h1 { font-size: 26px; }
+    .grade { grid-template-columns: 1fr; justify-items: start; }
+    .letter { width: 84px; height: 84px; font-size: 64px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .status.busy .dot { animation: none; } }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.js"
+        integrity="sha384-0Tw0jFeRF+UzB1HbzjzDi5ZNMyMclQPHmYkEquv9V+lAj/rZBHxu1c35Uq28kDPo"
+        crossorigin="anonymous" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/js-yaml@5.5.0/dist/browser/js-yaml.umd.min.js"
+        integrity="sha384-Q/tEKvm6A6ApUDMhhBKif9TeE92KrNq3Iiu8Etmi2RzhK0l5qurzMtaCuJb4xZVM"
+        crossorigin="anonymous" defer></script>
+</head>
+<body>
+<main>
+  <div class="top">
+    <b>Airtight</b>
+    <nav><a id="nav-gen" href="../generate/"></a><a id="nav-check" href="../check/"></a><a href="https://github.com/AresWei/airtight">GitHub</a><a id="lang-switch" href="#"></a></nav>
+  </div>
+  <h1 data-t="title"></h1>
+  <p class="lede" data-t="lede"></p>
+
+  <form id="form">
+    <textarea id="text" spellcheck="false" autocomplete="off" aria-labelledby="paste-label"></textarea>
+    <p class="hint" id="paste-label" data-t="pasteHint"></p>
+    <div class="row">
+      <div class="left">
+        <span class="file"><span data-t="open"></span><input type="file" id="file" accept=".yaml,.yml,.conf,.json,.txt"></span>
+        <label class="field"><span data-t="homeLabel"></span><select id="home"></select></label>
+      </div>
+      <button type="submit" class="primary" id="go" disabled></button>
+    </div>
+  </form>
+  <p class="status busy" id="status"><span class="dot"></span><span id="status-text"></span></p>
+
+  <section class="result" id="result" aria-live="polite" hidden>
+    <div class="grade">
+      <div class="letter" id="letter" aria-hidden="true"></div>
+      <div><h2 id="verdict"></h2><p id="summary"></p></div>
+    </div>
+    <ol class="findings" id="findings"></ol>
+    <p class="clean" id="clean" hidden></p>
+    <p class="next" id="next"></p>
+  </section>
+
+  <p class="fine" id="fine"></p>
+</main>
+
+<script>
+(() => {
+  const PYODIDE = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
+  const local = ["localhost", "127.0.0.1"].includes(location.hostname);
+  const SRC = local ? "../../check/airtight_audit.py"
+                    : "https://raw.githubusercontent.com/AresWei/airtight/main/check/airtight_audit.py";
+  const HOMES = {
+    "": ["Not set", "不指定"], CN: ["Mainland China", "中国大陆"], US: ["United States", "美国"], UK: ["United Kingdom", "英国"],
+    CA: ["Canada", "加拿大"], AU: ["Australia", "澳大利亚"], DE: ["Germany", "德国"], FR: ["France", "法国"],
+    JP: ["Japan", "日本"], KR: ["South Korea", "韩国"], SG: ["Singapore", "新加坡"], HK: ["Hong Kong", "香港"],
+    TW: ["Taiwan", "台湾"], RU: ["Russia", "俄罗斯"], IR: ["Iran", "伊朗"],
+  };
+  const TEXT = {
+    en: {
+      title: "Check a config for leaks",
+      lede: "Paste the config your proxy app runs: any mihomo or Clash YAML, or a Shadowrocket .conf, whoever made it. Each risk comes with what leaks and how to fix it. The check runs in this browser; the config is not uploaded.",
+      pasteHint: "For an override script setup (FlClash, Clash Verge Rev), paste the final config the app runs, not the script.",
+      open: "Open a file", homeLabel: "You are in", go: "Check", gen: "Make a config", check: "Leak check", switchTo: "中文",
+      loading: "Loading the checker (about 6 MB, once)…", ready: "Ready.", failed: "The checker could not load. Check your connection and reload the page.",
+      empty: "Paste a config first.", parseError: (e) => `This isn't valid YAML: ${e}`,
+      level: { high: "High risk", medium: "Medium", low: "Low", info: "Note" },
+      fix: "Fix:",
+      kind: { mihomo: "mihomo / Clash config", shadowrocket: "Shadowrocket config" },
+      verdict: { A: "Sealed", B: "Mostly sealed", C: "Leaks in places", D: "Leaky", F: "Wide open" },
+      summary: (k, n, s) => `${k} · ${n} · score ${s}/100`,
+      counts: (h, m, l) => [h && `${h} high`, m && `${m} medium`, l && `${l} low`].filter(Boolean).join(", ") || "no risks",
+      clean: "No leak risks found in this config. Run the leak check on the device as well: it tests what actually happens.",
+      next: (g, c) => `Make a config without these risks with the <a href="${g}">generator</a>, then confirm it with the <a href="${c}">leak check</a>.`,
+      fine: 'Runs <a href="https://github.com/AresWei/airtight/blob/main/check/airtight_audit.py">check/airtight_audit.py</a> in your browser with Pyodide; js-yaml reads the YAML. Both load from jsDelivr. The same check runs on a computer: <code>python3 check/airtight_audit.py config.yaml</code>.',
+    },
+    zh: {
+      title: "体检你的配置",
+      lede: "粘贴代理 App 正在运行的配置：任何 mihomo 或 Clash 的 YAML，或 Shadowrocket 的 .conf，不论是谁写的。每个风险都会说明会泄漏什么、怎么修。体检在这个浏览器里完成，配置不会上传。",
+      pasteHint: "如果用的是覆写脚本（FlClash、Clash Verge Rev），请粘贴 App 最终运行的配置，而不是脚本。",
+      open: "打开文件", homeLabel: "你在", go: "开始体检", gen: "生成配置", check: "泄漏检测", switchTo: "English",
+      loading: "正在加载体检程序（约 6 MB，只需一次）…", ready: "已就绪。", failed: "体检程序加载失败。请检查网络后刷新页面。",
+      empty: "请先粘贴配置。", parseError: (e) => `不是有效的 YAML：${e}`,
+      level: { high: "高风险", medium: "中风险", low: "低风险", info: "提示" },
+      fix: "修复：",
+      kind: { mihomo: "mihomo / Clash 配置", shadowrocket: "Shadowrocket 配置" },
+      verdict: { A: "密不透风", B: "基本密封", C: "局部泄漏", D: "多处泄漏", F: "几乎不设防" },
+      summary: (k, n, s) => `${k} · ${n} · ${s}/100 分`,
+      counts: (h, m, l) => [h && `${h} 个高风险`, m && `${m} 个中风险`, l && `${l} 个低风险`].filter(Boolean).join("，") || "没有风险",
+      clean: "这份配置没有发现泄漏风险。也请在设备上跑一次泄漏检测：它测的是实际会发生什么。",
+      next: (g, c) => `用<a href="${g}">生成器</a>做一份没有这些风险的配置，再用<a href="${c}">泄漏检测</a>确认。`,
+      fine: '在你的浏览器里用 Pyodide 运行 <a href="https://github.com/AresWei/airtight/blob/main/check/airtight_audit.py">check/airtight_audit.py</a>，用 js-yaml 读取 YAML，二者都来自 jsDelivr。电脑上也可以运行同样的体检：<code>python3 check/airtight_audit.py config.yaml</code>。',
+    },
+  };
+
+  const q = new URLSearchParams(location.search);
+  const lang = q.get("lang") === "zh" ? "zh" : "en";
+  const L = TEXT[lang], zi = lang === "zh" ? 1 : 0, suffix = lang === "zh" ? "?lang=zh" : "";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  document.title = lang === "zh" ? "Airtight 配置体检" : "Airtight config audit";
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = L[el.dataset.t]; });
+  $("#fine").innerHTML = L.fine;
+  const sw = new URL(location.href); sw.searchParams.set("lang", lang === "zh" ? "en" : "zh");
+  $("#lang-switch").href = sw.pathname + sw.search; $("#lang-switch").textContent = L.switchTo;
+  $("#nav-gen").href = "../generate/" + suffix; $("#nav-gen").textContent = L.gen;
+  $("#nav-check").href = "../check/" + suffix; $("#nav-check").textContent = L.check;
+  $("#go").textContent = L.go;
+  for (const [code, names] of Object.entries(HOMES)) $("#home").add(new Option(names[zi], code));
+  $("#home").value = HOMES[q.get("home")] ? q.get("home") : (lang === "zh" ? "CN" : "");
+
+  let py = null;
+  function status(text, cls) { $("#status").className = "status " + (cls || ""); $("#status-text").textContent = text; }
+
+  $("#file").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $("#text").value = await f.text();
+    if (py) run();
+  });
+  $("#form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
+
+  function run() {
+    const text = $("#text").value;
+    if (!text.trim()) { status(L.empty, "bad"); return; }
+    let input = text, isConf = /^\s*\[(General|Rule|Proxy Group)\]\s*$/im.test(text);
+    if (!isConf) {
+      try { input = JSON.stringify(jsyaml.load(text) || {}); }
+      catch (err) { status(L.parseError(err.message.split("\n")[0]), "bad"); return; }
+    }
+    py.globals.set("_input", input);
+    py.globals.set("_home", $("#home").value || null);
+    py.globals.set("_zh", lang === "zh");
+    py.globals.set("_conf", isConf);
+    const r = JSON.parse(py.runPython(`
+import json, airtight_audit as A
+A.ZH = _zh
+json.dumps(A.audit(_input if _conf else json.loads(_input), _home), ensure_ascii=False)`));
+    show(r);
+    status(L.ready);
+  }
+
+  function show(r) {
+    const n = (lv) => r.findings.filter((f) => f.level === lv).length;
+    const letter = $("#letter");
+    letter.textContent = r.grade;
+    letter.className = "letter" + (r.grade === "A" ? "" : r.grade === "B" || r.grade === "C" ? " mid" : " bad");
+    $("#verdict").textContent = L.verdict[r.grade];
+    $("#summary").textContent = L.summary(L.kind[r.kind], L.counts(n("high"), n("medium"), n("low")), r.score);
+    $("#findings").innerHTML = r.findings.map((f) => `
+      <li class="finding ${f.level}">
+        <h3><span class="level">${L.level[f.level]}</span><span>${esc(f.title)}</span></h3>
+        <p class="detail">${esc(f.detail)}</p>
+        <p class="fix"><b>${L.fix}</b> ${esc(f.fix)}</p>
+      </li>`).join("");
+    const risky = r.findings.some((f) => f.level !== "info");
+    $("#clean").hidden = risky; $("#clean").textContent = L.clean;
+    $("#next").innerHTML = risky ? L.next("../generate/" + suffix, "../check/" + suffix) : "";
+    $("#result").hidden = false;
+    $("#result").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }
+
+  async function boot() {
+    status(L.loading, "busy");
+    try {
+      const [p, src] = await Promise.all([
+        loadPyodide({ indexURL: PYODIDE }),
+        fetch(SRC, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(SRC); return r.text(); }),
+      ]);
+      p.FS.writeFile("/home/pyodide/airtight_audit.py", src);
+      p.runPython("import airtight_audit");
+      py = p;
+      $("#go").disabled = false;
+      status(L.ready);
+      if ($("#text").value.trim()) run();
+    } catch (e) {
+      console.error(e); status(L.failed, "bad");
+    }
+  }
+  status(L.loading, "busy");
+  window.addEventListener("load", () => (window.loadPyodide && window.jsyaml ? boot() : status(L.failed, "bad")));
+})();
+</script>
+</body>
+</html>

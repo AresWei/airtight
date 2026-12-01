@@ -28,6 +28,8 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
+Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks, each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`.
+
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
 
 Then confirm the result with the [leak checker](https://areswei.github.io/airtight/check/). It runs in any browser, including Safari on iPhone. It is a single file, [`docs/check/index.html`](docs/check/index.html), published with GitHub Pages; you can also download it and open it locally.
@@ -223,6 +225,7 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 | macOS pf | The generated rules load in `pfctl`; the script runs on macOS's bash 3.2 |
 | Configs | Every preset loads in mihomo; the override script gives the same config as the YAML; the files in `config/` match the generator |
 | Web generator | It produces the same files as the command line, also under Pyodide (the browser's Python) |
+| Config audit | It finds every leak planted in deliberately leaky configs, and none in Airtight's own presets; also under Pyodide |
 
 ## Good to know
 
@@ -245,6 +248,7 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 - [x] Per-OS guides with `detect` / `doctor` / `pause`
 - [x] End-to-end leak regression with a real mihomo core in CI
 - [x] Config generator in the browser
+- [x] Config audit for any mihomo / Clash or Shadowrocket config
 - [ ] Stash and sing-box output
 - [ ] OpenWrt gateway mode
 
