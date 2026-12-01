@@ -30,6 +30,7 @@ import concurrent.futures as cf
 import json
 import os
 import random
+import re
 import socket
 import ssl
 import struct
@@ -37,6 +38,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 
 UA = {"User-Agent": "curl/8.5.0", "Accept": "*/*"}
 IP_V4 = ["https://api.ipify.org", "https://ipv4.icanhazip.com", "https://ifconfig.me/ip",
@@ -202,36 +204,75 @@ def _probe_host(host: str) -> None:
         pass
 
 
-def check_dns(v4: str | None, home: str) -> None:
-    test_id = try_get("https://bash.ws/id")
-    if not test_id or not test_id.isdigit():
-        record("dns", SKIP, T("bash.ws unavailable, skipped (check by hand at https://browserleaks.com/dns )", "bash.ws 不可用，跳过（可手动访问 https://browserleaks.com/dns ）"))
-        return
+def _bash_ws() -> list[dict] | None:
+    """Resolvers bash.ws saw for ten fresh names, or None when it is unavailable."""
+    test_id = (try_get("https://bash.ws/id") or "").strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{4,64}", test_id):   # was digits only; it is hex now
+        return None
     hosts = [f"{i}.{test_id}.bash.ws" for i in range(1, 11)]
     with cf.ThreadPoolExecutor(max_workers=10) as ex:
         list(ex.map(_probe_host, hosts))
     time.sleep(2)
-    raw = try_get(f"https://bash.ws/dnsleak/test/{test_id}?json", 10)
     try:
-        entries = json.loads(raw or "[]")
+        entries = json.loads(try_get(f"https://bash.ws/dnsleak/test/{test_id}?json", 10) or "")
     except ValueError:
-        entries = []
-    servers = [e for e in entries if e.get("type") == "dns"]
+        return None
+    return [{"ip": e.get("ip"), "cc": str(e.get("country") or "").upper(), "org": e.get("asn") or e.get("org") or "",
+             "by": "bash.ws"} for e in entries if isinstance(e, dict) and e.get("type") == "dns"]
+
+
+def _mullvad_one() -> list[dict]:
+    req = urllib.request.Request(f"https://{uuid.uuid4()}.dnsleak.am.i.mullvad.net",
+                                 headers={**UA, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:  # noqa: S310 (fixed https URL)
+            data = json.loads(r.read(65536))
+    except Exception:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _mullvad() -> list[dict] | None:
+    """Resolvers Mullvad's check saw (each request is a fresh name, so the lookup is real)."""
+    with cf.ThreadPoolExecutor(max_workers=6) as ex:
+        found = [e for batch in ex.map(lambda _: _mullvad_one(), range(6)) for e in batch if isinstance(e, dict)]
+    if not found:
+        return None
+    return [{"ip": e.get("ip"), "cc": "", "org": e.get("organization") or "", "by": "Mullvad"} for e in found]
+
+
+def check_dns(v4: str | None, home: str) -> None:
+    """Two independent services list the resolvers that really looked names up for this machine."""
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        a, b = ex.map(lambda f: f(), (_bash_ws, _mullvad))
+    if a is None and b is None:
+        record("dns", SKIP, T("bash.ws and Mullvad are both unavailable, skipped (check by hand at https://browserleaks.com/dns )",
+                              "bash.ws 和 Mullvad 都不可用，跳过（可手动访问 https://browserleaks.com/dns ）"))
+        return
+    servers: dict[str, dict] = {}
+    for e in (a or []) + (b or []):
+        if not e.get("ip"):
+            continue
+        s = servers.setdefault(e["ip"], {**e, "by": set()})
+        s["by"].add(e["by"])
+        s["cc"] = s["cc"] or e["cc"]
+        s["org"] = s["org"] or e["org"]
     if not servers:
         record("dns", SKIP, T("No resolver seen (possibly cached); try again later", "未观测到解析器（可能被缓存），请稍后重试"))
         return
-    desc = "; ".join(f"{s.get('ip')} {s.get('country_name', '')} {s.get('asn', '')}".strip() for s in servers)
-    exit_country = country_of(v4) if v4 else None
-    leaked = [s for s in servers if (s.get("country_name") or "") and _is_home(s, home)]
-    if leaked and exit_country != home:
-        record("dns", FAIL, T(f"DNS leak: a resolver is in your home country ({home}) → {desc}", f"DNS 泄漏：解析器位于本地（{home}）→ {desc}"))
+    for s in servers.values():
+        if not s["cc"]:
+            s["cc"] = (country_of(s["ip"]) or "").upper()
+    want = {"UK": "GB"}.get(home.upper(), home.upper())
+    desc = "; ".join(f"{s['ip']} {s['cc'] or '?'} {s['org']}".strip() + f" [{', '.join(sorted(s['by']))}]"
+                     for s in servers.values())
+    leaked = [s for s in servers.values() if s["cc"] == want]
+    exit_country = (country_of(v4) or "").upper() if v4 else ""
+    if leaked and exit_country != want:
+        record("dns", FAIL, T(f"DNS leak: a resolver is in your home country ({home}) → {desc}",
+                              f"DNS 泄漏：解析器位于本地（{home}）→ {desc}"))
     else:
         record("dns", PASS, T(f"Resolvers: {desc}", f"解析器：{desc}"))
-
-
-def _is_home(server: dict, home: str) -> bool:
-    names = {"CN": "China", "HK": "Hong Kong", "TW": "Taiwan", "RU": "Russia", "IR": "Iran"}
-    return names.get(home, home).lower() in str(server.get("country_name", "")).lower()
 
 
 def check_dot() -> None:

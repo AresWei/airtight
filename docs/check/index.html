@@ -120,13 +120,13 @@
     en: {
       title: "Is this connection sealed?",
       lede: "Open this page on the device you want to test, with the proxy running. Every check runs in your browser and nothing is uploaded.",
-      progress: "Check progress", idle: "Ready", idleTally: "Five checks",
+      progress: "Check progress", idle: "Ready", idleTally: "Six checks",
       expect_label: "Expected exit: an IP (your landing) or a country code such as JP (optional)",
       home_label: "Your real country", rounds_label: "Requests",
       run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
       fine: 'Made by <a href="https://github.com/AresWei/airtight">Airtight</a>. If your topology sets an exit probe (probe_via), this page’s requests travel through that service group, so you see that group’s real exit.',
       switchTo: "中文", gen: "Make a config",
-      homes: { US: "United States", CN: "Mainland China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
+      homes: { US: "United States", CN: "Mainland China", UK: "United Kingdom", CA: "Canada", AU: "Australia", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea", SG: "Singapore", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" },
       state: { pass: "Pass", fail: "Leak", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
       verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
       tallyFail: (f, p) => `${f} leaking, ${p} passed`, tallyOk: (n, p) => `${p} of ${n} passed`,
@@ -135,6 +135,7 @@
         expect: ["Expected exit", "The exit must equal the landing IP, or be in the country, you entered."],
         udp: ["UDP exit", "The exit WebRTC sees through STUN must match the one above, or UDP must be blocked."],
         ipv6: ["IPv6", "No IPv6 exit. If there is one, it must be in the same country as IPv4."],
+        webrtc: ["WebRTC local address", "Web pages can read this device’s own addresses through WebRTC, with no packet sent. None of them may be public."],
         dns: ["DNS resolver", "The server that looks up domains for you must not be in your real country."],
       },
       m: {
@@ -149,6 +150,10 @@
         expectBad: (a, e) => `Actual exit <code>${a}</code>, expected <code>${e}</code>. The landing may have failed and traffic fell back to the front node, or this page isn’t routed through the landing’s group.`,
         netDownUdp: "The network is down, so a blocked UDP path can’t be told apart from no network at all.",
         noWebrtc: "This browser has no WebRTC, so UDP can’t be tested.",
+        noWebrtcLocal: "This browser has no WebRTC, so pages can’t read local addresses this way.",
+        localHidden: "WebRTC shows no address of this device (hidden as <code>.local</code> names or not offered).",
+        localPrivate: (d) => `WebRTC shows only private addresses, not your public one:<br>${d}`,
+        localPublic: (d) => `WebRTC hands pages a public address of this device, with no proxy in between:<br>${d}<br>Turn off IPv6 on the network card, or limit WebRTC in the browser (Firefox: <code>media.peerconnection.ice.default_address_only</code>; Chrome: the WebRTC Network Limiter extension).`,
         udpNone: "UDP has no exit (blocked or unavailable), so it can’t leak elsewhere.",
         udpSame: (d) => `UDP exit matches TCP:<br>${d}`,
         udpDiff: (d) => `UDP exit differs from TCP. QUIC and calls will expose this address:<br>${d}<br>If the landing can’t carry UDP, block UDP for that service.`,
@@ -168,13 +173,13 @@
     zh: {
       title: "这条连接密封吗",
       lede: "在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。",
-      progress: "检测进度", idle: "待检测", idleTally: "五项检测",
+      progress: "检测进度", idle: "待检测", idleTally: "六项检测",
       expect_label: "预期出口：IP（链式代理填落地 IP）或国家代码，如 JP（可不填）",
       home_label: "你所在的国家或地区", rounds_label: "请求次数",
       run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
       fine: '由 <a href="https://github.com/AresWei/airtight">Airtight</a> 提供。若拓扑配置中设置了出口探针（probe_via），本页的请求会走对应服务组，测到的就是该组的真实出口。',
       switchTo: "English", gen: "生成配置",
-      homes: { CN: "中国大陆", US: "美国", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
+      homes: { CN: "中国大陆", US: "美国", UK: "英国", CA: "加拿大", AU: "澳大利亚", DE: "德国", FR: "法国", JP: "日本", KR: "韩国", SG: "新加坡", HK: "中国香港", TW: "中国台湾", RU: "俄罗斯", IR: "伊朗" },
       state: { pass: "通过", fail: "泄漏", unknown: "无法判断", skip: "跳过", wait: "检测中" },
       verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
       tallyFail: (f, p) => `${f} 项泄漏，${p} 项通过`, tallyOk: (n, p) => `${n} 项中 ${p} 项通过`,
@@ -183,6 +188,7 @@
         expect: ["预期出口", "出口必须等于你填写的落地 IP，或位于你填写的国家。"],
         udp: ["UDP 出口", "WebRTC 通过 STUN 看到的出口，必须与上面一致，或者被完全封锁。"],
         ipv6: ["IPv6", "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。"],
+        webrtc: ["WebRTC 本机地址", "网页可以通过 WebRTC 读取本机网卡上的地址，不需要发出任何数据包。其中不能有公网地址。"],
         dns: ["DNS 解析器", "实际替你查询域名的服务器，不能位于你所在的国家或地区。"],
       },
       m: {
@@ -197,6 +203,10 @@
         expectBad: (a, e) => `实际出口 <code>${a}</code>，预期 <code>${e}</code>。落地可能失效后回落到了前置，或者本页的请求没有走落地所在的组。`,
         netDownUdp: "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。",
         noWebrtc: "此浏览器不支持 WebRTC，无法检测。",
+        noWebrtcLocal: "此浏览器不支持 WebRTC，网页无法通过它读取本机地址。",
+        localHidden: "WebRTC 没有暴露本机地址（以 <code>.local</code> 名称隐藏或未提供）。",
+        localPrivate: (d) => `WebRTC 只暴露了内网地址，没有公网地址：<br>${d}`,
+        localPublic: (d) => `WebRTC 把本机的公网地址直接交给了网页，没有经过代理：<br>${d}<br>请关闭网卡的 IPv6，或在浏览器里限制 WebRTC（Firefox：<code>media.peerconnection.ice.default_address_only</code>；Chrome：WebRTC Network Limiter 扩展）。`,
         udpNone: "UDP 没有出口（已被封锁或不可用），不会从别处漏出。",
         udpSame: (d) => `UDP 出口与 TCP 一致：<br>${d}`,
         udpDiff: (d) => `UDP 出口与 TCP 不一致，QUIC 和语音通话会暴露这个地址：<br>${d}<br>落地不支持 UDP 时，应封锁该服务的 UDP。`,
@@ -220,8 +230,7 @@
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.title = lang === "zh" ? "Airtight 泄漏检测" : "Airtight leak check";
 
-  const HOME_NAMES = { US: "United States", CN: "China", HK: "Hong Kong", TW: "Taiwan", RU: "Russia", IR: "Iran" };
-  const IDS = ["exit", "expect", "udp", "ipv6", "dns"];
+  const IDS = ["exit", "expect", "udp", "webrtc", "ipv6", "dns"];
   const $ = (s) => document.querySelector(s);
 
   // -- static copy --
@@ -302,22 +311,44 @@
     setState("expect", ok ? "pass" : "fail", ok ? T.m.expectOk(expect) : T.m.expectBad(exits.join(", "), expect));
   }
 
-  function stunExits(timeout = 5000) {
-    return new Promise((resolve) => {
-      let pc; const found = new Set();
+  // WebRTC candidates: srflx = the exit STUN saw (UDP); host = addresses on this device's own cards
+  let iceOnce = null;
+  const gatherIce = () => (iceOnce ||= new Promise((resolve) => {
+      let pc; const srflx = new Set(), host = new Set(); let finished = false;
       try {
         pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }, { urls: "stun:stun.l.google.com:19302" }] });
       } catch { resolve(null); return; }
-      const done = () => { try { pc.close(); } catch {} resolve([...found]); };
+      const done = () => { if (finished) return; finished = true; try { pc.close(); } catch {} resolve({ srflx: [...srflx], host: [...host] }); };
       pc.onicecandidate = (e) => {
         if (!e.candidate) return done();
-        const m = / (\S+) \d+ typ srflx/.exec(e.candidate.candidate);
-        if (m) found.add(m[1]);
+        const m = / (\S+) \d+ typ (srflx|host)/.exec(e.candidate.candidate);
+        if (m) (m[2] === "srflx" ? srflx : host).add(m[1]);
       };
       pc.createDataChannel("probe");
       pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(done);
-      setTimeout(done, timeout);
-    });
+      setTimeout(done, 5000);
+    }));
+  const stunExits = () => gatherIce().then((r) => r && r.srflx);
+
+  // Not routable on the internet: private, link-local, CGNAT, loopback, the TUN's fake-ip range, IPv6 ULA
+  function isPublic(ip) {
+    if (isV4(ip)) {
+      const [a, b] = ip.split(".").map(Number);
+      return !(a === 10 || a === 127 || a === 0 || a >= 224 || (a === 172 && b >= 16 && b <= 31) ||
+               (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127) ||
+               (a === 198 && (b === 18 || b === 19)));
+    }
+    return /^[23][0-9a-f]{0,3}:/i.test(ip);   // IPv6 global unicast 2000::/3
+  }
+
+  async function checkWebrtcLocal() {
+    const r = await gatherIce();
+    if (r === null) { setState("webrtc", "skip", T.m.noWebrtcLocal); return; }
+    const addrs = r.host.filter((a) => !a.endsWith(".local"));
+    if (!addrs.length) { setState("webrtc", "pass", T.m.localHidden); return; }
+    const pub = addrs.filter(isPublic);
+    if (pub.length) { setState("webrtc", "fail", T.m.localPublic((await Promise.all(pub.map(fmt))).join("<br>"))); return; }
+    setState("webrtc", "pass", T.m.localPrivate(addrs.map((a) => `<code>${a}</code>`).join("<br>")));
   }
 
   async function checkUdp(exits) {
@@ -335,15 +366,15 @@
     const j = await tryGet("https://api6.ipify.org?format=json", { json: true, timeout: 5000 });
     if (!j || !j.ip || !j.ip.includes(":")) { setState("ipv6", "pass", T.m.noV6); return; }
     const g6 = await geo(j.ip); const g4 = exits[0] ? await geo(exits[0]) : null;
-    const c6 = g6 && g6.country, c4 = g4 && g4.country, d = await fmt(j.ip);
-    if (c6 === home && c4 !== home) setState("ipv6", "fail", T.m.v6Leak(d));
+    const c6 = g6 && g6.country, c4 = g4 && g4.country, d = await fmt(j.ip), want = home === "UK" ? "GB" : home;
+    if (c6 === want && c4 !== want) setState("ipv6", "fail", T.m.v6Leak(d));
     else if (c6 && c4 && c6 !== c4) setState("ipv6", "fail", T.m.v6Diff(d));
     else setState("ipv6", "pass", T.m.v6Ok(d));
   }
 
   async function checkDns(exits, home) {
     const id = await tryGet("https://bash.ws/id");
-    if (!id || !/^\d+$/.test(id)) { setState("dns", "unknown", T.m.dnsDown + T.m.manual); return; }
+    if (!id || !/^[0-9a-f]{4,64}$/i.test(id)) { setState("dns", "unknown", T.m.dnsDown + T.m.manual); return; }
     // an image request triggers a real lookup (no CORS limits); in fake-ip mode the far end resolves it
     for (let i = 1; i <= 10; i++) { const img = new Image(); img.src = `https://${i}.${id}.bash.ws/?${Date.now()}`; }
     await new Promise((r) => setTimeout(r, 3500));
@@ -351,11 +382,11 @@
     if (!Array.isArray(data)) { setState("dns", "unknown", T.m.dnsCors(id) + T.m.manual); return; }
     const servers = data.filter((e) => e.type === "dns");
     if (!servers.length) { setState("dns", "unknown", T.m.dnsNone); return; }
-    const homeName = (HOME_NAMES[home] || home).toLowerCase();
-    const leaked = servers.filter((s) => String(s.country_name || "").toLowerCase().includes(homeName));
+    const want = home === "UK" ? "GB" : home;
+    const leaked = servers.filter((s) => String(s.country || "").toUpperCase() === want);
     const g4 = exits[0] ? await geo(exits[0]) : null;
     const d = servers.map((s) => `<code>${s.ip}</code> (${s.country_name || "?"}${s.asn ? ", " + s.asn : ""})`).join("<br>");
-    const leak = leaked.length && (!g4 || g4.country !== home);
+    const leak = leaked.length && (!g4 || g4.country !== want);
     setState("dns", leak ? "fail" : "pass", leak ? T.m.dnsLeak(d) : T.m.dnsOk(d));
   }
 
@@ -385,7 +416,8 @@
     history.replaceState(null, "", url);
     try {
       const exits = await checkExit(rounds);
-      await Promise.all([checkExpect(exits, expect), checkUdp(exits), checkIpv6(exits, home), checkDns(exits, home)]);
+      iceOnce = null;
+      await Promise.all([checkExpect(exits, expect), checkUdp(exits), checkWebrtcLocal(), checkIpv6(exits, home), checkDns(exits, home)]);
     } finally {
       summarize(); btn.disabled = false; btn.textContent = T.rerun;
     }
