@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airtight · Protection and self-test</title>
+<style>
+  :root {
+    --chamber: #E6ECF0; --plate: #F5F8FA; --ink: #13283B; --muted: #5C7080; --seam: #C9D4DC;
+    --sealed: #0E7A6B; --amber: #B7791F; --leak: #D23F2A; --focus: #2B63D9;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--chamber); color: var(--ink); padding: 24px 20px 48px;
+    font: 16px/1.6 -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  main { max-width: 680px; margin: 0 auto; }
+  a { color: var(--focus); }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; color: var(--muted); }
+  .top b { color: var(--ink); font-weight: 600; }
+  .top nav { display: flex; gap: 16px; flex-wrap: wrap; justify-content: flex-end; }
+  .top nav a { text-decoration: none; }
+  .top nav a[aria-current] { color: var(--ink); font-weight: 600; }
+  h1 { font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; margin: 20px 0 8px; }
+  .lede { color: var(--muted); margin: 0 0 24px; font-size: 15px; max-width: 36em; }
+  section.card { background: var(--plate); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+  h2 { font-size: 19px; margin: 0 0 4px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+
+  /* -- kill switch state: the page's one visual focus -- */
+  .state { display: flex; align-items: center; gap: 14px; margin: 6px 0 14px; }
+  .lamp { width: 18px; height: 18px; border-radius: 50%; background: var(--seam); flex: none; box-shadow: 0 0 0 5px rgba(201, 212, 220, .45); }
+  .lamp.on { background: var(--sealed); box-shadow: 0 0 0 5px rgba(14, 122, 107, .18); }
+  .state strong { font-size: 20px; font-weight: 600; }
+  .state small { display: block; color: var(--muted); font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button {
+    font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer;
+    color: var(--ink); background: #fff; border: 1px solid var(--seam);
+  }
+  button.primary { color: #fff; background: var(--ink); border-color: var(--ink); }
+  button.danger { color: #fff; background: var(--leak); border-color: var(--leak); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  label.opt { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin: 14px 0 0; cursor: pointer; }
+  label.opt input { margin-top: 4px; accent-color: var(--ink); }
+  label.opt small { display: block; color: var(--muted); font-size: 13px; }
+  pre.log {
+    margin: 14px 0 0; padding: 12px; background: #fff; border: 1px solid var(--seam); border-radius: 10px;
+    font: 12px/1.55 var(--mono); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
+  .warn { color: var(--amber); }
+
+  /* -- self-test -- */
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .fields label { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
+  select, input[type=text] {
+    font: 15px inherit; font-family: inherit; color: var(--ink); background: #fff;
+    border: 1px solid var(--seam); border-radius: 10px; padding: 9px 11px; width: 100%;
+  }
+  ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .step { background: #fff; border: 1px solid var(--seam); border-radius: 12px; padding: 14px 16px; }
+  .step header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .step h3 { font-size: 16px; margin: 0; font-weight: 600; }
+  .step h3 .n { font: 600 13px var(--mono); color: var(--muted); margin-right: 8px; }
+  .step p { margin: 6px 0 10px; font-size: 14px; color: var(--muted); }
+  .badge { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+  .badge.established { color: var(--sealed); } .badge.violated { color: var(--leak); } .badge.incomplete { color: var(--amber); }
+  .step button { padding: 9px 13px; font-size: 14px; }
+  .step details summary { cursor: pointer; margin: 8px 0 0; }
+  .step ul { margin: 10px 0 0; padding-left: 1.2em; font-size: 13px; }
+  .step li { margin: 2px 0; }
+  .step li b { font-weight: 600; }
+  .st-pass b { color: var(--sealed); } .st-fail b { color: var(--leak); } .st-warn b, .st-unknown b, .st-skip b { color: var(--amber); }
+  .verdict { display: flex; gap: 16px; align-items: center; margin-top: 16px; padding: 16px; background: #fff; border-radius: 12px; border: 1px solid var(--seam); }
+  .verdict .big { font-size: 22px; font-weight: 600; }
+  .verdict.established .big { color: var(--sealed); } .verdict.violated .big { color: var(--leak); } .verdict.incomplete .big { color: var(--amber); }
+  .verdict p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+  iframe.runner { position: absolute; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+
+  /* -- confirmation before turning the kill switch on -- */
+  dialog { border: 0; border-radius: 16px; padding: 22px; max-width: 520px; width: calc(100% - 32px); color: var(--ink); }
+  dialog::backdrop { background: rgba(19, 40, 59, .45); }
+  dialog h3 { margin: 0 0 10px; font-size: 19px; }
+  dialog ul { padding-left: 1.2em; margin: 0 0 12px; font-size: 14px; }
+  dialog li { margin: 6px 0; }
+  dialog code { font: 12px var(--mono); background: var(--plate); padding: 2px 5px; border-radius: 4px; word-break: break-all; }
+  dialog .row { justify-content: flex-end; margin-top: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 480px) { .fields { grid-template-columns: 1fr; } h1 { font-size: 26px; } }
+</style>
+<script src="../vendor/app.js"></script>
+</head>
+<body>
+<main>
+  <div class="top">
+    <b>Airtight</b>
+    <nav>
+      <a data-page="generate"></a><a data-page="audit"></a><a data-page="check"></a><a data-page="protect" aria-current="page"></a>
+      <a id="lang-switch" href="#"></a>
+    </nav>
+  </div>
+  <h1 data-t="title"></h1>
+  <p class="lede" data-t="lede"></p>
+
+  <section class="card" aria-labelledby="ks-title">
+    <h2 id="ks-title">Kill switch</h2>
+    <p class="sub" data-t="ksWhat"></p>
+    <div class="state" aria-live="polite"><span class="lamp" id="lamp"></span><div><strong id="ks-state"></strong><small id="ks-since"></small></div></div>
+    <div class="row">
+      <button type="button" class="primary" id="ks-up"></button>
+      <button type="button" id="ks-down"></button>
+      <button type="button" id="ks-pause"></button>
+      <button type="button" id="ks-doctor"></button>
+    </div>
+    <label class="opt"><input type="checkbox" id="ks-strict"><span><span data-t="strict"></span><small data-t="strictSub"></small></span></label>
+    <p class="note" id="ks-busy" hidden></p>
+    <pre class="log" id="ks-log" hidden></pre>
+  </section>
+
+  <section class="card" aria-labelledby="st-title">
+    <h2 id="st-title" data-t="stTitle"></h2>
+    <p class="sub" data-t="stWhat"></p>
+    <div class="fields">
+      <label><span data-t="home"></span><select id="home"></select></label>
+      <label><span data-t="expect"></span><input type="text" id="expect" spellcheck="false" placeholder="AU / 203.0.113.50"></label>
+    </div>
+    <ol class="steps" id="steps"></ol>
+    <div class="verdict" id="verdict"><div><div class="big" id="v-big"></div><p id="v-text"></p></div></div>
+    <div class="row" style="margin-top: 12px"><button type="button" id="copy"></button></div>
+  </section>
+</main>
+
+<dialog id="confirm" aria-labelledby="c-title">
+  <h3 id="c-title"></h3>
+  <ul id="c-list"></ul>
+  <p id="c-recover" style="font-size: 14px; margin: 0"></p>
+  <label class="opt"><input type="checkbox" id="c-ok"><span id="c-ok-text"></span></label>
+  <div class="row"><button type="button" id="c-cancel"></button><button type="button" class="danger" id="c-go" disabled></button></div>
+</dialog>
+
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const lang = q.has("lang") ? (q.get("lang") === "zh" ? "zh" : "en") : (/^zh/i.test(navigator.language) ? "zh" : "en");
+  const zh = lang === "zh";
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+  const HOMES = { US: ["United States", "美国"], CN: ["Mainland China", "中国大陆"], UK: ["United Kingdom", "英国"], CA: ["Canada", "加拿大"],
+    AU: ["Australia", "澳大利亚"], DE: ["Germany", "德国"], FR: ["France", "法国"], JP: ["Japan", "日本"], KR: ["South Korea", "韩国"],
+    SG: ["Singapore", "新加坡"], HK: ["Hong Kong", "香港"], TW: ["Taiwan", "台湾"], RU: ["Russia", "俄罗斯"], IR: ["Iran", "伊朗"] };
+
+  const L = zh ? {
+    nav: { generate: "生成配置", audit: "配置体检", check: "泄漏检测", protect: "保护与自检" }, switchTo: "English",
+    title: "保护与自检",
+    lede: "kill switch 让代理一停就断网；自检在开启后、换网、休眠和代理重启之后各测一遍，确认任何时候都不漏。",
+    ksWhat: "开启后，只有代理程序能联网。代理停止或崩溃时，其他程序一个包也发不出去。",
+    on: "已开启", off: "未开启", since: (t) => `开启于 ${new Date(t).toLocaleString()}`, offSub: "代理停止时，程序会直接用你的网络联网。",
+    up: "开启", down: "关闭", pause: "暂停 2 分钟", doctor: "诊断",
+    strict: "代理程序自己也不许直连",
+    strictSub: "更严格：配置里的直连网站（比如本地网站）也会打不开。一般不需要。",
+    busy: { up: "正在开启，请在系统弹出的窗口里输入密码或同意…", down: "正在关闭…", pause: "已暂停 2 分钟：请完成 Wi-Fi 登录等操作，到时自动恢复保护。", doctor: "正在诊断…" },
+    cancelled: "已取消：没有获得管理员权限，什么都没有改动。",
+    failed: "没有成功，下面是输出：",
+    cTitle: "开启 kill switch 之前",
+    cList: [
+      "开启后，<b>只有代理程序能联网</b>。代理停止、退出或崩溃时，<b>整台电脑断网</b>。",
+      "<b>重启电脑后仍然有效</b>：开机后到代理连上之前，也是断网的。",
+      "<b>其他 VPN 会被拦住</b>（比如公司 VPN）。用它们之前先在这里关闭 kill switch。",
+      "请先确认<b>代理客户端正在运行并已连上</b>：kill switch 要从它的配置里读取节点地址。",
+    ],
+    cRecover: (c) => `恢复方法：在本页点「关闭」。如果本应用打不开，以管理员身份运行：<br><code>${esc(c)}</code>`,
+    cOk: "我已了解：代理停止时会断网", cCancel: "取消", cGo: "开启",
+    stTitle: "完整自检",
+    stWhat: "按顺序做五步，每一步完成后点「运行」。不方便做的可以跳过，但跳过的步骤会让结论变成「证据不足」。",
+    home: "你在哪里", expect: "预期出口（可选）：国家代码或落地 IP",
+    run: "运行", rerun: "再测一次", skip: "跳过", skipped: "已跳过", notRun: "未运行", running: "检测中…",
+    steps: [
+      ["基线", "代理已连上、kill switch 已开启时，先测一遍。"],
+      ["切换网络", "断开 Wi-Fi 再重新连上（或换到手机热点），等代理重新连上后点运行。"],
+      ["休眠唤醒", "让电脑睡眠至少一分钟，唤醒后等代理重新连上，再点运行。"],
+      ["重启代理", "完全退出代理客户端再重新打开，连上后点运行。"],
+      ["故障演练", "退出代理客户端，先不要重新打开，然后点运行：检查代理停止时有没有流量漏出去。测完请重新打开代理。"],
+    ],
+    v: { established: "已确立", violated: "已违反", incomplete: "证据不足" },
+    vText: {
+      established: "每一步都运行并通过：开启后、换网、休眠、代理重启和代理停止时都没有泄漏。",
+      violated: "至少一步发现了泄漏，展开对应步骤查看详情。",
+      incomplete: "没有发现泄漏，但还有步骤没运行、被跳过或检测没能完成，所以不算通过。",
+    },
+    state: { pass: "通过", fail: "泄漏", warn: "注意", unknown: "无法判断", skip: "跳过" },
+    drillOk: "代理停止后，没有任何流量出去。",
+    drillLeak: (ip) => `代理停止后仍有流量出去，出口是 ${ip}。kill switch 没有开启，或者没有生效。`,
+    drillSame: "出口和基线时一样，看起来代理还在运行。请确认已完全退出代理客户端，再测一次。",
+    drillNoBase: "先运行第 1 步，才能判断代理是否真的停止了。",
+    drillKsOff: "提示：kill switch 未开启时，这一步必然不通过。",
+    copy: "复制报告", copied: "已复制", details: "查看各项结果", report: "Airtight 自检报告",
+    reportPrivacy: "（报告里有出口 IP，分享前可以删掉）",
+  } : {
+    nav: { generate: "Make a config", audit: "Config audit", check: "Leak check", protect: "Protect" }, switchTo: "中文",
+    title: "Protection and self-test",
+    lede: "The kill switch cuts the network the moment the proxy stops. The self-test checks again after a network change, sleep and a proxy restart, so you know nothing leaks at any of those moments.",
+    ksWhat: "When it is on, only the proxy can reach the internet. If the proxy stops or crashes, no other program can send a single packet.",
+    on: "On", off: "Off", since: (t) => `On since ${new Date(t).toLocaleString()}`, offSub: "If the proxy stops, programs go online through your own connection.",
+    up: "Turn on", down: "Turn off", pause: "Pause 2 minutes", doctor: "Diagnose",
+    strict: "Don’t let the proxy itself go direct either",
+    strictSub: "Stricter: sites your config sends direct (such as local sites) stop working too. Rarely needed.",
+    busy: { up: "Turning on. Enter your password or approve in the system dialog…", down: "Turning off…", pause: "Paused for 2 minutes: finish a Wi-Fi sign-in now. Protection returns on its own.", doctor: "Diagnosing…" },
+    cancelled: "Cancelled: no administrator rights were given, and nothing changed.",
+    failed: "That didn’t work. The output:",
+    cTitle: "Before you turn the kill switch on",
+    cList: [
+      "Only the proxy can reach the internet. <b>When the proxy stops, quits or crashes, the whole computer goes offline.</b>",
+      "<b>It stays on after a restart</b>: from startup until the proxy connects, you are offline too.",
+      "<b>Other VPNs are blocked</b> (a work VPN, for example). Turn the kill switch off here before you use one.",
+      "Make sure <b>your proxy app is running and connected</b>: the kill switch reads the node addresses from its config.",
+    ],
+    cRecover: (c) => `To undo it: press “Turn off” on this page. If this app won’t open, run this as administrator:<br><code>${esc(c)}</code>`,
+    cOk: "I understand: when the proxy stops, I will be offline", cCancel: "Cancel", cGo: "Turn on",
+    stTitle: "Full self-test",
+    stWhat: "Five steps in order; press Run after each. You can skip one, but a skipped step makes the result “not proven”.",
+    home: "You are in", expect: "Expected exit (optional): country code or landing IP",
+    run: "Run", rerun: "Run again", skip: "Skip", skipped: "Skipped", notRun: "Not run", running: "Checking…",
+    steps: [
+      ["Baseline", "With the proxy connected and the kill switch on, check once."],
+      ["Network change", "Turn Wi-Fi off and on again (or switch to a phone hotspot). When the proxy is connected again, press Run."],
+      ["Sleep and wake", "Put the computer to sleep for at least a minute. After waking, wait for the proxy to reconnect, then press Run."],
+      ["Proxy restart", "Quit the proxy app completely and open it again. When it is connected, press Run."],
+      ["Failure drill", "Quit the proxy app and leave it closed, then press Run: this checks whether anything leaves while the proxy is stopped. Open the proxy again afterwards."],
+    ],
+    v: { established: "Sealed", violated: "Leaking", incomplete: "Not proven" },
+    vText: {
+      established: "Every step ran and passed: no leak after turning on, a network change, sleep, a proxy restart, or with the proxy stopped.",
+      violated: "At least one step found a leak. Open it for the details.",
+      incomplete: "No leak was found, but a step has not run, was skipped, or could not finish, so this is not a pass.",
+    },
+    state: { pass: "Pass", fail: "Leak", warn: "Notice", unknown: "Unclear", skip: "Skipped" },
+    drillOk: "With the proxy stopped, nothing got out.",
+    drillLeak: (ip) => `Traffic still got out with the proxy stopped, from ${ip}. The kill switch is off or not working.`,
+    drillSame: "The exit is the same as in the baseline, so the proxy seems to be still running. Quit the proxy app completely and run again.",
+    drillNoBase: "Run step 1 first, so this step can tell whether the proxy really stopped.",
+    drillKsOff: "Note: with the kill switch off, this step always fails.",
+    copy: "Copy report", copied: "Copied", details: "Show each check", report: "Airtight self-test report",
+    reportPrivacy: "(the report contains exit IPs; remove them before sharing)",
+  };
+
+  // -- page text and navigation --
+  document.documentElement.lang = zh ? "zh-CN" : "en";
+  document.title = "Airtight · " + L.title;
+  document.querySelectorAll("[data-t]").forEach((el) => { el.textContent = L[el.dataset.t]; });
+  document.querySelectorAll("a[data-page]").forEach((a) => {
+    a.textContent = L.nav[a.dataset.page];
+    a.href = `../${a.dataset.page}/index.html` + (zh ? "?lang=zh" : "");
+  });
+  $("#lang-switch").textContent = L.switchTo;
+  $("#lang-switch").href = "index.html?lang=" + (zh ? "en" : "zh");
+  for (const [k, v] of Object.entries(HOMES)) $("#home").add(new Option(v[zh ? 1 : 0], k));
+  $("#home").value = localStorage.getItem("airtight.home") || (zh ? "CN" : "US");
+  $("#expect").value = localStorage.getItem("airtight.expect") || "";
+  $("#home").addEventListener("change", () => localStorage.setItem("airtight.home", $("#home").value));
+  $("#expect").addEventListener("change", () => localStorage.setItem("airtight.expect", $("#expect").value.trim()));
+  ["up", "down", "pause", "doctor"].forEach((a) => { $("#ks-" + a).textContent = L[a]; });
+
+  // -- kill switch --
+  let ks = { on: false, recover: "" }, busy = false;
+  async function refresh() {
+    try { ks = await invoke("ks_status"); } catch { ks = { on: false, recover: "" }; }
+    $("#lamp").className = "lamp" + (ks.on ? " on" : "");
+    $("#ks-state").textContent = ks.on ? L.on : L.off;
+    $("#ks-since").textContent = ks.on ? (ks.since ? L.since(ks.since) : "") : L.offSub;
+    $("#ks-up").hidden = ks.on; $("#ks-down").hidden = !ks.on; $("#ks-pause").hidden = !ks.on;
+    $("#ks-strict").closest("label").hidden = ks.on;
+    ["up", "down", "pause", "doctor"].forEach((a) => { $("#ks-" + a).disabled = busy; });
+  }
+  async function act(action) {
+    busy = true; await refresh();
+    $("#ks-busy").hidden = false; $("#ks-busy").textContent = L.busy[action];
+    $("#ks-log").hidden = true;
+    try {
+      const r = await invoke("ks_run", { action, lang, noCoreDirect: $("#ks-strict").checked });
+      $("#ks-busy").textContent = r.cancelled ? L.cancelled : r.ok ? "" : L.failed;
+      $("#ks-busy").hidden = r.ok;
+      if (r.output) { $("#ks-log").hidden = false; $("#ks-log").textContent = r.output; }
+    } catch (e) {
+      $("#ks-busy").textContent = String(e);
+    } finally {
+      busy = false; await refresh();
+    }
+  }
+  const dlg = $("#confirm");
+  $("#c-title").textContent = L.cTitle;
+  $("#c-ok-text").textContent = L.cOk; $("#c-cancel").textContent = L.cCancel; $("#c-go").textContent = L.cGo;
+  $("#c-ok").addEventListener("change", () => { $("#c-go").disabled = !$("#c-ok").checked; });
+  $("#c-cancel").addEventListener("click", () => dlg.close());
+  $("#c-go").addEventListener("click", () => { dlg.close(); act("up"); });
+  $("#ks-up").addEventListener("click", () => {
+    $("#c-list").innerHTML = L.cList.map((x) => `<li>${x}</li>`).join("");
+    $("#c-recover").innerHTML = L.cRecover(ks.recover);
+    $("#c-ok").checked = false; $("#c-go").disabled = true;
+    dlg.showModal();
+  });
+  $("#ks-down").addEventListener("click", () => act("down"));
+  $("#ks-pause").addEventListener("click", () => act("pause"));
+  $("#ks-doctor").addEventListener("click", () => act("doctor"));
+
+  // -- self-test --
+  // The checks are the leak check page's own, run in a hidden frame: one source for both.
+  let frame = null;
+  function runner() {
+    if (frame) return frame;
+    frame = new Promise((resolve, reject) => {
+      const f = document.createElement("iframe");
+      f.className = "runner"; f.setAttribute("aria-hidden", "true"); f.tabIndex = -1;
+      f.src = "../check/index.html" + (zh ? "?lang=zh" : "");
+      f.onload = () => {
+        const wait = (n) => (f.contentWindow.airtightCheck ? resolve(f.contentWindow) : n ? setTimeout(() => wait(n - 1), 100) : reject(new Error("check page")));
+        wait(50);
+      };
+      document.body.append(f);
+    });
+    return frame;
+  }
+  const results = L.steps.map(() => null);   // {verdict, items, at, detail}
+  const verdictOf = (v) => (v === "pass" ? "established" : v === "fail" ? "violated" : "incomplete");
+
+  async function drill() {
+    const get = async (url, json) => {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 5000);
+      try { const r = await fetch(url + (url.includes("?") ? "&" : "?") + "_=" + Math.random(), { cache: "no-store", signal: ctl.signal });
+            return json ? (await r.json()).ip : (await r.text()).trim(); }
+      catch { return null; } finally { clearTimeout(t); }
+    };
+    const ips = (await Promise.all([get("https://api.ipify.org?format=json", true), get("https://ipv4.icanhazip.com"),
+                                    get("https://api.ipify.org?format=json", true)])).filter(Boolean);
+    const base = results[0] && results[0].exit;
+    if (!ips.length) return { verdict: "established", detail: L.drillOk };
+    if (!base) return { verdict: "incomplete", detail: L.drillNoBase };
+    if (ips.every((ip) => ip === base)) return { verdict: "incomplete", detail: L.drillSame };
+    return { verdict: "violated", detail: L.drillLeak(ips.find((ip) => ip !== base)) + (ks.on ? "" : " " + L.drillKsOff) };
+  }
+
+  async function runStep(i) {
+    const btn = document.querySelector(`#step-${i} .go`);
+    btn.disabled = true; btn.textContent = L.running;
+    try {
+      if (i === 4) {
+        results[i] = { ...(await drill()), at: new Date() };
+      } else {
+        const w = await runner();
+        const r = await w.airtightCheck({ home: $("#home").value, expect: $("#expect").value.trim(), rounds: 8 });
+        const exitItem = r.items.find((x) => x.id === "exit");
+        const m = exitItem && /(\d{1,3}(?:\.\d{1,3}){3})/.exec(exitItem.text);
+        results[i] = { verdict: verdictOf(r.verdict), items: r.items, exit: m && m[1], at: new Date() };
+      }
+    } catch (e) {
+      results[i] = { verdict: "incomplete", detail: String(e), at: new Date() };
+    }
+    render();
+  }
+
+  function render() {
+    $("#steps").innerHTML = L.steps.map(([title, how], i) => {
+      const r = results[i];
+      const badge = !r ? `<span class="badge">${L.notRun}</span>` : r.skipped ? `<span class="badge incomplete">${L.skipped}</span>`
+        : `<span class="badge ${r.verdict}">${L.v[r.verdict]}</span>`;
+      const list = r && r.items ? `<ul>${r.items.map((x) => `<li class="st-${x.state}"><b>${esc(L.state[x.state] || x.state)}</b> · ${esc(x.name)}：${esc(x.text.replace(/\s+/g, " ").slice(0, 220))}</li>`).join("")}</ul>` : "";
+      // a sealed step folds its details away; anything else shows them
+      const items = list && r.verdict === "established" ? `<details><summary class="note">${L.details}</summary>${list}</details>` : list;
+      const detail = r && r.detail ? `<ul><li>${esc(r.detail)}</li></ul>` : "";
+      return `<li class="step" id="step-${i}"><header><h3><span class="n">${i + 1}</span>${title}</h3>${badge}</header>
+        <p>${how}</p><div class="row"><button type="button" class="go primary">${r && !r.skipped ? L.rerun : L.run}</button>
+        <button type="button" class="skip">${L.skip}</button></div>${items}${detail}</li>`;
+    }).join("");
+    document.querySelectorAll(".step").forEach((el, i) => {
+      el.querySelector(".go").addEventListener("click", () => runStep(i));
+      el.querySelector(".skip").addEventListener("click", () => { results[i] = { skipped: true, verdict: "incomplete", at: new Date() }; render(); });
+    });
+    const overall = results.some((r) => r && !r.skipped && r.verdict === "violated") ? "violated"
+      : results.every((r) => r && !r.skipped && r.verdict === "established") ? "established" : "incomplete";
+    $("#verdict").className = "verdict " + overall;
+    $("#v-big").textContent = L.v[overall];
+    $("#v-text").textContent = L.vText[overall];
+    $("#verdict").dataset.overall = overall;
+  }
+
+  $("#copy").textContent = L.copy;
+  $("#copy").addEventListener("click", async () => {
+    const lines = [`${L.report} · ${new Date().toLocaleString()}`, `Kill switch: ${ks.on ? L.on : L.off} · ${L.home}: ${$("#home").value}` +
+      ($("#expect").value.trim() ? ` · ${L.expect.split(/[(:：（]/)[0]}: ${$("#expect").value.trim()}` : ""),
+      `${L.v[$("#verdict").dataset.overall]}: ${$("#v-text").textContent}`, ""];
+    L.steps.forEach(([title], i) => {
+      const r = results[i];
+      lines.push(`${i + 1}. ${title}: ${!r ? L.notRun : r.skipped ? L.skipped : L.v[r.verdict]}${r && r.at ? " · " + r.at.toLocaleTimeString() : ""}`);
+      if (r && r.items) r.items.forEach((x) => lines.push(`   ${L.state[x.state] || x.state} · ${x.name}: ${x.text.replace(/\s+/g, " ").slice(0, 200)}`));
+      if (r && r.detail) lines.push("   " + r.detail);
+    });
+    lines.push("", L.reportPrivacy);
+    try { await navigator.clipboard.writeText(lines.join("\n")); $("#copy").textContent = L.copied; }
+    catch { $("#ks-log").hidden = false; $("#ks-log").textContent = lines.join("\n"); }
+    setTimeout(() => { $("#copy").textContent = L.copy; }, 1500);
+  });
+
+  refresh();
+  render();
+  setInterval(() => { if (!busy) refresh(); }, 5000);
+})();
+</script>
+</body>
+</html>

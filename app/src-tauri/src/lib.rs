@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod killswitch;
+
 use serde::Serialize;
 use tauri::Manager;
 
@@ -148,6 +150,42 @@ fn open_link(url: String) -> Result<(), String> {
     open::that(url).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct KsStatus {
+    on: bool,
+    since: Option<String>,
+    os: &'static str,
+    recover: String,
+}
+
+/// On or off, from the marker the scripts keep: no administrator rights needed
+#[tauri::command]
+fn ks_status() -> KsStatus {
+    let os = killswitch::this_os();
+    let since = fs::read_to_string(killswitch::marker(os)).ok().map(|s| s.trim().to_string());
+    let recover = match os {
+        killswitch::Os::Windows => "powershell -ExecutionPolicy Bypass -Command \"Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule\"  (as administrator)",
+        killswitch::Os::MacOs => "sudo pfctl -a com.apple/250.Airtight -F all",
+        killswitch::Os::Linux => "sudo nft delete table inet airtight",
+    };
+    KsStatus {
+        on: since.is_some(),
+        since,
+        os: match os { killswitch::Os::Windows => "windows", killswitch::Os::MacOs => "macos", killswitch::Os::Linux => "linux" },
+        recover: recover.into(),
+    }
+}
+
+/// Turn the kill switch on or off, pause it, or diagnose: asks the system for administrator rights
+#[tauri::command]
+async fn ks_run(app: tauri::AppHandle, action: String, lang: String, no_core_direct: bool) -> Result<killswitch::Outcome, String> {
+    let action = killswitch::Action::parse(&action).ok_or("unknown action")?;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || killswitch::run(&dir, action, &lang, no_core_direct))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 fn start_local(dir: PathBuf) -> Result<Local, String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // shares left over from a run that was closed before they expired
@@ -184,7 +222,7 @@ pub fn run() {
             app.manage(start_local(dir)?);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![publish, share_lan, open_link])
+        .invoke_handler(tauri::generate_handler![publish, share_lan, open_link, ks_status, ks_run])
         .run(tauri::generate_context!())
         .expect("error while running Airtight");
 }

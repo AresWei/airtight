@@ -20,6 +20,7 @@ copy(path.join(root, "check/airtight_audit.py"), path.join(out, "vendor/src/airt
 copy(path.join(root, "docs/generate/airtight_web.py"), path.join(out, "generate/airtight_web.py"));
 copy(path.join(here, "ui/app.js"), path.join(out, "vendor/app.js"));
 copy(path.join(here, "ui/index.html"), path.join(out, "index.html"));
+copy(path.join(here, "ui/protect/index.html"), path.join(out, "protect/index.html"));   // app only: needs the kill switch
 
 const cdn = (pkg) => new RegExp(`<script src="https://cdn\\.jsdelivr\\.net/npm/${pkg}@[^"]+"[^>]*></script>`, "s");
 for (const page of ["generate", "audit", "check"]) {

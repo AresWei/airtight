@@ -54,6 +54,26 @@ How the config travels:
 
 One-click import uses the full config file, which downloads your subscription itself, so it needs your subscription link. The proxy app updates the profile from the same local address; keep Airtight open when it does, or change your answers and import again.
 
+## Protect: the kill switch and the self-test
+
+The **Protect** page turns the kill switch on and off without a terminal.
+
+- **Turn on** first shows what will change: when the proxy stops, the whole computer goes offline; it stays on after a restart; other VPNs are blocked; and how to undo it if the app won't open. You tick that you understand, then the system asks for your password (UAC on Windows). Make sure the proxy app is running and connected first.
+- **Turn off**, **Pause 2 minutes** (for a Wi-Fi sign-in page) and **Diagnose** work the same way.
+- The kill switch scripts are built into the app. Before one runs as administrator, its SHA-256 is checked against the copy in the app, so a script changed on disk is refused.
+
+The **full self-test** runs the leak check at the moments leaks usually happen, and you do each event yourself:
+
+| Step | What you do first |
+|---|---|
+| Baseline | Nothing: proxy connected, kill switch on |
+| Network change | Turn Wi-Fi off and on, or switch to a phone hotspot |
+| Sleep and wake | Sleep for at least a minute, then wake |
+| Proxy restart | Quit the proxy app and open it again |
+| Failure drill | Quit the proxy app and leave it closed: nothing may get out |
+
+The result is one of three: **sealed** (every step ran and passed), **leaking** (any step found a leak), or **not proven** (no leak found, but a step was skipped or could not finish, so it is not a pass). **Copy report** gives a text summary to keep or share; it contains exit IPs.
+
 ## Build it yourself
 
 ```bash

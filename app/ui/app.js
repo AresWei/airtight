@@ -40,8 +40,23 @@
   document.head.append(css);
 
   let last = null, shareTimer = 0;
-  document.addEventListener("airtight:generated", (e) => { last = e.detail; render(); });
+  document.addEventListener("airtight:generated", (e) => {
+    last = e.detail; render();
+    if (!last) return;   // the self-test on the Protect page starts from this setup
+    const p = last.profile, land = p.landing && p.landing[0];
+    localStorage.setItem("airtight.home", p.region.home);
+    localStorage.setItem("airtight.expect", land && /^[0-9.]+$/.test(land.server) ? land.server : (p.region.exit || []).length === 1 ? p.region.exit[0] : "");
+  });
   document.addEventListener("DOMContentLoaded", () => {
+    // the Protect page (kill switch and self-test) exists only in the app: link it from every page
+    const ls = document.getElementById("lang-switch");
+    if (ls && !document.querySelector('a[data-page="protect"]')) {
+      const a = document.createElement("a");
+      a.href = "../protect/index.html" + (zh ? "?lang=zh" : "");
+      a.textContent = t("Protect", "保护与自检");
+      ls.parentNode.insertBefore(a, ls);
+      if (ls.parentNode.classList.contains("lang")) ls.parentNode.insertBefore(document.createTextNode(" · "), ls);
+    }
     // A one-click import needs a config that stands on its own, so the app defaults to the full file
     const fine = document.getElementById("fine");   // everything ships inside the app: no CDN here
     if (fine) fine.innerHTML = fine.innerHTML.replace(/ \(from jsDelivr\)|（来自 jsDelivr）| Both load from jsDelivr\.|，二者都来自 jsDelivr/g, "")
