@@ -4,7 +4,19 @@
 
 把三个工具放进一个窗口：生成配置、体检配置、检测泄漏。可以离线使用，还能做到网页做不到的事：把配置直接交给代理客户端。
 
-从[最新发布](https://github.com/AresWei/airtight/releases/latest)下载：
+用一行命令安装。脚本会从[发布页](https://github.com/AresWei/airtight/releases)下载安装包，与发布页的 `SHA256SUMS` 比对后，为当前用户安装：
+
+```powershell
+# Windows（PowerShell）
+irm https://raw.githubusercontent.com/AresWei/airtight/main/app/install.ps1 | iex
+```
+
+```bash
+# macOS 和 Linux
+curl -fsSL https://raw.githubusercontent.com/AresWei/airtight/main/app/install.sh | bash
+```
+
+也可以自己从发布页下载：
 
 | 系统 | 文件 |
 |---|---|
@@ -12,7 +24,7 @@
 | macOS（Intel 和 Apple 芯片通用） | `Airtight_…_universal.dmg` |
 | Linux | `.AppImage`、`.deb` 或 `.rpm` |
 
-应用目前还没有代码签名，首次启动时系统会提示：
+应用没有代码签名。用上面的命令安装时不会弹警告；用浏览器下载的话，首次启动时系统会提示：
 
 - **Windows**：出现「Windows 已保护你的电脑」→ 点**更多信息** → **仍要运行**。
 - **macOS**：先打开一次，然后到**系统设置 → 隐私与安全性**，点**仍要打开**。

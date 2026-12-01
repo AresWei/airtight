@@ -10,7 +10,7 @@ jobs:
         with: {python-version: "3.12"}
 
       - name: shellcheck
-        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh tests/e2e_linux.sh tools/regen.sh
+        run: shellcheck -S warning killswitch/linux/airtight.sh killswitch/macos/airtight.sh tests/test_parsing.sh tests/e2e_linux.sh tools/regen.sh app/install.sh
 
       - name: kill switch parsing (first hop vs landing)
         run: bash tests/test_parsing.sh

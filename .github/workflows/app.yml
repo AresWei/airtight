@@ -96,3 +96,30 @@ jobs:
         run: |
           PRE=""; case "$GITHUB_REF_NAME" in *-*) PRE="--prerelease";; esac
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file notes.md $PRE
+
+  # The one-line installers, run for real against the release that was just published
+  verify-install:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.sh
+        if: runner.os != 'Windows'
+        run: |
+          bash app/install.sh "$GITHUB_REF_NAME"
+          if [ "$RUNNER_OS" = macOS ]; then test -d /Applications/Airtight.app || test -d "$HOME/Applications/Airtight.app"
+          else test -x "$HOME/.local/bin/airtight-app"; fi
+      - name: install.ps1 (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & .\app\install.ps1 -Version $env:GITHUB_REF_NAME
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Airtight" -Filter *.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "Airtight was not installed" }
+          Write-Host "installed: $($exe.FullName)"

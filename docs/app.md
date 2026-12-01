@@ -4,7 +4,19 @@
 
 One window for the three tools: make a config, audit a config, check for leaks. It works offline and adds what a web page cannot do: hand the config straight to the proxy app.
 
-Download it from the [latest release](https://github.com/AresWei/airtight/releases/latest):
+Install it with one command. The script downloads the installer from the [releases](https://github.com/AresWei/airtight/releases), checks it against the release's `SHA256SUMS`, and installs it for your user:
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/AresWei/airtight/main/app/install.ps1 | iex
+```
+
+```bash
+# macOS and Linux
+curl -fsSL https://raw.githubusercontent.com/AresWei/airtight/main/app/install.sh | bash
+```
+
+Or download it yourself from the releases page:
 
 | System | File |
 |---|---|
@@ -12,7 +24,7 @@ Download it from the [latest release](https://github.com/AresWei/airtight/releas
 | macOS (Intel and Apple silicon) | `Airtight_…_universal.dmg` |
 | Linux | `.AppImage`, `.deb` or `.rpm` |
 
-The app is not code-signed yet, so the system warns on first start:
+The app is not code-signed. Installed with the command above, it starts without a warning. Downloaded with a browser, the system warns on first start:
 
 - **Windows:** "Windows protected your PC" → **More info** → **Run anyway**.
 - **macOS:** open it once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**.
