@@ -152,7 +152,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 |---|---|---|
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
-| 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、IPv6、DNS |
+| 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对） |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
@@ -227,7 +227,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 [PASS] exit    12/12 次请求，出口唯一：203.0.113.50（= 预期落地）
 [PASS] udp     UDP 无出口（被封锁或不可用）——不会从别处泄漏
 [PASS] ipv6    无 IPv6 出口
-[PASS] dns     解析器：198.51.100.53 United States AS13335
+[PASS] dns     解析器：198.51.100.53 US AS13335 Cloudflare [Mullvad, bash.ws]
 [PASS] dot     DoT(853) 已被阻断
 [PASS] kill    代理进程被杀后所有出站均失败（kill switch 生效）
 [SKIP] webrtc  需浏览器检测：https://browserleaks.com/webrtc
@@ -252,7 +252,8 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
 - **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
 - **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。
-- **WebRTC** 需在浏览器侧限制（如 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
+- **WebRTC 本机地址**由网页直接读取，任何代理都挡不住。检测页如果显示公网地址，请关闭网卡的 IPv6，或在浏览器里限制 WebRTC（Firefox：`media.peerconnection.ice.default_address_only`；Chrome：WebRTC Network Limiter 扩展；也可用 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
+- **DNS「注意」**：没有解析器位于你所在的国家，但有的不在出口所在地。按解析器判断访客位置的网站会看到那个国家，解析器的运营方也能看到你查询的域名。可能的原因之一：机场的国内中转节点替你解析了域名。
 - **提示信息的语言**：kill switch、检测脚本和生成器默认输出英文；系统语言为中文，或设置 `AIRTIGHT_LANG=zh` 时输出中文（sudo 下写成 `sudo AIRTIGHT_LANG=zh ./airtight.sh …`；PowerShell 中先执行 `$env:AIRTIGHT_LANG='zh'`）。生成的配置文件不受影响。
 - **这不是匿名工具**。Airtight 解决的是技术性泄漏；时区、语言、浏览器指纹、账号关联不在范围内。
 - 本项目仅用于网络技术研究与个人隐私保护，请遵守所在地法律法规。

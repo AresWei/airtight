@@ -190,6 +190,18 @@ Besides the egress allowlist, the kill switch also:
 
 On a phone, open the [leak checker](https://areswei.github.io/airtight/check/) in the browser. On a computer you can also run the script.
 
+What they check:
+
+| Check | Leak it catches |
+|---|---|
+| Single exit | Requests to several services leave from more than one IP (nodes switching, or some traffic taking another path) |
+| Expected exit | The exit is not your landing IP, or not in the country you pinned |
+| UDP exit | WebRTC, QUIC and calls leave from a different IP than TCP |
+| WebRTC local address (web) | Web pages can read a public address straight off your network card, usually a global IPv6, with no packet sent |
+| IPv6 | IPv6 goes out directly, or from a different country than IPv4 |
+| DNS resolver | The resolvers that really look names up for you are in your country. Two services cross-check this (bash.ws, and Mullvad in the script). A **notice** means none is in your country but some are not where your exit is: sites that locate you by your resolver see that country, and its operator sees the names you look up |
+| DoT, kill switch (script) | Port 853 reaches the internet; traffic still leaves when the proxy core is killed |
+
 <p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
 <p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
@@ -221,6 +233,7 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 - **Don't point system DNS at your router.** Those queries bypass the TUN and will be blocked. `doctor` detects this and shows the fix.
 - **iOS has no system-level kill switch.** See the [iPhone guide](docs/ios.md) for what Airtight does instead.
 - **Messages are in English** for the kill switch, the checker and the generator. They switch to Chinese when the system language is Chinese or `AIRTIGHT_LANG=zh` is set (with sudo: `sudo AIRTIGHT_LANG=zh ./airtight.sh …`; in PowerShell: `$env:AIRTIGHT_LANG='zh'`). Generated config files are the same either way.
+- **WebRTC local addresses** are read by the page itself, so no proxy can hide them. If the checker shows a public one, turn off IPv6 on the network card, or limit WebRTC in the browser (Firefox: `media.peerconnection.ice.default_address_only`; Chrome: the WebRTC Network Limiter extension).
 - **This is not an anonymity tool.** Airtight fixes technical leaks. Time zone, language, browser fingerprinting and account linking are out of scope.
 - For network research and personal privacy. Follow the laws where you live.
 
