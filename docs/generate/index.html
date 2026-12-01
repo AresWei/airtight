@@ -514,7 +514,13 @@
     // The generator's notes are written for the command line: drop the step prefix and the profile hint
     steps.push(...r.notes.filter((n) => !/\[shadowrocket\] dns/.test(n))
                          .map((n) => esc(n.replace(/^(In the app, step \d+: |App 内操作 \d+：)/, ""))));
-    steps.push(L.checkStep(checkUrl));
+    // the leak check opens with this setup's home country and expected exit already filled in
+    const cq = new URLSearchParams({ home: p.region.home });
+    if (lang === "zh") cq.set("lang", "zh");
+    const land = p.landing && p.landing[0];
+    const expect = land && /^[0-9.]+$/.test(land.server) ? land.server : (p.region.exit || []).length === 1 ? p.region.exit[0] : "";
+    if (expect) cq.set("expect", expect);
+    steps.push(L.checkStep(`../check/?${cq}`));
     if (app !== "shadowrocket") steps.push(L.killStep(`https://github.com/AresWei/airtight/blob/main/${lang === "zh" ? "README.zh-CN.md#2-启用-kill-switch" : "README.md#kill-switch"}`));
     $("#steps").innerHTML = steps.map((s) => `<li>${s}</li>`).join("");
     const warn = r.warnings.filter((w) => !/mihomo-js/.test(w)).map(esc);
