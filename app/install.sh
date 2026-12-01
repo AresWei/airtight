@@ -20,9 +20,9 @@ urls=$(printf '%s' "$json" | grep -o '"browser_download_url": *"[^"]*"' | cut -d
 pick() { printf '%s\n' "$urls" | grep -E "$1" | head -n 1; }
 
 case "$(uname -s)" in
-  Darwin) url=$(pick '\.dmg$') ;;
+  Darwin) url=$(pick '/Airtight[^/]*\.dmg$') ;;
   Linux)  [[ $(uname -m) == x86_64 ]] || { echo "Only x86_64 Linux builds are published." >&2; exit 1; }
-          url=$(pick '\.AppImage$') ;;
+          url=$(pick '/Airtight[^/]*\.AppImage$') ;;
   *) echo "Unsupported system. On Windows use install.ps1." >&2; exit 1 ;;
 esac
 sums=$(pick '/SHA256SUMS$')
