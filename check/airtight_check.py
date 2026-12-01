@@ -346,10 +346,12 @@ def main() -> int:
         check_dot()
     if a.kill_cmd:
         check_kill(a.kill_cmd, a.kill_wait)
+    required = (todo & {"exit", "udp", "ipv6", "dns", "dot"}) | ({"kill"} if a.kill_cmd else set())
     record("webrtc", SKIP, T("Needs a browser: https://browserleaks.com/webrtc (the only public IP should be your proxy exit)", "需浏览器检测：https://browserleaks.com/webrtc（公网 IP 只应出现代理出口）"))
 
+    verdict = judge(results, required)
     if a.json:
-        print(json.dumps(results, ensure_ascii=False, indent=2))
+        print(json.dumps({"verdict": verdict, "results": results}, ensure_ascii=False, indent=2))
     else:
         color = sys.stdout.isatty()
         palette = {PASS: "32", WARN: "33", FAIL: "31", SKIP: "90"}
@@ -358,7 +360,24 @@ def main() -> int:
             if color:
                 tag = f"\033[{palette[tag]}m{tag}\033[0m"
             print(f"[{tag}] {r['check']:<7} {r['detail']}")
-    return 1 if any(r["status"] == FAIL for r in results) else 0
+        print("\n" + {
+            "established": T("Verdict: sealed. Every check that was run passed.", "结论：密封。所有已运行的检测都通过。"),
+            "violated": T("Verdict: leaking. At least one check found a leak.", "结论：有泄漏。至少一项检测发现了泄漏。"),
+            "incomplete": T("Verdict: not proven. No leak was found, but some checks could not run, so this is not a pass.",
+                            "结论：证据不足。没有发现泄漏，但有检测没能完成，所以不算通过。"),
+        }[verdict])
+    return {"established": 0, "violated": 1, "incomplete": 3}[verdict]
+
+
+def judge(rows: list[dict], required: set[str]) -> str:
+    """established only when every required check ran and passed; one leak is violated; anything missing is incomplete.
+    A notice (WARN) is not a leak."""
+    if any(r["status"] == FAIL for r in rows):
+        return "violated"
+    seen = {r["check"]: r["status"] for r in rows}
+    if any(seen.get(c) in (None, SKIP) for c in required):
+        return "incomplete"
+    return "established"
 
 
 if __name__ == "__main__":

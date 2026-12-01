@@ -26,6 +26,9 @@ set -euo pipefail
 TABLE="airtight"
 STATE_DIR="${AIRTIGHT_STATE_DIR:-/etc/airtight}"   # overridable for tests
 ARGS_FILE="$STATE_DIR/linux.args"
+
+# A world-readable marker, so the desktop app can show on/off without administrator rights
+mark_active() { mkdir -p "$STATE_DIR"; chmod 755 "$STATE_DIR" 2>/dev/null || true; date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/active"; chmod 644 "$STATE_DIR/active"; }
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 BOOT_CACHE="$STATE_DIR/boot.resolved"
 MARKS_CACHE="$STATE_DIR/marks"
@@ -412,6 +415,7 @@ cmd_up() {
   mapfile -t LAND_ADDRS < <(landing_addrs "${pass[@]}")
   printf '%s\n' ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"} > "$LAND_CACHE"
   apply_ruleset "${addrs[@]}"
+  mark_active
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked); forwarded traffic $([[ $OPT_FORWARD == yes ]] && echo covered || echo not covered)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)；转发流量 $([[ $OPT_FORWARD == yes ]] && echo 受控 || echo 不管)")"
 }
 
@@ -437,7 +441,7 @@ cmd_boot() {
 cmd_down() {
   need_root; need_nft
   if nft list table inet "$TABLE" >/dev/null 2>&1; then
-    nft delete table inet "$TABLE"; info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
+    nft delete table inet "$TABLE"; rm -f "$STATE_DIR/active"; info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
   else
     info "$(L "Not on" "未启用")"
   fi

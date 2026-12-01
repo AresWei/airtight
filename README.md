@@ -205,6 +205,9 @@ What they check:
 | IPv6 | IPv6 goes out directly, or from a different country than IPv4 |
 | DNS resolver | The resolvers that really look names up for you are in your country. Two services cross-check this (bash.ws, and Mullvad in the script). A **notice** means none is in your country but some are not where your exit is: sites that locate you by your resolver see that country, and its operator sees the names you look up |
 | DoT, kill switch (script) | Port 853 reaches the internet; traffic still leaves when the proxy core is killed |
+| Time zone and language (web) | Not a network leak: the browser's time zone or language points to your country while the exit is elsewhere. Shown as a notice |
+
+The script ends with one of three verdicts: **sealed** (every check ran and passed), **leaking** (at least one leak), or **not proven** (no leak found, but a check could not run, so it is not a pass). Exit codes 0, 1 and 3.
 
 <p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
 <p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>

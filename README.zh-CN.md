@@ -154,7 +154,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
 | 🖥️ | [桌面应用](docs/zh-CN/app.md) | Windows / macOS / Linux：生成、体检、检测集成在一个窗口，可离线使用；一键导入 FlClash、Clash Verge Rev、Clash Party，扫码发送到 iPhone |
 | 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：逐项列出泄漏风险和修法 |
-| 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对） |
+| 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对）、时区与语言是否与出口一致 |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
@@ -235,7 +235,11 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 [PASS] dot     DoT(853) 已被阻断
 [PASS] kill    代理进程被杀后所有出站均失败（kill switch 生效）
 [SKIP] webrtc  需浏览器检测：https://browserleaks.com/webrtc
+
+结论：密封。所有已运行的检测都通过。
 ```
+
+结论只有三种：**密封**（所有检测都运行并通过）、**有泄漏**（至少一项发现泄漏）、**证据不足**（没发现泄漏，但有检测没能完成，因此不算通过）。退出码分别是 0、1、3。
 
 ## 如何验证
 

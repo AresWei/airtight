@@ -120,7 +120,7 @@
     en: {
       title: "Is this connection sealed?",
       lede: "Open this page on the device you want to test, with the proxy running. Every check runs in your browser and nothing is uploaded.",
-      progress: "Check progress", idle: "Ready", idleTally: "Six checks",
+      progress: "Check progress", idle: "Ready", idleTally: "Seven checks",
       expect_label: "Expected exit: an IP (your landing) or a country code such as JP (optional)",
       home_label: "Your real country", rounds_label: "Requests",
       run: "Run checks", rerun: "Run again", running: "Checking…", wait: "About 15 seconds",
@@ -130,6 +130,7 @@
       state: { pass: "Pass", fail: "Leak", warn: "Notice", unknown: "Unclear", skip: "Skipped", wait: "Checking" },
       verdict: { pass: "Sealed", fail: "Leaking", partial: "Unclear", running: "Checking" },
       tallyFail: (f, p) => `${f} leaking, ${p} passed`, tallyOk: (n, p) => `${p} of ${n} passed`,
+      tallyWarn: (n, p, w) => `${p} of ${n} passed, ${w} to look at`,
       checks: {
         exit: ["Single exit", "Repeated requests to several services must always show one IP."],
         expect: ["Expected exit", "The exit must equal the landing IP, or be in the country, you entered."],
@@ -137,6 +138,7 @@
         ipv6: ["IPv6", "No IPv6 exit. If there is one, it must be in the same country as IPv4."],
         webrtc: ["WebRTC local address", "Web pages can read this device’s own addresses through WebRTC, with no packet sent. None of them may be public."],
         dns: ["DNS resolver", "The server that looks up domains for you must not be in your real country."],
+        env: ["Time zone and language", "Not a network leak, but sites can read them: a browser on Pacific time with an Australian exit stands out."],
       },
       m: {
         noExit: "Couldn’t get an exit IP. The network is down or the check services are blocked.",
@@ -151,6 +153,10 @@
         netDownUdp: "The network is down, so a blocked UDP path can’t be told apart from no network at all.",
         noWebrtc: "This browser has no WebRTC, so UDP can’t be tested.",
         noWebrtcLocal: "This browser has no WebRTC, so pages can’t read local addresses this way.",
+        envNoExit: "The exit’s location is unknown, so there is nothing to compare with.",
+        envOk: (tz, x) => `The browser’s time zone <code>${tz}</code> matches the exit (${x}).`,
+        envTz: (tz, o, x, xo) => `The browser runs on <code>${tz}</code> (${o}) but the exit is in ${x} (${xo}). Sites that compare the two can tell. Set the system time zone to the exit’s, or accept it if you only need the content.`,
+        envLang: (l, h) => `The browser’s languages <code>${l}</code> point to ${h}, not the exit’s country.`,
         localHidden: "WebRTC shows no address of this device (hidden as <code>.local</code> names or not offered).",
         localPrivate: (d) => `WebRTC shows only private addresses, not your public one:<br>${d}`,
         localPublic: (d) => `WebRTC hands pages a public address of this device, with no proxy in between:<br>${d}<br>Turn off IPv6 on the network card, or limit WebRTC in the browser (Firefox: <code>media.peerconnection.ice.default_address_only</code>; Chrome: the WebRTC Network Limiter extension).`,
@@ -174,7 +180,7 @@
     zh: {
       title: "这条连接密封吗",
       lede: "在要检测的设备上打开本页，开着代理运行。检测全部在你的浏览器里完成，不会上传任何数据。",
-      progress: "检测进度", idle: "待检测", idleTally: "六项检测",
+      progress: "检测进度", idle: "待检测", idleTally: "七项检测",
       expect_label: "预期出口：IP（链式代理填落地 IP）或国家代码，如 JP（可不填）",
       home_label: "你所在的国家或地区", rounds_label: "请求次数",
       run: "开始检测", rerun: "重新检测", running: "检测中…", wait: "请稍候，约 15 秒",
@@ -184,6 +190,7 @@
       state: { pass: "通过", fail: "泄漏", warn: "注意", unknown: "无法判断", skip: "跳过", wait: "检测中" },
       verdict: { pass: "密封", fail: "有泄漏", partial: "待确认", running: "检测中" },
       tallyFail: (f, p) => `${f} 项泄漏，${p} 项通过`, tallyOk: (n, p) => `${n} 项中 ${p} 项通过`,
+      tallyWarn: (n, p, w) => `${n} 项中 ${p} 项通过，${w} 项需注意`,
       checks: {
         exit: ["出口一致", "多次、多源请求出口 IP，必须始终只有一个。"],
         expect: ["预期出口", "出口必须等于你填写的落地 IP，或位于你填写的国家。"],
@@ -191,6 +198,7 @@
         ipv6: ["IPv6", "不能有 IPv6 出口；如果有，国家必须与 IPv4 一致。"],
         webrtc: ["WebRTC 本机地址", "网页可以通过 WebRTC 读取本机网卡上的地址，不需要发出任何数据包。其中不能有公网地址。"],
         dns: ["DNS 解析器", "实际替你查询域名的服务器，不能位于你所在的国家或地区。"],
+        env: ["时区与语言", "不属于网络泄漏，但网站能读到：浏览器用太平洋时间、出口却在澳洲，会显得不一致。"],
       },
       m: {
         noExit: "无法获取出口 IP：网络不通，或检测服务被拦截。",
@@ -205,6 +213,10 @@
         netDownUdp: "网络不通，无法区分「UDP 已封锁」与「完全没有网络」。",
         noWebrtc: "此浏览器不支持 WebRTC，无法检测。",
         noWebrtcLocal: "此浏览器不支持 WebRTC，网页无法通过它读取本机地址。",
+        envNoExit: "无法确定出口位置，没有可比对的对象。",
+        envOk: (tz, x) => `浏览器时区 <code>${tz}</code> 与出口（${x}）一致。`,
+        envTz: (tz, o, x, xo) => `浏览器用的是 <code>${tz}</code>（${o}），出口却在 ${x}（${xo}）。会比对两者的网站能看出来。可以把系统时区改成出口所在地；只是看内容的话也可以不管。`,
+        envLang: (l, h) => `浏览器语言 <code>${l}</code> 指向 ${h}，而不是出口所在国家。`,
         localHidden: "WebRTC 没有暴露本机地址（以 <code>.local</code> 名称隐藏或未提供）。",
         localPrivate: (d) => `WebRTC 只暴露了内网地址，没有公网地址：<br>${d}`,
         localPublic: (d) => `WebRTC 把本机的公网地址直接交给了网页，没有经过代理：<br>${d}<br>请关闭网卡的 IPv6，或在浏览器里限制 WebRTC（Firefox：<code>media.peerconnection.ice.default_address_only</code>；Chrome：WebRTC Network Limiter 扩展）。`,
@@ -232,7 +244,7 @@
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   document.title = lang === "zh" ? "Airtight 泄漏检测" : "Airtight leak check";
 
-  const IDS = ["exit", "expect", "udp", "webrtc", "ipv6", "dns"];
+  const IDS = ["exit", "expect", "udp", "webrtc", "ipv6", "dns", "env"];
   const $ = (s) => document.querySelector(s);
 
   // -- static copy --
@@ -397,18 +409,56 @@
     setState("dns", elsewhere ? "warn" : "pass", elsewhere ? T.m.dnsElsewhere(d, exitCC) : T.m.dnsOk(d));
   }
 
+  // UTC offset of a time zone right now, as "UTC+11" (DST included)
+  function tzOffset(tz) {
+    try {
+      const part = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "shortOffset" })
+        .formatToParts(new Date()).find((p) => p.type === "timeZoneName");
+      return part ? part.value.replace("GMT", "UTC").replace(/^UTC$/, "UTC+0") : null;
+    } catch { return null; }
+  }
+
+  async function checkEnv(exits, home) {
+    const g = exits.length ? await geo(exits[0]) : null;
+    if (!g || !g.timezone) { setState("env", "unknown", T.m.envNoExit); return; }
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const mine = tzOffset(tz), theirs = tzOffset(g.timezone);
+    const notes = [];
+    if (mine && theirs && mine !== theirs) notes.push(T.m.envTz(tz, mine, `${g.country} · ${g.timezone}`, theirs));
+    const want = home === "UK" ? "GB" : home;
+    const langs = [...new Set(navigator.languages || [navigator.language])];
+    if (want !== g.country && langs.some((l) => l.split("-")[1] === want)) notes.push(T.m.envLang(langs.join(", "), T.homes[home] || home));
+    setState("env", notes.length ? "warn" : "pass", notes.length ? notes.join("<br>") : T.m.envOk(tz, g.country));
+  }
+
   // -- summary --
   function summarize() {
     const states = IDS.map((id) => $("#state-" + id).className.split(" ")[1]);
     const fail = states.filter((s) => s === "fail").length;
     const counted = states.filter((s) => s !== "skip");
     const pass = counted.filter((s) => s === "pass").length;
-    const ok = !fail && pass === counted.length;
+    const warn = counted.filter((s) => s === "warn").length;
+    const ok = !fail && pass + warn === counted.length;   // a notice is not a leak
     const v = $("#verdict");
     v.textContent = fail ? T.verdict.fail : ok ? T.verdict.pass : T.verdict.partial;
     v.setAttribute("class", "verdict " + (fail ? "fail" : ok ? "pass" : ""));
-    $("#tally").textContent = fail ? T.tallyFail(fail, pass) : T.tallyOk(counted.length, pass);
+    $("#tally").textContent = fail ? T.tallyFail(fail, pass) : warn ? T.tallyWarn(counted.length, pass, warn) : T.tallyOk(counted.length, pass);
+    return fail ? "fail" : ok ? "pass" : "partial";
   }
+
+  // The same checks for the desktop app's self-test, which runs them again after each event (sleep, a
+  // network change, the proxy stopping). Returns one state per check and the verdict.
+  window.airtightCheck = async ({ home, expect = "", rounds = 8 } = {}) => {
+    if (home) $("#home").value = home;
+    $("#expect").value = expect;
+    $("#rounds").value = rounds;
+    const verdict = await run();
+    return {
+      verdict,
+      items: IDS.map((id) => ({ id, name: T.checks[id][0], state: $("#state-" + id).className.split(" ")[1],
+                                text: $("#res-" + id).innerText })),
+    };
+  };
 
   async function run(e) {
     e && e.preventDefault();
@@ -424,10 +474,12 @@
     try {
       const exits = await checkExit(rounds);
       iceOnce = null;
-      await Promise.all([checkExpect(exits, expect), checkUdp(exits), checkWebrtcLocal(), checkIpv6(exits, home), checkDns(exits, home)]);
+      await Promise.all([checkExpect(exits, expect), checkUdp(exits), checkWebrtcLocal(), checkIpv6(exits, home), checkDns(exits, home),
+                         checkEnv(exits, home)]);
     } finally {
-      summarize(); btn.disabled = false; btn.textContent = T.rerun;
+      btn.disabled = false; btn.textContent = T.rerun;
     }
+    return summarize();
   }
 
   if (q.get("expect")) $("#expect").value = q.get("expect");

@@ -302,6 +302,8 @@ function Invoke-Up {
   New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
   @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect } |
     ConvertTo-Json | Set-Content $ArgsFile
+  # read by the desktop app to show on/off without administrator rights
+  (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') | Set-Content (Join-Path $StateDir 'active')
 
   $off = Get-NetFirewallProfile | Where-Object { -not $_.Enabled }
   if ($off) { Write-Warning (L "Windows Firewall is off for these profiles, so the rules have no effect: $($off.Name -join ', ')" "防火墙在以下配置文件中被禁用，规则不会生效：$($off.Name -join ', ')") }
@@ -393,7 +395,7 @@ switch ($Action) {
     $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
     Invoke-Up
   }
-  'Down'    { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Write-Host (L 'airtight: off. Your network is back to normal' 'airtight: 已关闭，网络恢复正常') }
+  'Down'    { Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue; Remove-Item (Join-Path $StateDir 'active') -ErrorAction SilentlyContinue; Write-Host (L 'airtight: off. Your network is back to normal' 'airtight: 已关闭，网络恢复正常') }
   'Status'  {
     $rules = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
     if ($rules) { Write-Host (L 'airtight: status: on' 'airtight: 状态：已启用'); $rules | Format-Table DisplayName, Enabled, Action -AutoSize }

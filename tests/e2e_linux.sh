@@ -195,8 +195,10 @@ check "STUN (WebRTC)" blocked stun_is 11.0.0.20 any
 check "your ISP's DNS never saw a query from your address" ok none_from_client dns
 check "no STUN request ever came from your address" ok none_from_client stun
 
+check "the on/off marker for the desktop app says on" ok test -s "$AIRTIGHT_STATE_DIR/active"
 echo "4. Kill switch off: the network is back"
 ks down
+check "  … and the marker is gone" blocked test -e "$AIRTIGHT_STATE_DIR/active"
 check "sites open again" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
 
 echo "5. --no-core-direct: the core may only use the proxy"

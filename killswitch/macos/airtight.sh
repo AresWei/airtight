@@ -25,6 +25,9 @@ set -euo pipefail
 ANCHOR="com.apple/250.Airtight"
 STATE_DIR="/Library/Application Support/Airtight"
 ARGS_FILE="$STATE_DIR/macos.args"
+
+# A world-readable marker, so the desktop app can show on/off without administrator rights
+mark_active() { mkdir -p "$STATE_DIR"; chmod 755 "$STATE_DIR" 2>/dev/null || true; date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/active"; chmod 644 "$STATE_DIR/active"; }
 NODES_CACHE="$STATE_DIR/nodes.resolved"
 BOOT_CACHE="$STATE_DIR/boot.resolved"
 LAND_CACHE="$STATE_DIR/landings.resolved"
@@ -351,6 +354,7 @@ cmd_up() {
   LAND_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && LAND_ADDRS+=("$l"); done < <(landing_addrs "${pass[@]}")
   printf '%s\n' ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"} > "$LAND_CACHE"
   apply_rules "${addrs[@]}"
+  mark_active
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)")"
 }
 
@@ -380,7 +384,7 @@ cmd_down() {
   need_root
   pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
   if [[ -s $TOKEN_FILE ]]; then pfctl -q -X "$(cat "$TOKEN_FILE")" 2>/dev/null || true; fi
-  rm -f "$TOKEN_FILE"
+  rm -f "$TOKEN_FILE" "$STATE_DIR/active"
   info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
 }
 
