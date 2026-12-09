@@ -82,7 +82,8 @@ $evil = '9.9.9.9'                  # the TunnelVision target
 $keep = @($keep | Where-Object { $_ -and $_ -notin $sites -and $_ -ne $stunHost -and $_ -ne $evil } | Sort-Object -Unique)
 ($keep + $node) | Set-Content (Join-Path $W 'nodes.txt') -Encoding ascii
 Write-Host "nodes file: the test node and $($keep.Count) runner address(es)"
-Write-Host "physical cards: $((Get-NetAdapter -Physical | ForEach-Object Name) -join ', ')"
+$ipIf = @(Get-NetIPInterface -ErrorAction SilentlyContinue | ForEach-Object InterfaceAlias)
+Get-NetAdapter -Physical | ForEach-Object { Write-Host "physical card: $($_.Name) · $($_.Status) · IP interface $($ipIf -contains $_.Name)" }
 
 Set-NetFirewallProfile -All -Enabled True
 try {

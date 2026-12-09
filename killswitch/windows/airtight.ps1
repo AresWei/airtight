@@ -136,9 +136,16 @@ function Get-BlockRanges([string[]]$Allowed) {
 }
 
 function Get-PhysicalAliases {
+  # A firewall rule can only name a card that has an IP interface: a disabled card, or one unbound from
+  # TCP/IP, makes New-NetFirewallRule fail with "The specified interface was not found". Such a card
+  # carries no traffic, so leave it out and say so; Refresh picks it up once it is turned on.
+  $ip = @(Get-NetIPInterface -ErrorAction SilentlyContinue | ForEach-Object InterfaceAlias)
   Get-NetAdapter -Physical -ErrorAction SilentlyContinue |
     Where-Object { $_.InterfaceDescription -notmatch "$TunRe|TAP|WireGuard" } |
-    ForEach-Object { $_.Name }
+    ForEach-Object {
+      if ($ip -contains $_.Name) { $_.Name }
+      else { Write-Warning (L "Network card $($_.Name) is off or has no IP, so it is left out; run Refresh after turning it on" "网卡 $($_.Name) 已停用或没有 IP，暂不纳入；启用后请执行 Refresh") }
+    }
 }
 
 # ------------------------------------------------------------------ client detection

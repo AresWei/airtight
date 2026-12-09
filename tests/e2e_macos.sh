@@ -101,7 +101,20 @@ check "DoT to 8.8.8.8:853 blocked" blocked p tcp 8.8.8.8 853
 check "the node is reachable" ok p tcp $NODE 443
 
 echo "2. The core (root) keeps working through the switch"
+sudo ifconfig pflog0 create >/dev/null 2>&1
+# shellcheck disable=SC2024
+sudo tcpdump -n -l -i pflog0 > "$W/pflog.txt" 2>/dev/null &
+sleep 1
+check "root reaches a DIRECT site (core-direct rule)" ok sudo python3 -I "$PWD/tests/e2e_probe.py" tcp 1.1.1.1 443
+check "root reaches the node" ok sudo python3 -I "$PWD/tests/e2e_probe.py" tcp $NODE 443
 check "core reaches a DIRECT site" ok via_core https://1.1.1.1/
+check "core reaches the node" ok via_core https://1.0.0.1/
+sleep 1; sudo pkill -f 'tcpdump -n -l -i pflog0' 2>/dev/null
+if [[ $FAILED -ne 0 ]]; then
+  echo "--- packets pf blocked (pflog0)"; head -30 "$W/pflog.txt"
+  echo "--- anchor rules with counters"; sudo pfctl -a com.apple/250.Airtight -vsr 2>/dev/null
+  echo "--- core log"; tail -20 "$W/core.log"
+fi
 
 echo "3. Chaos: kill the core $ROUNDS times"
 before=$LEAKS
