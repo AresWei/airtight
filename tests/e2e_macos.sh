@@ -100,7 +100,8 @@ for s in $DNS_SITES; do check "UDP DNS to $s blocked" blocked p dns "$s"; done
 check "DoT to 8.8.8.8:853 blocked" blocked p tcp 8.8.8.8 853
 check "the node is reachable" ok p tcp $NODE 443
 
-echo "2. The core (root) keeps working through the switch"
+echo "2. The core (root) keeps working through the switch, and loopback stays open"
+check "an app reaches the local proxy port" ok p tcp 127.0.0.1 7890
 sudo ifconfig pflog0 create >/dev/null 2>&1
 # shellcheck disable=SC2024
 sudo tcpdump -n -l -i pflog0 > "$W/pflog.txt" 2>/dev/null &

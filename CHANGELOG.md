@@ -5,6 +5,8 @@ Release notes are taken from this file: the section for a version becomes its Gi
 ## [Unreleased]
 
 - **Windows kill switch: no gap on Refresh.** Refresh used to remove the old firewall rules before creating the new ones, which left a short moment with no protection. It now creates the new rules first and removes the old ones after.
+- **Windows kill switch: a turned-off network card no longer stops Up.** A card that was off or had no IP made Up fail with "The specified interface was not found". Such cards are now left out with a warning, and Refresh adds them once they are on.
+- **macOS kill switch: loopback stays open.** pf ignores `set skip on lo0` inside an anchor, so with the switch on, apps could not reach the local proxy port (system proxy mode) or the controller API. A pass rule for lo0 fixes it.
 - **Config audit: nodes written as domains** are a new high-risk finding (medium when proxy-server-nameserver is encrypted). On a network that fakes DNS answers, a node's domain can resolve to any site, and the kill switch would then let traffic to that site go straight out (the TunnelCrack ServerIP attack).
 - **Kill-switch drills on Windows and macOS in CI**, with a real mihomo core running as SYSTEM or root: leak probes for TCP, UDP DNS, STUN and DoT; the core killed 20 times in a row; thousands of connection attempts while Refresh rebuilds the rules; a TunnelVision-style /32 route (CVE-2024-3661). Each run prints its leak bound (rule of three).
 - **CI actions pinned to commit hashes**, kept current by Dependabot.
@@ -12,6 +14,8 @@ Release notes are taken from this file: the section for a version becomes its Gi
 中文说明：
 
 - **Windows kill switch 刷新不再有空窗**：以前 Refresh 先删旧防火墙规则再建新规则，中间有一小段时间完全不设防；现在先建新规则，再删旧规则。
+- **Windows：停用的网卡不再导致开启失败**：以前有网卡停用或没有 IP 时，Up 会报“找不到指定的接口”；现在会跳过这类网卡并给出提示，启用后执行 Refresh 即可纳入。
+- **macOS：本机回环不再被挡**：pf 在 anchor 里会忽略 `set skip on lo0`，开启 kill switch 后应用连不上本机代理端口（系统代理模式）和控制接口；现在为 lo0 单独加了放行规则。
 - **配置体检新增“节点写成域名”**：高风险（proxy-server-nameserver 已加密时为中风险）。在会伪造 DNS 的网络上，节点域名可以被解析成任意网站的地址，kill switch 随后会放行到该网站的直连（TunnelCrack 的 ServerIP 攻击）。
 - **CI 新增 Windows 和 macOS 的 kill switch 实战演练**：真实 mihomo 内核以 SYSTEM / root 运行；探测 TCP、UDP DNS、STUN、DoT 泄漏；连续杀内核 20 次；在 Refresh 反复重建规则时发起数千次连接；模拟 TunnelVision 的 /32 恶意路由（CVE-2024-3661）。每次运行都会给出泄漏概率上界（三分之规则）。
 - **CI 依赖固定到提交哈希**，由 Dependabot 每周更新。

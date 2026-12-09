@@ -280,7 +280,9 @@ render_rules() {
   echo "table <airtight_boot> persist { ${BOOTSTRAP_V4[*]} }"
   echo "table <airtight_lan> persist { ${LAN[*]} }"
   echo "table <airtight_land> persist { ${LAND_ADDRS[*]+${LAND_ADDRS[*]}} }"
-  echo "set skip on lo0"
+  # "set skip" is a global option that pf ignores inside an anchor, so loopback needs its own pass rule:
+  # without it the local proxy port (127.0.0.1:7890, system proxy mode) and the controller API are blocked.
+  echo "pass quick on lo0 all                       # loopback: local proxy ports and the controller API"
   echo "pass in all keep state                      # replies to inbound connections"
   echo "pass out quick on utun all keep state       # utun interface group: every TUN"
   echo "block drop out quick to <airtight_land>     # landings: only ever through the front, never direct"

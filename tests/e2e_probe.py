@@ -79,6 +79,9 @@ def race(seconds, host, port):
                 live[s] = now + 1.5
                 attempts += 1
             nxt = now + 0.01
+        if not live:  # select() on Windows rejects an empty set
+            time.sleep(0.005)
+            continue
         for key, _ in sel.select(timeout=0.005):
             s = key.fileobj
             if s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) == 0:
