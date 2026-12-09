@@ -1,8 +1,18 @@
+<p align="center"><img src="docs/images/social-preview.png" alt="Airtight：代理可以崩，真实 IP 不会漏" width="100%"></p>
+
 # Airtight · 密不透风
 
 [English](README.md) | **简体中文**
 
+<p align="center">
+<a href="https://github.com/AresWei/airtight/releases/latest"><img src="https://img.shields.io/github/v/release/AresWei/airtight?color=0E7A6B&label=release" alt="最新版本"></a>
+<a href="https://github.com/AresWei/airtight/actions/workflows/ci.yml"><img src="https://github.com/AresWei/airtight/actions/workflows/ci.yml/badge.svg" alt="CI：端到端泄漏测试"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/AresWei/airtight?color=13283B" alt="MIT 许可证"></a>
+</p>
+
 > 给代理客户端加一层**系统级**防泄漏：DNS 不泄漏、出口不漂移、断连不回落、进程被杀也不裸奔。
+
+**30 秒自查，不用装任何东西：**开着代理打开[泄漏检测页](https://areswei.github.io/airtight/check/?lang=zh)（iPhone 的 Safari 也能用）。如果结果是“有泄漏”，把配置贴进[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)，它会指出是哪一行导致的。两者都只在你的浏览器里运行。
 
 市面上的分流规则（Clash / Mihomo / Shadowrocket 配置）都只活在客户端进程里——进程崩溃或被杀，TUN 路由随之消失，系统会**静默回到直连**。Airtight 把兜底放到操作系统防火墙，并用脚本把每一项防护变成可以实测的结果。
 

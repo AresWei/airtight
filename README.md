@@ -1,8 +1,18 @@
+<p align="center"><img src="docs/images/social-preview.png" alt="Airtight: your proxy can crash, your real IP still stays home" width="100%"></p>
+
 # Airtight
 
 **English** | [简体中文](README.zh-CN.md)
 
+<p align="center">
+<a href="https://github.com/AresWei/airtight/releases/latest"><img src="https://img.shields.io/github/v/release/AresWei/airtight?color=0E7A6B&label=release" alt="Latest release"></a>
+<a href="https://github.com/AresWei/airtight/actions/workflows/ci.yml"><img src="https://github.com/AresWei/airtight/actions/workflows/ci.yml/badge.svg" alt="CI: end-to-end leak tests"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/AresWei/airtight?color=13283B" alt="MIT license"></a>
+</p>
+
 > A leak-proof layer for Clash / mihomo and Shadowrocket setups. No DNS leaks, no exit IP drift, no silent fallback to a direct connection, and no exposure when the proxy process dies.
+
+**Check yourself in 30 seconds, nothing to install:** with your proxy on, open the [leak checker](https://areswei.github.io/airtight/check/) (works in Safari on iPhone too). If it says *leaking*, paste your config into the [config audit](https://areswei.github.io/airtight/audit/) to see which line causes it. Both run entirely in your browser.
 
 Proxy rule sets live inside the client process. When that process crashes or is killed, its TUN routes disappear and your system **quietly falls back to your real connection**. Airtight adds the missing safety net at the operating-system firewall, ships configurations that close the common leak paths, and turns every protection into something you can test.
 
