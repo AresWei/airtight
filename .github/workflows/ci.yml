@@ -1,5 +1,7 @@
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 
 jobs:
   lint:
@@ -31,7 +33,7 @@ jobs:
 
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py
+          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py tests/test_corpus.py tests/fuzz_audit.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date (EN and ZH)
@@ -50,6 +52,12 @@ jobs:
 
       - name: config audit finds every planted leak, and none in Airtight's own configs
         run: python tests/test_audit.py
+
+      - name: config audit on a library of 5000 leaky and 2500 safe configs (detection, false positives, one-click fix)
+        run: python tests/test_corpus.py 5000
+
+      - name: fuzz the audit and the fix (no input may crash them)
+        run: python tests/fuzz_audit.py 20000
 
       - name: web generator and config audit under Pyodide (the browser's Python)
         run: |
@@ -163,6 +171,7 @@ jobs:
         run: |
           if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
           if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
+          if (Get-NetIPAddress -IPAddress 1.1.1.77 -ErrorAction SilentlyContinue) { Get-NetIPAddress -IPAddress 1.1.1.77 | Remove-NetIPAddress -Confirm:$false; throw 'LocalNet address left behind' }
           Invoke-WebRequest https://api.github.com -UseBasicParsing | Out-Null; 'host network unchanged'
 
   e2e-macos:
@@ -185,6 +194,7 @@ jobs:
         run: |
           if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
           if pgrep -f 'airtight-e2e.*/mihomo'; then sudo pkill -9 -f 'airtight-e2e.*/mihomo'; exit 1; fi
+          if ifconfig | grep -qF 'inet 1.1.1.77 '; then sudo ifconfig "$(route -n get default | awk '/interface:/{print $2}')" -alias 1.1.1.77; exit 1; fi
           curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
 
   macos:

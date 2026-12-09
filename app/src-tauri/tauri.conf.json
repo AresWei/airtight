@@ -12,7 +12,11 @@
     "windows": [
       { "label": "main", "title": "Airtight", "width": 760, "height": 920, "minWidth": 380, "minHeight": 560 }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https://*.bash.ws; connect-src 'self' ipc: http://ipc.localhost https://api.ipify.org https://api6.ipify.org https://ipv4.icanhazip.com https://ipinfo.io https://bash.ws; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "freezePrototype": false
+    }
   },
   "bundle": {
     "active": true,

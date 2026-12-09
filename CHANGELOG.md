@@ -9,7 +9,14 @@ Release notes are taken from this file: the section for a version becomes its Gi
 - **macOS kill switch: loopback stays open.** pf ignores `set skip on lo0` inside an anchor, so with the switch on, apps could not reach the local proxy port (system proxy mode) or the controller API. A pass rule for lo0 fixes it.
 - **Config audit: nodes written as domains** are a new high-risk finding (medium when proxy-server-nameserver is encrypted). On a network that fakes DNS answers, a node's domain can resolve to any site, and the kill switch would then let traffic to that site go straight out (the TunnelCrack ServerIP attack).
 - **Kill-switch drills on Windows and macOS in CI**, with a real mihomo core running as SYSTEM or root: leak probes for TCP, UDP DNS, STUN and DoT; the core killed 20 times in a row; thousands of connection attempts while Refresh rebuilds the rules; a TunnelVision-style /32 route (CVE-2024-3661). Each run prints its leak bound (rule of three).
-- **CI actions pinned to commit hashes**, kept current by Dependabot.
+- **Config audit: 53 checks, up from 30.** New: subscriptions, rule sets, geo databases and the dashboard downloaded over plain http (anyone on the path can add nodes or DIRECT rules); nodes that skip certificate checks; `mode: direct`; public ranges routed around TUN; apps left out of TUN; IP rules without `no-resolve` that look every domain up locally; domains sent to the system DNS by nameserver-policy; a control API with no or a short secret (any web page can reach it); a shared proxy with no password; a DNS listener open to the network. Shadowrocket: bypass-system, a system fallback DNS, dns-direct-system, public tun-excluded-routes, wide skip-proxy, http rule sets, insecure nodes.
+- **One-click fix.** `airtight_audit.py config.yaml --fix fixed.yaml`, and a button on the audit page, writes a copy with every fix that needs no guessing (turning on TUN and fake-ip, encrypted resolvers, MATCH to your proxy group, https downloads, a new controller secret...) and lists what is left for you. On the test library it clears 89% of mihomo findings and all Shadowrocket ones.
+- **Audit test library and fuzzing in CI.** 5000 generated leaky and 2500 safe configs per format: every planted leak found, no false positives. 20000 random and mangled configs per run must never crash the audit or the fix (fuzzing found and fixed 26 crashes on odd input).
+- **More drills:** core recovery time (median at most 2 s, max at most 5 s, with the switch on), a TunnelCrack LocalNet attack (a network that makes 1.1.1.0/24 look local), and a nightly long run (200 kills, 5 minutes of rebuild races).
+- **CI actions pinned to commit hashes**, kept current by Dependabot, which now also watches the app's Rust and npm packages.
+- **Desktop app: strict Content Security Policy.** Scripts only from the app's own files (no `eval`), connections only to the app and the leak check's test services, no plugins or outside framing.
+- **Releases ship an SBOM** (`airtight-sbom.cdx.json`, CycloneDX) of the Rust crates and npm packages in the app, covered by the build provenance attestation and `SHA256SUMS`.
+- **OpenSSF Scorecard** now grades the repository's supply-chain practices weekly and on each push to main.
 
 中文说明：
 
@@ -18,7 +25,14 @@ Release notes are taken from this file: the section for a version becomes its Gi
 - **macOS：本机回环不再被挡**：pf 在 anchor 里会忽略 `set skip on lo0`，开启 kill switch 后应用连不上本机代理端口（系统代理模式）和控制接口；现在为 lo0 单独加了放行规则。
 - **配置体检新增“节点写成域名”**：高风险（proxy-server-nameserver 已加密时为中风险）。在会伪造 DNS 的网络上，节点域名可以被解析成任意网站的地址，kill switch 随后会放行到该网站的直连（TunnelCrack 的 ServerIP 攻击）。
 - **CI 新增 Windows 和 macOS 的 kill switch 实战演练**：真实 mihomo 内核以 SYSTEM / root 运行；探测 TCP、UDP DNS、STUN、DoT 泄漏；连续杀内核 20 次；在 Refresh 反复重建规则时发起数千次连接；模拟 TunnelVision 的 /32 恶意路由（CVE-2024-3661）。每次运行都会给出泄漏概率上界（三分之规则）。
-- **CI 依赖固定到提交哈希**，由 Dependabot 每周更新。
+- **配置体检从 30 项增加到 53 项**：新增订阅、规则集、地理数据库和控制面板用明文 http 下载（链路上的人可以塞进节点或 DIRECT 规则）；节点不校验证书；`mode: direct`；公网地址段绕过 TUN；程序被排除在 TUN 外；IP 规则没有 `no-resolve`，导致每个域名都在本地查询；nameserver-policy 把域名交给系统 DNS；控制接口没有密钥或密钥太短（任意网页都能访问它）；共享代理没有密码；DNS 对整个网络开放。Shadowrocket：bypass-system、备用 DNS 为系统、dns-direct-system、tun-excluded-routes 含公网段、skip-proxy 过宽、http 规则集、不校验证书的节点。
+- **一键修复**：`airtight_audit.py config.yaml --fix fixed.yaml` 或体检页上的按钮，会写出一份副本，自动应用所有不需要猜测意图的修复（开启 TUN 和 fake-ip、改用加密解析、MATCH 指向代理组、下载改 https、生成新的控制接口密钥等），并列出需要你处理的项。在测试样本库上，它能修好 89% 的 mihomo 问题和全部 Shadowrocket 问题。
+- **体检样本库和模糊测试进入 CI**：每种格式各生成 5000 份泄漏配置和 2500 份安全配置，植入的泄漏全部检出，零误报；每次运行用 20000 份随机和损坏的配置测试，体检和修复都不能崩溃（模糊测试查出并修好了 26 处遇到异常输入就崩溃的地方）。
+- **更多演练**：内核恢复时间（kill switch 开启时，中位数不超过 2 秒，最长不超过 5 秒）、TunnelCrack 的 LocalNet 攻击（网络把 1.1.1.0/24 伪装成局域网）、每晚一次的长时间演练（杀内核 200 次，规则重建竞争 5 分钟）。
+- **CI 依赖固定到提交哈希**，由 Dependabot 每周更新；它现在也负责应用的 Rust 和 npm 依赖。
+- **桌面应用启用严格的 CSP**：脚本只能来自应用自带的文件（禁用 `eval`），只能连接应用自身和泄漏检测所用的测试服务，不能加载插件或被外部页面嵌入。
+- **发布附带 SBOM**（`airtight-sbom.cdx.json`，CycloneDX 格式），列出应用所含的 Rust crate 和 npm 包，同样有构建来源证明和 `SHA256SUMS`。
+- **新增 OpenSSF Scorecard**：每周及每次推送到 main 时为仓库的供应链做法打分。
 
 ## [1.0.0]
 

@@ -6,6 +6,22 @@ If you find a way traffic can leave **outside** the proxy while Airtight is acti
 
 Please report it privately through [GitHub security advisories](https://github.com/AresWei/airtight/security/advisories/new) rather than a public issue. Include your OS, proxy client and version, the topology preset, and the output of `airtight.sh doctor` (or `airtight.ps1 Doctor`) and `check/airtight_check.py --json`, with your IP addresses removed.
 
+## How the code and the downloads are protected
+
+- **Pinned CI actions.** Every GitHub Action in the workflows is pinned to a full commit hash, and Dependabot opens a weekly pull request to move the pins forward.
+- **Provenance and checksums.** Every file of a release has a build provenance attestation (check one with `gh attestation verify <file> -R AresWei/airtight`) and is listed in `SHA256SUMS`.
+- **SBOM.** Releases after 1.0.0 also include `airtight-sbom.cdx.json`, a CycloneDX list of the Rust crates and npm packages the app is built from (taken from `Cargo.lock` and `package-lock.json`). It is covered by the same attestation and checksums.
+- **OpenSSF Scorecard** grades the repository's supply-chain practices every week and on each push to `main`. The findings appear in code scanning and the score is published at [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/AresWei/airtight).
+- **Content Security Policy in the desktop app.** Scripts run only from the app's own files (inline scripts only by a hash taken at build time, no `eval`; WebAssembly is allowed for the Python engine). The window can connect only to the app itself, its own commands and the leak check's IP and DNS test services, cannot load plugins, can be framed only by the app's own pages, and posts no forms. Inline styles are still allowed.
+
 ## 中文
 
 如果发现在 Airtight 生效时仍有流量绕过代理（DNS 查询、IPv6 或 UDP 路径、启动阶段或内核被结束后的空窗），请按安全问题处理：通过 [GitHub 安全通告](https://github.com/AresWei/airtight/security/advisories/new) 私下报告，不要开公开 issue。请附上系统、客户端及版本、所用拓扑，以及 `doctor` 和 `airtight_check.py --json` 的输出，并去掉其中的 IP 地址。
+
+### 代码与下载文件的防护
+
+- **CI 依赖固定版本**：工作流里的每个 GitHub Action 都固定到完整的提交哈希，由 Dependabot 每周提 PR 更新。
+- **来源证明与校验和**：每个发布文件都附带构建来源证明（用 `gh attestation verify <文件> -R AresWei/airtight` 验证），并列在 `SHA256SUMS` 里。
+- **SBOM**：1.0.0 之后的版本还会附带 `airtight-sbom.cdx.json`，以 CycloneDX 格式列出应用所用的 Rust crate 和 npm 包（取自 `Cargo.lock` 和 `package-lock.json`），同样有来源证明和校验和。
+- **OpenSSF Scorecard**：每周以及每次推送到 `main` 时为仓库的供应链做法打分，结果显示在代码扫描中，分数公开在 [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/AresWei/airtight)。
+- **桌面应用的内容安全策略（CSP）**：脚本只能来自应用自带的文件（内联脚本须与构建时算出的哈希一致，禁用 `eval`；为运行 Python 引擎允许 WebAssembly）。窗口只能连接应用自身、应用自己的命令，以及泄漏检测所用的 IP 与 DNS 测试服务；不能加载插件，只能被应用自己的页面嵌入，不提交表单。内联样式仍然允许。

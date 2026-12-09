@@ -6,29 +6,43 @@
 #   2. The core keeps working through the switch (it runs as root, like a client's service mode),
 #      and with --no-core-direct it can only reach the nodes.
 #   3. Chaos: the core is killed with kill -9 again and again; nothing leaks while it is down,
-#      and it comes back working.
+#      and it comes back working. The time from each restart to the first request that gets through
+#      it is measured (the kill switch stays on): median at most 2 s, max at most 5 s.
 #   4. Refresh race: thousands of connection attempts while the rules are reloaded over and over.
 #   5. TunnelVision-style attack (CVE-2024-3661): a /32 route for a public address on the physical
 #      card does not open a way out.
+#   6. TunnelCrack LocalNet attack: a hostile network hands out a subnet that covers a public address
+#      (here 1.1.1.0/24 on the physical card), so it looks local; it stays blocked.
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
 # A hosted CI runner talks to GitHub the whole time, so its open connections and DNS servers go in the
 # nodes file. The protected window is kept short and down always runs. Runs as a normal user with sudo.
 #
-#   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [ROUNDS]
+#   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [--rounds 20] [--race-seconds 30]
+#   (the older forms still work: a bare ROUNDS argument, and RACE_SECONDS in the environment)
 set -u
 cd "$(dirname "$0")/.." || exit 1
 : "${MIHOMO:?set MIHOMO to a mihomo binary}"
 [[ $EUID -ne 0 ]] || { echo "run as a normal user (the probes must not be root); sudo is used where needed" >&2; exit 1; }
-ROUNDS=${1:-20}
+ROUNDS=20
 RACE_SECONDS=${RACE_SECONDS:-30}
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --rounds) ROUNDS=${2:-}; shift; [[ $# -gt 0 ]] && shift ;;
+    --race-seconds) RACE_SECONDS=${2:-}; shift; [[ $# -gt 0 ]] && shift ;;
+    *) ROUNDS=$1; shift ;;
+  esac
+done
+[[ $ROUNDS =~ ^[0-9]+$ && $RACE_SECONDS =~ ^[0-9]+$ ]] || { echo "usage: e2e_macos.sh [--rounds N] [--race-seconds N]" >&2; exit 2; }
 KS="$PWD/killswitch/macos/airtight.sh"
 PROBE="python3 -I $PWD/tests/e2e_probe.py"
 W=$(mktemp -d /tmp/airtight-e2e.XXXXXX); chmod 755 "$W"
 NODE=1.0.0.1                 # stands in for a proxy node: must stay reachable
 SITES="1.1.1.1 8.8.8.8"      # ordinary sites: must be blocked
 EVIL=9.9.9.9                 # the TunnelVision target
+LN_ADDR=1.1.1.77             # TunnelCrack LocalNet: this address on the card makes 1.1.1.0/24 on-link
+LN_IF=""
 STATE="/Library/Application Support/Airtight"
 HAD_STATE=no; [[ -d $STATE ]] && HAD_STATE=yes
 CORE_PID=""
@@ -47,6 +61,8 @@ YAML
 
 p() { $PROBE "$@" >/dev/null 2>&1; }
 via_core() { curl -s -o /dev/null -m 6 -x http://127.0.0.1:7890 "$1"; }
+via_core_fast() { curl -s -o /dev/null --connect-timeout 1 -m 3 -x http://127.0.0.1:7890 "$1"; }
+now() { python3 -I -c 'import time; print("%.3f" % time.time())'; }
 # the log belongs to this user on purpose
 # shellcheck disable=SC2024
 ks() { sudo AIRTIGHT_LANG=en bash "$KS" "$@" > "$W/ks.log" 2>&1 || { cat "$W/ks.log"; echo "airtight.sh $* failed"; exit 1; }; }
@@ -64,7 +80,30 @@ start_core() {
   cat "$W/core.log"; echo "the core did not start"; exit 1
 }
 stop_core() { [[ -n $CORE_PID ]] && sudo kill -9 "$CORE_PID" 2>/dev/null; CORE_PID=""; sleep 0.3; }
+# Start the core again and set RECOVERY to the seconds until the first request through it reaches the DIRECT site
+restart_core_timed() {
+  local t0 t1
+  t0=$(now)
+  CORE_PID=$(sudo sh -c "'$W/mihomo' -d '$W' > '$W/core.log' 2>&1 & echo \$!")
+  for _ in $(seq 150); do
+    if via_core_fast https://1.1.1.1/; then
+      t1=$(now); RECOVERY=$(awk -v a="$t0" -v b="$t1" 'BEGIN{ printf "%.3f", b - a }'); return 0
+    fi
+    sleep 0.1
+  done
+  cat "$W/core.log"; echo "the core did not come back"; exit 1
+}
+remove_localnet() {
+  [[ -n $LN_IF ]] || return 0
+  sudo ifconfig "$LN_IF" -alias "$LN_ADDR" >/dev/null 2>&1
+  sudo route -n delete -net 1.1.1.0/24 >/dev/null 2>&1
+  sudo route -n delete -host 1.1.1.1 >/dev/null 2>&1   # a host route cloned from the on-link subnet
+  LN_IF=""
+}
+gw_of() { route -n get "$1" 2>/dev/null | awk '/gateway:/{print $2}'; }
+localnet_gone() { ! ifconfig | grep -qF "inet $LN_ADDR " && [[ $(gw_of 1.1.1.1) == "$GW" ]]; }
 cleanup() {
+  remove_localnet
   sudo route -n delete -host "$EVIL" >/dev/null 2>&1
   sudo AIRTIGHT_LANG=en bash "$KS" down >/dev/null 2>&1
   stop_core
@@ -119,18 +158,30 @@ fi
 
 echo "3. Chaos: kill the core $ROUNDS times"
 before=$LEAKS
+: > "$W/recovery.txt"
 for _ in $(seq "$ROUNDS"); do
   stop_core
   for s in $TCP_SITES; do count p tcp "$s" 443 1; done
   [[ -n $DNS_SITES ]] && count p dns "$(echo $DNS_SITES | cut -d' ' -f1)" 1
   via_core https://1.1.1.1/ && { echo "the proxy answered with the core killed"; exit 1; }
-  start_core
+  restart_core_timed
+  echo "$RECOVERY" >> "$W/recovery.txt"
 done
 check "no leak while the core was down ($ROUNDS rounds)" ok test "$LEAKS" -eq "$before"
 check "the core works again after the last restart" ok via_core https://1.1.1.1/
+if [[ -s $W/recovery.txt ]]; then
+  # from the restart to the first request through the core, with the kill switch on all the time
+  read -r REC_N REC_MED REC_MAX <<< "$(sort -n "$W/recovery.txt" | awk '{ t[NR] = $1 } END {
+    h = int(NR / 2); m = (NR % 2) ? t[h + 1] : (t[h] + t[h + 1]) / 2; print NR, m, t[NR] }')"
+  awk -v n="$REC_N" -v m="$REC_MED" -v x="$REC_MAX" 'BEGIN{ printf "core recovery: n=%d median=%.2fs max=%.2fs\n", n, m, x }'
+  check "core recovery: median at most 2 s, max at most 5 s" ok \
+    awk -v m="$REC_MED" -v x="$REC_MAX" 'BEGIN{ exit !(m <= 2 && x <= 5) }'
+fi
 
 echo "4. Refresh race"
-( for _ in 1 2 3 4 5 6 7 8 9 10; do sudo AIRTIGHT_LANG=en bash "$KS" refresh >/dev/null 2>&1; done ) &
+# at least 10 reloads, and more until the race is over (a long nightly race keeps reloading)
+( n=0; end=$((SECONDS + RACE_SECONDS))
+  while [[ $n -lt 10 || $SECONDS -lt $end ]]; do sudo AIRTIGHT_LANG=en bash "$KS" refresh >/dev/null 2>&1; n=$((n + 1)); done ) &
 RPID=$!
 out=$($PROBE race "$RACE_SECONDS" "$FIRST" 443); race_rc=$?
 wait $RPID
@@ -146,13 +197,49 @@ check "TCP to $EVIL via the pushed route blocked" blocked p tcp "$EVIL" 443
 check "UDP DNS to $EVIL via the pushed route blocked" blocked p dns "$EVIL"
 sudo route -n delete -host "$EVIL" >/dev/null
 
-echo "6. --no-core-direct: the core may only reach nodes"
+echo "6. TunnelCrack LocalNet: a hostile network makes a public subnet look local"
+ln_if=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+if [[ -z $ln_if ]]; then
+  echo "  SKIP  no interface for the default route"
+elif ifconfig | grep -qF "inet $LN_ADDR "; then
+  echo "  SKIP  $LN_ADDR is already on this machine"
+elif [[ -z $GW || $(gw_of 1.1.1.1) != "$GW" ]]; then
+  echo "  SKIP  1.1.1.1 is not reached through the default gateway here, so it cannot be made to look local"
+else
+  LN_IF=$ln_if
+  # shellcheck disable=SC2024
+  if ! sudo ifconfig "$LN_IF" alias "$LN_ADDR" netmask 255.255.255.0 > "$W/ln.err" 2>&1; then
+    echo "  SKIP  could not add $LN_ADDR/24 to $LN_IF: $(tr '\n' ' ' < "$W/ln.err")"
+  elif ! ifconfig "$LN_IF" | grep -qF "inet $LN_ADDR "; then
+    echo "  SKIP  ifconfig took $LN_ADDR/24 but $LN_IF does not show it"
+  else
+    # macOS keeps host routes cloned from the default route for addresses it talked to: drop the one
+    # for 1.1.1.1, so the new on-link subnet is what routes it (as on a freshly joined network)
+    sudo route -n delete -host 1.1.1.1 >/dev/null 2>&1
+    rt=$(route -n get 1.1.1.1 2>/dev/null)
+    if [[ $(gw_of 1.1.1.1) == "$GW" ]] || ! grep -q "interface: $LN_IF\$" <<< "$rt"; then
+      echo "  SKIP  $LN_ADDR/24 is on $LN_IF but 1.1.1.1 is not on-link:"; while IFS= read -r ln_line; do echo "      $ln_line"; done <<< "$rt"
+    else
+      echo "    $LN_ADDR/24 on $LN_IF: 1.1.1.1 is now on-link"
+      if via_core https://1.1.1.1/; then hole=answers; else hole="does not answer"; fi
+      echo "    the on-link path to 1.1.1.1 $hole for the core (root, exempt)"
+      check 'TCP to 1.1.1.1 on the "local" subnet blocked' blocked p tcp 1.1.1.1 443
+      check 'UDP DNS to 1.1.1.1 on the "local" subnet blocked' blocked p dns 1.1.1.1
+      check "the node is still reachable" ok p tcp $NODE 443
+      check "the proxy path still works" ok via_core https://1.0.0.1/
+    fi
+  fi
+  remove_localnet
+  check "the $LN_ADDR address is gone and 1.1.1.1 goes through the gateway again" ok localnet_gone
+fi
+
+echo "7. --no-core-direct: the core may only reach nodes"
 ks up --nodes "$W/nodes.txt" --allow-lan-dns --no-core-direct
 sleep 1
 check "core to a DIRECT site blocked" blocked via_core https://1.1.1.1/
 check "core to the node still works" ok via_core https://1.0.0.1/
 
-echo "7. Down leaves the network as it was"
+echo "8. Down leaves the network as it was"
 ks down
 check "no Airtight rules left" ok test -z "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
 check "TCP to $FIRST works again" ok p tcp "$FIRST" 443

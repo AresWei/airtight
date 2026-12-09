@@ -12,10 +12,10 @@ import airtight_audit as audit  # noqa: E402
 EXPECT = {
     "leaky.yaml": {"tun-off", "dns-not-fakeip", "dns-plain-direct", "dns-cn-default", "dns-fallback", "dot-open",
                    "match-direct", "group-direct-auto", "group-direct-select", "group-empty-direct", "landing-udp",
-                   "ipv6-on", "controller-open", "allow-lan", "no-routing-mark", "node-domain"},
+                   "ipv6-on", "controller-open", "allow-lan", "no-routing-mark", "node-domain", "ip-rule-resolve", "lan-no-auth"},
     "loose-tun.yaml": {"tun-loose", "dns-not-hijacked", "dns-direct", "dot-open", "no-match"},
     "leaky.conf": {"sr-udp", "sr-ipv6", "sr-dns-system", "sr-dns-cn", "sr-dns-plain", "sr-final-direct", "sr-dot",
-                   "sr-on-demand"},
+                   "sr-on-demand", "sr-fallback-system"},
 }
 failed = 0
 for name, want in EXPECT.items():

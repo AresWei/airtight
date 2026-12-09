@@ -1,0 +1,73 @@
+name: nightly
+# The Windows and macOS kill-switch drills from ci.yml, run long: many more core kills and a much
+# longer Refresh race, so a rare gap or a slow core restart has the time to show up.
+on:
+  schedule:
+    - cron: '17 19 * * *'   # 03:17 Shanghai
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: 'times the core is killed'
+        type: number
+        default: 200
+      race_seconds:
+        description: 'seconds of the Refresh race'
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-windows-long:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      ROUNDS: ${{ inputs.rounds || 200 }}
+      RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: mihomo
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/MetaCubeX/mihomo/releases/latest/download'
+          $v = (Invoke-RestMethod "$base/version.txt").Trim()
+          Invoke-WebRequest "$base/mihomo-windows-amd64-$v.zip" -OutFile m.zip
+          Expand-Archive m.zip -DestinationPath m
+          Get-ChildItem m -Filter *.exe | Select-Object -First 1 | Copy-Item -Destination mihomo.exe
+      - name: kill switch drill (long)
+        shell: pwsh
+        run: $env:MIHOMO = "$PWD\mihomo.exe"; ./tests/e2e_windows.ps1 -Rounds ([int]$env:ROUNDS) -RaceSeconds ([int]$env:RACE_SECONDS)
+      - name: the drill leaves the host as it was
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
+          if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
+          if (Get-NetIPAddress -IPAddress 1.1.1.77 -ErrorAction SilentlyContinue) { Get-NetIPAddress -IPAddress 1.1.1.77 | Remove-NetIPAddress -Confirm:$false; throw 'LocalNet address left behind' }
+          Invoke-WebRequest https://api.github.com -UseBasicParsing | Out-Null; 'host network unchanged'
+
+  e2e-macos-long:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      ROUNDS: ${{ inputs.rounds || 200 }}
+      RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: mihomo
+        run: |
+          base=https://github.com/MetaCubeX/mihomo/releases/latest/download
+          V=$(curl -fsSL --retry 5 --retry-all-errors "$base/version.txt")
+          A=$(uname -m | sed 's/x86_64/amd64/')
+          curl -fsSL --retry 5 --retry-all-errors -o m.gz "$base/mihomo-darwin-$A-$V.gz"
+          gunzip m.gz && chmod +x m
+      - name: kill switch drill (long)
+        run: MIHOMO=./m bash tests/e2e_macos.sh --rounds "$ROUNDS" --race-seconds "$RACE_SECONDS"
+      - name: the drill leaves the host as it was
+        if: always()
+        run: |
+          if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
+          if pgrep -f 'airtight-e2e.*/mihomo'; then sudo pkill -9 -f 'airtight-e2e.*/mihomo'; exit 1; fi
+          if ifconfig | grep -qF 'inet 1.1.1.77 '; then sudo ifconfig "$(route -n get default | awk '/interface:/{print $2}')" -alias 1.1.1.77; exit 1; fi
+          curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"

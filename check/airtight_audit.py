@@ -52,13 +52,15 @@ def finding(fid: str, level: str, title: str, detail: str, fix: str) -> dict:
 
 # ------------------------------------------------------------------ mihomo / Clash
 def _servers(v) -> list[str]:
-    if v is None:
+    if v is None or isinstance(v, (bool, dict)):
         return []
     if isinstance(v, str):
         return [v]
+    if not isinstance(v, list):
+        return [str(v)]
     out = []
     for x in v:
-        out += _servers(x) if isinstance(x, list) else [str(x)]
+        out += _servers(x)
     return out
 
 
@@ -75,14 +77,42 @@ def _is_cn(server: str) -> bool:
     return any(h == r or h.endswith("." + r) for r in CN_RESOLVERS)
 
 
+def _d(v) -> dict:
+    return v if isinstance(v, dict) else {}
+
+
+def _l(v) -> list:
+    return v if isinstance(v, list) else []
+
+
+def _is_ip(h: str) -> bool:
+    try:
+        ipaddress.ip_address(h.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _public_net(cidr: str) -> bool:
+    """True when a route range covers addresses that are not private, loopback or link-local."""
+    try:
+        n = ipaddress.ip_network(str(cidr).strip(), strict=False)
+    except ValueError:
+        return False
+    return not (n.is_private or n.is_loopback or n.is_link_local or n.is_multicast)
+
+
+IP_RULES = ("GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-GEOIP")
+
+
 def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
     out: list[dict] = []
     add = lambda *a: out.append(finding(*a))  # noqa: E731
-    dns = c.get("dns") or {}
-    tun = c.get("tun") or {}
-    rules = [str(r) for r in (c.get("rules") or [])]
-    groups = c.get("proxy-groups") or []
-    proxies = c.get("proxies") or []
+    dns = _d(c.get("dns"))
+    tun = _d(c.get("tun"))
+    rules = [str(r) for r in _l(c.get("rules"))]
+    groups = [g for g in _l(c.get("proxy-groups")) if isinstance(g, dict)]
+    proxies = [p for p in _l(c.get("proxies")) if isinstance(p, dict)]
 
     # -- TUN: without it, only apps that honour the system proxy use the proxy
     if not tun.get("enable"):
@@ -103,7 +133,7 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
                   "can still leave around the TUN on Windows and Linux.",
                   "未开启 strict-route 时，在 Windows 和 Linux 上，一部分流量（例如发往路由器的 DNS、自行选择网卡的程序）仍可能绕过 TUN。"),
                 T("Set tun.strict-route: true.", "设置 tun.strict-route: true。"))
-        hijack = [str(h).lower() for h in (tun.get("dns-hijack") or [])]
+        hijack = [str(h).lower() for h in _l(tun.get("dns-hijack"))]
         if not any(h.endswith("any:53") for h in hijack):
             add("dns-not-hijacked", HIGH, T("DNS queries are not taken over", "DNS 查询没有被接管"),
                 T("Without dns-hijack any:53, apps that ask your router's or ISP's DNS directly are answered by it, "
@@ -181,8 +211,8 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
 
     # -- proxy groups
     for g in groups:
-        name, gtype = g.get("name", "?"), str(g.get("type", "")).lower()
-        members = [str(p) for p in (g.get("proxies") or [])]
+        name, gtype = str(g.get("name", "?")), str(g.get("type", "")).lower()
+        members = [str(p) for p in _l(g.get("proxies"))]
         if "DIRECT" in members and gtype in ("url-test", "fallback", "load-balance"):
             add("group-direct-auto", HIGH, T(f"“{name}” can switch itself to DIRECT", f"「{name}」会自己切换到 DIRECT"),
                 T(f"It is a {gtype} group with DIRECT in it: when the nodes fail or are slow, it goes direct without asking.",
@@ -202,15 +232,7 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
 
     # -- nodes written as domains (TunnelCrack "ServerIP"): whoever answers the lookup picks the address
     #    that the kill switch allows straight out, so a hostile Wi-Fi can point it at any site.
-    def _is_ip(h: str) -> bool:
-        try:
-            ipaddress.ip_address(h.strip("[]"))
-            return True
-        except ValueError:
-            return False
-
-    named = [str(p.get("name")) for p in proxies
-             if isinstance(p, dict) and p.get("server") and not _is_ip(str(p.get("server")))]
+    named = [str(p.get("name")) for p in proxies if p.get("server") and not _is_ip(str(p.get("server")))]
     if named:
         psn = _servers(dns.get("proxy-server-nameserver"))
         safe_psn = bool(psn) and all(re.match(r"^(https|tls|quic)://", x.strip(), re.I) for x in psn)
@@ -231,7 +253,7 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
               "并且只在可信网络上执行 kill switch 的 Refresh。"))
 
     # -- chains: a landing without UDP lets UDP leave from the front node
-    landings = [p for p in proxies if isinstance(p, dict) and p.get("dialer-proxy")]
+    landings = [p for p in proxies if p.get("dialer-proxy")]
     rejects_udp = any("NETWORK,UDP" in r.upper() and r.upper().endswith(",REJECT") for r in rules)
     for p in landings:
         if str(p.get("type", "")).lower() in ("socks5", "http") and not p.get("udp") and not rejects_udp:
@@ -241,6 +263,87 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
                   "socks5 和 http 落地通常不转发 UDP，于是 QUIC、WebRTC 和通话从前置节点出去，网站会看到两个不同的地址。"),
                 T("Add AND,((NETWORK,UDP),(<that service's rule>)),REJECT before its rules, or set udp: true if the landing carries UDP.",
                   "在该服务的规则前加上 AND,((NETWORK,UDP),(<该服务的规则>)),REJECT；如果落地支持 UDP，就设置 udp: true。"))
+
+    # -- subscriptions and downloads over plain http: whoever sits on the path can rewrite them
+    #    (inject DIRECT rules or their own nodes). Subscription poisoning.
+    for kind, key in (("proxy", "proxy-providers"), ("rule", "rule-providers")):
+        for pname, pv in _d(c.get(key)).items():
+            url = str(_d(pv).get("url") or "")
+            if url.lower().startswith("http://"):
+                add(f"{kind}-provider-http", HIGH,
+                    T(f"The {kind} provider “{pname}” downloads over plain http", f"{'节点' if kind == 'proxy' else '规则'}订阅「{pname}」用明文 http 下载"),
+                    T("Anyone on the path (the Wi-Fi, the ISP) can rewrite it in transit: "
+                      + ("add their own nodes, which then see all your traffic." if kind == "proxy"
+                         else "add DIRECT rules, so chosen sites leave from your real address."),
+                      "链路上的任何人（Wi-Fi、运营商）都能在传输中改写它："
+                      + ("塞进他们自己的节点，你的流量就全经过他们。" if kind == "proxy" else "塞进 DIRECT 规则，让指定网站从你的真实地址访问。")),
+                    T("Use the https:// address of the same file.", "改用同一文件的 https:// 地址。"))
+    for key, what_en, what_zh in (("geox-url", "geo databases", "地理数据库"), ("external-ui-url", "the dashboard", "控制面板")):
+        v = c.get(key)
+        urls = [str(x) for x in (_d(v).values() if isinstance(v, dict) else [v] if v else [])]
+        if any(u.lower().startswith("http://") for u in urls):
+            add(f"{key}-http", MEDIUM, T(f"{what_en.capitalize()} download over plain http", f"{what_zh}用明文 http 下载"),
+                T(f"A rewritten {what_en} file can send chosen sites DIRECT"
+                  + (" or run code with full control of the core." if key == "external-ui-url" else "."),
+                  f"被改写的{what_zh}文件可以让指定网站直连" + ("，或者以完全控制内核的权限运行代码。" if key == "external-ui-url" else "。")),
+                T(f"Use https:// in {key}.", f"{key} 改用 https://。"))
+
+    # -- certificates not checked: a man in the middle can pose as the node
+    insecure = [str(p.get("name")) for p in proxies if p.get("skip-cert-verify") is True or p.get("allow-insecure") is True]
+    insecure += [f"{n} (override)" for n, pv in _d(c.get("proxy-providers")).items()
+                 if _d(_d(pv).get("override")).get("skip-cert-verify") is True]
+    if insecure:
+        add("skip-cert-verify", HIGH, T(f"{len(insecure)} node(s) don't check the certificate", f"有 {len(insecure)} 个节点不校验证书"),
+            T(f"{', '.join(insecure[:3])}{'…' if len(insecure) > 3 else ''}: with skip-cert-verify, a hostile network can pose as "
+              "the node, read what the tunnel carries and send it on from wherever it likes.",
+              f"{'、'.join(insecure[:3])}{'…' if len(insecure) > 3 else ''}：开启 skip-cert-verify 时，恶意网络可以冒充节点，读取隧道里的内容，再从任意地方转发出去。"),
+            T("Set skip-cert-verify: false; if the node has a self-signed certificate, pin it with fingerprint.",
+              "设置 skip-cert-verify: false；如果节点用的是自签证书，用 fingerprint 固定它。"))
+
+    # -- the whole core set to direct
+    mode = str(c.get("mode") or "").lower()
+    if mode == "direct":
+        add("mode-direct", HIGH, T("The core is in direct mode", "内核处于直连模式"),
+            T("mode: direct ignores every rule and proxy: all traffic leaves from your real address.",
+              "mode: direct 会忽略所有规则和代理：全部流量都从你的真实地址出去。"),
+            T("Set mode: rule.", "设置 mode: rule。"))
+
+    # -- TUN carve-outs that cover public addresses go around the tunnel
+    if tun.get("enable"):
+        wide = [str(x) for k in ("route-exclude-address", "inet4-route-exclude-address", "inet6-route-exclude-address")
+                for x in _l(tun.get(k)) if _public_net(str(x))]
+        if wide:
+            add("tun-exclude-public", MEDIUM, T("Public address ranges are routed around TUN", "公网地址段被排除在 TUN 之外"),
+                T(f"{', '.join(wide[:3])}{'…' if len(wide) > 3 else ''}: traffic to these leaves through the network card, "
+                  "past every rule.", f"{'、'.join(wide[:3])}{'…' if len(wide) > 3 else ''}：发往这些地址的流量直接走网卡，不经过任何规则。"),
+                T("Keep route-exclude-address to private ranges; send sites DIRECT with rules instead.",
+                  "route-exclude-address 只保留私有地址段；需要直连的网站用规则 DIRECT。"))
+        if _l(tun.get("exclude-package")) or _l(tun.get("exclude-uid")):
+            add("tun-exclude-apps", LOW, T("Some apps are left out of TUN", "部分程序被排除在 TUN 之外"),
+                T("Apps in exclude-package or exclude-uid go online directly, from your real address.",
+                  "exclude-package 或 exclude-uid 里的程序会直接联网，使用真实地址。"),
+                T("Remove them unless they should never use the proxy.", "除非它们本来就不该走代理，否则移除。"))
+
+    # -- IP rules without no-resolve: in a non-fake-ip setup every domain that reaches them is looked up locally first
+    if str(dns.get("enhanced-mode") or "").lower() != "fake-ip":
+        resolve = [r for r in rules if r.split(",")[0].strip().upper() in IP_RULES and "no-resolve" not in r.lower()]
+        if resolve:
+            add("ip-rule-resolve", MEDIUM, T(f"{len(resolve)} IP rule(s) resolve domains locally", f"有 {len(resolve)} 条 IP 规则会在本地解析域名"),
+                T(f"{resolve[0]}: to test a domain against an IP rule, the core first looks the domain up with its "
+                  "default resolver, so names you visit through the proxy are also asked locally.",
+                  f"{resolve[0]}：为了拿域名去匹配 IP 规则，内核会先用默认解析器查询这个域名，于是你通过代理访问的域名也会在本地被查询。"),
+                T("Add ,no-resolve to IP rules (GEOIP, IP-CIDR, IP-ASN), or use fake-ip.",
+                  "给 IP 规则（GEOIP、IP-CIDR、IP-ASN）加上 ,no-resolve，或改用 fake-ip。"))
+
+    # -- nameserver-policy that sends some domains to the system resolver
+    sys_pol = [str(k) for k, v in _d(dns.get("nameserver-policy")).items()
+               if any(str(x).lower().startswith(LOCAL_DNS) for x in _servers(v))
+               and not re.search(r"(geosite:(cn|private)|\.lan$|\.local$|localhost)", str(k), re.I)]
+    if sys_pol:
+        add("dns-policy-system", MEDIUM, T("Some domains are looked up with the system DNS", "部分域名用系统 DNS 查询"),
+            T(f"nameserver-policy sends {', '.join(sys_pol[:3])} to the system resolver, so your router or ISP sees those names.",
+              f"nameserver-policy 把 {'、'.join(sys_pol[:3])} 交给系统解析器，路由器或运营商能看到这些域名。"),
+            T("Use encrypted resolvers for them, or remove the entries.", "给它们改用加密解析器，或删除这些条目。"))
 
     # -- IPv6
     if c.get("ipv6"):
@@ -256,6 +359,27 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
             T(f"Anyone who can reach {ctl} can read your nodes, switch them, or turn routing off.",
               f"任何能访问 {ctl} 的人都能读取、切换你的节点，或者关掉分流。"),
             T("Bind external-controller to 127.0.0.1, or set a secret.", "把 external-controller 绑定到 127.0.0.1，或设置 secret。"))
+    if ctl and ctl.startswith(("127.", "localhost", "[::1]")) and not c.get("secret"):
+        add("controller-no-secret", MEDIUM, T("The control API has no secret", "控制接口没有密钥"),
+            T("Any program on this computer, and any web page through your browser (the core answers cross-site requests), "
+              "can read your nodes, switch them or turn routing off.",
+              "这台电脑上的任何程序，以及你浏览器里打开的任何网页（内核会响应跨站请求），都能读取、切换你的节点或关掉分流。"),
+            T("Set a long random secret.", "设置一个足够长的随机 secret。"))
+    elif ctl and c.get("secret") and len(str(c.get("secret"))) < 12:
+        add("controller-weak-secret", LOW, T("The control API's secret is short", "控制接口的密钥太短"),
+            T("A short secret can be guessed by a page or program that tries many.", "短密钥可能被反复尝试的网页或程序猜中。"),
+            T("Use a random secret of at least 16 characters.", "使用至少 16 位的随机密钥。"))
+    if c.get("allow-lan") and not _l(c.get("authentication")) and str(c.get("bind-address", "*")) in ("*", "0.0.0.0", "::"):
+        add("lan-no-auth", MEDIUM, T("The shared proxy has no password", "共享的代理没有密码"),
+            T("With allow-lan on every address and no authentication, anyone on the same Wi-Fi can send traffic through your nodes.",
+              "allow-lan 监听所有地址且没有 authentication 时，同一 Wi-Fi 下的任何人都能用你的节点上网。"),
+            T("Set authentication: [\"user:long-password\"], or allow-lan: false.", "设置 authentication: [\"用户:长密码\"]，或 allow-lan: false。"))
+    dl = str(dns.get("listen") or "")
+    if dns.get("enable") and dl.startswith(("0.0.0.0", ":", "[::]")):
+        add("dns-listen-open", LOW, T("The core's DNS answers the whole network", "内核的 DNS 对整个网络开放"),
+            T(f"dns.listen {dl} lets other devices use it, and can be abused to look things up through you.",
+              f"dns.listen {dl} 允许其他设备使用它，也可能被利用来借你的网络查询。"),
+            T("Listen on 127.0.0.1 only.", "只监听 127.0.0.1。"))
     if c.get("allow-lan"):
         add("allow-lan", LOW, T("Other devices on the network can use this proxy", "局域网内的其他设备可以使用这个代理"),
             T("allow-lan opens the proxy ports to the local network.", "allow-lan 会把代理端口开放给局域网。"),
@@ -337,6 +461,49 @@ def audit_shadowrocket(text: str, home: str | None = None) -> list[dict]:
         add("sr-dot", LOW, T("DoT (port 853) is not blocked", "没有封锁 DoT（853 端口）"),
             T("Apps can use their own encrypted DNS, outside your DNS settings.", "程序可以使用自己的加密 DNS，绕过你的 DNS 设置。"),
             T("Add DST-PORT,853,REJECT at the top of [Rule].", "在 [Rule] 顶部加入 DST-PORT,853,REJECT。"))
+    if general.get("bypass-system", "").lower() == "true":
+        add("sr-bypass-system", MEDIUM, T("System traffic bypasses the tunnel", "系统流量绕过隧道"),
+            T("bypass-system = true lets iOS's own services go online directly, from your real address.",
+              "bypass-system = true 会让 iOS 自身的服务直接联网，使用你的真实地址。"),
+            T("Set bypass-system = false.", "设置 bypass-system = false。"))
+    fb = [x.strip() for x in general.get("fallback-dns-server", "").split(",") if x.strip()]
+    if dns and (not fb or any(x.lower() == "system" for x in fb)):
+        add("sr-fallback-system", MEDIUM, T("The fallback DNS is the system's", "备用 DNS 是系统 DNS"),
+            T("An empty or system fallback-dns-server sends lookups to the Wi-Fi router or carrier whenever the main resolvers are slow.",
+              "fallback-dns-server 为空或为 system 时，只要主解析器变慢，查询就会发给 Wi-Fi 路由器或运营商。"),
+            T("Set fallback-dns-server to encrypted resolvers.", "把 fallback-dns-server 设为加密解析器。"))
+    if general.get("dns-direct-system", "").lower() == "true":
+        add("sr-dns-direct-system", MEDIUM, T("Direct domains are looked up with the system DNS", "直连域名用系统 DNS 查询"),
+            T("dns-direct-system = true asks the router or carrier for every DIRECT domain.",
+              "dns-direct-system = true 会把所有直连域名交给路由器或运营商查询。"),
+            T("Set dns-direct-system = false.", "设置 dns-direct-system = false。"))
+    wide = [x.strip() for x in general.get("tun-excluded-routes", "").split(",") if _public_net(x)]
+    if wide:
+        add("sr-tun-exclude-public", MEDIUM, T("Public address ranges bypass the tunnel", "公网地址段绕过隧道"),
+            T(f"tun-excluded-routes has {', '.join(wide[:3])}: traffic to them leaves directly.",
+              f"tun-excluded-routes 里有 {'、'.join(wide[:3])}：发往这些地址的流量直接出去。"),
+            T("Keep tun-excluded-routes to private ranges.", "tun-excluded-routes 只保留私有地址段。"))
+    skip = [x.strip() for x in general.get("skip-proxy", "").split(",") if x.strip()]
+    skip_bad = [x for x in skip if _public_net(x) or (x.startswith("*") and not re.search(r"\.(local|lan)$", x, re.I))]
+    if skip_bad:
+        add("sr-skip-proxy-wide", LOW, T("skip-proxy sends public sites around the proxy", "skip-proxy 让公网网站绕过代理"),
+            T(f"{', '.join(skip_bad[:3])} in skip-proxy go direct for apps that use the system proxy.",
+              f"skip-proxy 里的 {'、'.join(skip_bad[:3])} 会让使用系统代理的程序直连。"),
+            T("Keep skip-proxy to private ranges and *.local; use DIRECT rules for sites.",
+              "skip-proxy 只保留私有地址和 *.local；需要直连的网站用 DIRECT 规则。"))
+    http_sets = [r for r in rules if re.match(r"^RULE-SET\s*,\s*http://", r, re.I)]
+    if http_sets:
+        add("sr-ruleset-http", HIGH, T("A rule set downloads over plain http", "规则集用明文 http 下载"),
+            T("Anyone on the path can rewrite it in transit and add DIRECT rules for chosen sites.",
+              "链路上的任何人都能在传输中改写它，给指定网站加上 DIRECT 规则。"),
+            T("Use the https:// address of the same rule set.", "改用同一规则集的 https:// 地址。"))
+    insecure = [ln.split("=")[0].strip() for ln in s.get("proxy", [])
+                if re.search(r"(skip-cert-verify|allowinsecure|allow-insecure)\s*=\s*(true|1)", ln, re.I)]
+    if insecure:
+        add("sr-skip-cert-verify", HIGH, T(f"{len(insecure)} node(s) don't check the certificate", f"有 {len(insecure)} 个节点不校验证书"),
+            T("A hostile network can pose as these nodes and read what the tunnel carries.",
+              "恶意网络可以冒充这些节点，读取隧道里的内容。"),
+            T("Remove skip-cert-verify / allowInsecure from them.", "去掉这些节点的 skip-cert-verify / allowInsecure。"))
     add("sr-on-demand", INFO, T("iOS has no kill switch", "iOS 没有 kill switch"),
         T("If Shadowrocket stops, the phone goes online directly. On Demand reconnects it quickly.",
           "Shadowrocket 停止时手机会直接联网。「按需求连接」可以让它尽快重连。"),
@@ -372,6 +539,201 @@ def audit(text: str | dict, home: str | None = None, kind: str | None = None) ->
     return {"kind": kind, "findings": findings, **score(findings)}
 
 
+# ------------------------------------------------------------------ one-click fixes
+SAFE_DOH = ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"]
+CN_DOH = ["https://223.5.5.5/dns-query", "https://1.12.12.12/dns-query"]
+
+
+def _proxy_target(c: dict) -> str | None:
+    """The group (or node) that unmatched traffic should go to: the first select group that isn't DIRECT."""
+    for g in _l(c.get("proxy-groups")):
+        if isinstance(g, dict) and str(g.get("type", "")).lower() == "select" and str(g.get("name", "")).upper() != "DIRECT":
+            return str(g.get("name"))
+    for g in _l(c.get("proxy-groups")):
+        if isinstance(g, dict) and g.get("name"):
+            return str(g.get("name"))
+    p = next((p for p in _l(c.get("proxies")) if isinstance(p, dict) and p.get("name")), None)
+    return str(p["name"]) if p else None
+
+
+def fix_mihomo(c: dict, home: str | None = None) -> dict:
+    """Fix what can be fixed without guessing the user's intent. Returns {"config", "fixed", "manual"}:
+    the fixed config, the finding ids it cleared, and the ids that still need a person."""
+    import copy
+    import secrets
+    c = copy.deepcopy(c)
+    before = {f["id"] for f in audit_mihomo(c, home)}
+    tun = c["tun"] = _d(c.get("tun"))
+    dns = c["dns"] = _d(c.get("dns"))
+    if "tun-off" in before:
+        tun["enable"] = True
+        tun.setdefault("stack", "mixed")
+    if before & {"tun-off", "tun-no-route"}:
+        tun["auto-route"] = True
+        tun.setdefault("auto-detect-interface", True)
+    if before & {"tun-off", "tun-loose"}:
+        tun["strict-route"] = True
+    if before & {"tun-off", "dns-not-hijacked"}:
+        tun["dns-hijack"] = ["any:53", "tcp://any:53"]
+    if "tun-exclude-public" in before:
+        for k in ("route-exclude-address", "inet4-route-exclude-address", "inet6-route-exclude-address"):
+            if k in tun:
+                tun[k] = [x for x in _l(tun[k]) if not _public_net(str(x))]
+    if "dns-off" in before:
+        dns["enable"] = True
+    if before & {"dns-off", "dns-not-fakeip"}:
+        dns["enhanced-mode"] = "fake-ip"
+        dns.setdefault("fake-ip-range", "198.18.0.1/16")
+    if before & {"dns-off", "dns-system", "dns-plain-direct", "dns-cn-default"}:
+        ns = _servers(dns.get("nameserver"))
+        cn = [s for s in ns if _is_cn(s)]
+        dns["nameserver"] = SAFE_DOH[:]
+        if cn:  # keep Chinese resolvers for Chinese domains, encrypted
+            pol = dns["nameserver-policy"] = _d(dns.get("nameserver-policy"))
+            pol.setdefault("geosite:cn", CN_DOH[:])
+    if before & {"dns-off", "dns-plain-direct", "dns-direct", "dns-system"}:
+        dns["respect-rules"] = True
+    if dns.get("respect-rules") or "node-domain" in before:
+        psn = _servers(dns.get("proxy-server-nameserver"))
+        if not psn or not all(re.match(r"^(https|tls|quic)://", x.strip(), re.I) for x in psn):
+            dns["proxy-server-nameserver"] = CN_DOH[:] if (home or "").upper() == "CN" else SAFE_DOH[:]
+    if "dns-fallback" in before:
+        dns.pop("fallback", None)
+        dns.pop("fallback-filter", None)
+    if "dns-policy-system" in before:
+        pol = _d(dns.get("nameserver-policy"))
+        for k, v in list(pol.items()):
+            if any(str(x).lower().startswith(LOCAL_DNS) for x in _servers(v)):
+                pol[k] = SAFE_DOH[:]
+    if "dns-listen-open" in before:
+        port = str(dns.get("listen")).rsplit(":", 1)[-1]
+        dns["listen"] = f"127.0.0.1:{port if port.isdigit() else 1053}"
+
+    rules = c["rules"] = [str(r) for r in _l(c.get("rules"))]
+    if "ip-rule-resolve" in before:
+        rules[:] = [r + ",no-resolve" if r.split(",")[0].strip().upper() in IP_RULES and "no-resolve" not in r.lower() else r
+                    for r in rules]
+    if "dot-open" in before:
+        rules.insert(0, "DST-PORT,853,REJECT")
+    target = _proxy_target(c)
+    if target and before & {"no-match", "match-direct"}:
+        rules[:] = [r for r in rules if not r.upper().startswith("MATCH,")] + [f"MATCH,{target}"]
+    if not rules:
+        c.pop("rules")
+    for g in _l(c.get("proxy-groups")):
+        if not isinstance(g, dict):
+            continue
+        if str(g.get("type", "")).lower() in ("url-test", "fallback", "load-balance") and "DIRECT" in _l(g.get("proxies")):
+            g["proxies"] = [p for p in g["proxies"] if p != "DIRECT"]
+            if not g["proxies"] and not (g.get("use") or g.get("include-all") or g.get("include-all-proxies")):
+                g["proxies"] = ["REJECT"]
+        if g.get("include-all") or g.get("include-all-proxies") or g.get("use") or g.get("filter"):
+            g["empty-fallback"] = "REJECT"
+    for p in _l(c.get("proxies")):
+        if isinstance(p, dict):
+            for k in ("skip-cert-verify", "allow-insecure"):
+                if p.get(k) is True:
+                    p[k] = False
+    for pv in _d(c.get("proxy-providers")).values():
+        ov = _d(_d(pv).get("override"))
+        if ov.get("skip-cert-verify") is True:
+            ov["skip-cert-verify"] = False
+    # plain-http downloads: ask for the same file over https (if the host has no https, the download fails closed)
+    up = lambda u: re.sub(r"(?i)^http://", "https://", u) if isinstance(u, str) else u  # noqa: E731
+    for key in ("proxy-providers", "rule-providers"):
+        for pv in _d(c.get(key)).values():
+            if isinstance(pv, dict) and "url" in pv:
+                pv["url"] = up(pv["url"])
+    if isinstance(c.get("geox-url"), dict):
+        c["geox-url"] = {k: up(v) for k, v in c["geox-url"].items()}
+    if "external-ui-url" in c:
+        c["external-ui-url"] = up(c["external-ui-url"])
+    if "mode-direct" in before:
+        c["mode"] = "rule"
+    if "ipv6-on" in before:
+        c["ipv6"] = False
+    if before & {"allow-lan", "lan-no-auth"}:
+        c["allow-lan"] = False
+    ctl = str(c.get("external-controller") or "")
+    if "controller-open" in before:
+        c["external-controller"] = "127.0.0.1:" + (ctl.rsplit(":", 1)[-1] if ctl.rsplit(":", 1)[-1].isdigit() else "9090")
+    if before & {"controller-open", "controller-no-secret", "controller-weak-secret"}:
+        c["secret"] = secrets.token_urlsafe(24)
+    if "no-routing-mark" in before:
+        c["routing-mark"] = 6666
+    after = {f["id"] for f in audit_mihomo(c, home)}
+    return {"config": c, "fixed": sorted(before - after), "manual": sorted(after & before),
+            "new": sorted(after - before)}
+
+
+def fix_shadowrocket(text: str, home: str | None = None) -> dict:
+    """The same for a Shadowrocket .conf: edits [General] and [Rule] in place and keeps everything else as written."""
+    before = {f["id"] for f in audit_shadowrocket(text, home)}
+    want = {}
+    if "sr-udp" in before:
+        want["udp-policy-not-supported-behaviour"] = "REJECT"
+    if "sr-ipv6" in before:
+        want["ipv6"] = "false"
+    if before & {"sr-dns-system", "sr-dns-cn", "sr-dns-plain"}:
+        want["dns-server"] = ",".join(SAFE_DOH)
+    if "sr-fallback-system" in before:
+        want["fallback-dns-server"] = "https://1.0.0.1/dns-query,https://8.8.4.4/dns-query"
+    if "sr-bypass-system" in before:
+        want["bypass-system"] = "false"
+    if "sr-dns-direct-system" in before:
+        want["dns-direct-system"] = "false"
+    lines = text.splitlines()
+    out, cur, seen, rule_start = [], "", set(), None
+    for ln in lines:
+        m = re.match(r"^\s*\[(.+)\]\s*$", ln)
+        if m:
+            if cur == "general":
+                out += [f"{k} = {v}" for k, v in want.items() if k not in seen]
+            cur = m.group(1).strip().lower()
+            out.append(ln)
+            if cur == "rule":
+                rule_start = len(out)
+            continue
+        if cur == "general" and "=" in ln and not ln.lstrip().startswith(("#", ";", "//")):
+            k, v = ln.split("=", 1)
+            k = k.strip().lower()
+            if k in want:
+                seen.add(k)
+                ln = f"{k} = {want[k]}"
+            elif k in ("tun-excluded-routes", "skip-proxy") and before & {"sr-tun-exclude-public", "sr-skip-proxy-wide"}:
+                keep = [x.strip() for x in v.split(",") if x.strip() and not _public_net(x)
+                        and not (k == "skip-proxy" and x.strip().startswith("*") and not re.search(r"\.(local|lan)$", x.strip(), re.I))]
+                ln = f"{k} = {','.join(keep)}"
+        if cur == "rule":
+            if re.match(r"^\s*FINAL\s*,\s*DIRECT", ln, re.I) and "sr-final-direct" in before:
+                ln = re.sub(r"(?i)^(\s*FINAL\s*,\s*)DIRECT", r"\1PROXY", ln)
+            if re.match(r"^\s*RULE-SET\s*,\s*http://", ln, re.I):
+                ln = re.sub(r"(?i)http://", "https://", ln, count=1)
+        if cur == "proxy":
+            ln = re.sub(r"(?i)(skip-cert-verify|allowinsecure|allow-insecure)\s*=\s*(true|1)", r"\1=false", ln)
+        out.append(ln)
+    if cur == "general":
+        out += [f"{k} = {v}" for k, v in want.items() if k not in seen]
+    if "sr-dot" in before and rule_start is not None:
+        out.insert(rule_start, "DST-PORT,853,REJECT")
+    if "general" not in parse_conf(text) and want:
+        out = ["[General]"] + [f"{k} = {v}" for k, v in want.items()] + out
+    fixed_text = "\n".join(out) + "\n"
+    after = {f["id"] for f in audit_shadowrocket(fixed_text, home)}
+    return {"config": fixed_text, "fixed": sorted(before - after), "manual": sorted(after & before),
+            "new": sorted(after - before)}
+
+
+def fix(text: str | dict, home: str | None = None, kind: str | None = None) -> dict:
+    """One-click fix: the config with every fix that needs no guessing applied, and what is left for a person."""
+    if isinstance(text, dict):
+        return {"kind": "mihomo", **fix_mihomo(text, home)}
+    kind = kind or detect(text)
+    if kind == "shadowrocket":
+        return {"kind": kind, **fix_shadowrocket(text, home)}
+    return {"kind": "mihomo", **fix_mihomo(_load_yaml(text), home)}
+
+
 def _load_yaml(text: str) -> dict:
     try:
         data = json.loads(text)
@@ -393,9 +755,28 @@ def main() -> int:
     ap.add_argument("file")
     ap.add_argument("--home", help=T("your country code, e.g. CN or US", "你所在国家的代码，如 CN、US"))
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--fix", metavar="OUT", help=T("write a fixed copy of the config to OUT", "把修复后的配置写到 OUT"))
     a = ap.parse_args()
     with open(a.file, encoding="utf-8-sig") as f:
-        r = audit(f.read(), a.home)
+        text = f.read()
+    if a.fix:
+        fx = fix(text, a.home)
+        body = fx["config"]
+        if fx["kind"] == "mihomo":
+            try:
+                import yaml  # type: ignore
+                body = yaml.safe_dump(body, allow_unicode=True, sort_keys=False)
+            except ImportError:
+                body = json.dumps(body, ensure_ascii=False, indent=2)
+        with open(a.fix, "w", encoding="utf-8") as f:
+            f.write(body)
+        print(T(f"Wrote {a.fix}: fixed {len(fx['fixed'])}, left for you {len(fx['manual'])} {fx['manual']}",
+                f"已写入 {a.fix}：修好 {len(fx['fixed'])} 项，需要你处理 {len(fx['manual'])} 项 {fx['manual']}"))
+        if fx["kind"] == "mihomo":
+            print(T("Comments in the original YAML are not kept. A new controller secret, if any, is in the file.",
+                    "原 YAML 里的注释不会保留。如果生成了新的控制接口密钥，就写在文件里。"))
+        text = body
+    r = audit(text, a.home)
     if a.json:
         print(json.dumps(r, ensure_ascii=False, indent=2))
     else:
