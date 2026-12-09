@@ -193,7 +193,7 @@ try {
   } else {
     try {
       $alias = (Get-NetIPInterface -InterfaceIndex $script:lnIf -AddressFamily IPv4).InterfaceAlias
-      Write-Host "    $lnNet on-link on $alias: 1.1.1.1 now goes straight onto the card"
+      Write-Host "    $lnNet on-link on ${alias}: 1.1.1.1 now goes straight onto the card"
       $hole = if (ViaCore 'https://1.1.1.1/') { 'answers' } else { 'does not answer' }
       Write-Host "    the on-link path to 1.1.1.1 $hole for the core (SYSTEM, exempt)"
       Check 'TCP to 1.1.1.1 on the "local" subnet blocked' blocked { P tcp 1.1.1.1 443 }

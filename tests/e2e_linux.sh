@@ -106,12 +106,13 @@ ip netns exec at-wan setpriv --reuid=65534 --regid=65534 --clear-groups "$MIHOMO
 python3 tools/airtight_gen.py tests/fixtures/e2e.toml -o "$W/client/config.yaml" 2>/dev/null
 cp "$GEODATA"/GeoSite.dat "$GEODATA"/Country.mmdb "$GEODATA"/geoip.metadb "$W/client/"
 
-start_core() {
+start_core() {  # start_core [url]: ready once url opens; "-" when no site can open (the core's log says it is up)
+  local url=${1:-http://11.0.0.20/} i
   ip netns exec at-client "$MIHOMO" -d "$W/client" > "$W/core.log" 2>&1 &
   CORE_PID=$!
-  local i
   for i in $(seq 50); do
-    in_c $NET get http://11.0.0.20/ >/dev/null 2>&1 && return 0
+    if [[ $url == - ]]; then grep -q 'TUN.*interface' "$W/core.log" 2>/dev/null && { sleep 1; return 0; }
+    else in_c $NET get "$url" >/dev/null 2>&1 && return 0; fi
     sleep 0.2
   done
   echo "--- core log"; cat "$W/core.log"; return 1
@@ -215,9 +216,9 @@ for _ in $(seq "$ROUNDS"); do
   ip netns exec at-client "$MIHOMO" -d "$W/client" > "$W/core.log" 2>&1 &
   CORE_PID=$!
   ok=0
-  for i in $(seq 100); do
-    if in_c $NET get http://11.0.0.20/ >/dev/null 2>&1; then ok=1; break; fi
-    sleep 0.1
+  for i in $(seq 100); do  # a short timeout, so a try sent before the core is up does not hide the moment it is
+    if E2E_TIMEOUT=0.3 in_c $NET get http://11.0.0.20/ >/dev/null 2>&1; then ok=1; break; fi
+    sleep 0.05
   done
   [[ $ok -eq 1 ]] && awk -v a="$t0" -v b="$(now)" 'BEGIN{ printf "%.3f\n", b - a }' >> "$W/recovery.txt"
   kill -9 "$CORE_PID"; wait "$CORE_PID" 2>/dev/null || true; CORE_PID=""
@@ -252,7 +253,7 @@ echo "3d. TunnelVision: a malicious /32 route onto the network card (CVE-2024-36
 in_c ip route add 11.0.0.20/32 via 198.51.100.1 dev at-c0
 check "TCP via the pushed route blocked (core down)" blocked c_get http://11.0.0.20/
 check "UDP via the pushed route blocked" blocked c_udp 11.0.0.20 7
-start_core
+start_core http://11.0.0.40/   # 11.0.0.20 itself is cut off by the pushed route
 check "with the core up, the site never sees your address (relayed or blocked)" ok no_leak_get http://11.0.0.20/
 kill_core
 in_c ip route del 11.0.0.20/32 via 198.51.100.1 dev at-c0
@@ -264,7 +265,7 @@ check "the sites' subnet is now on the network card" ok bash -c "! ip netns exec
 check "TCP to the 'local' site blocked" blocked c_get http://11.0.0.20/
 check "UDP to the 'local' site blocked" blocked c_udp 11.0.0.20 7
 check "a socket bound to the card blocked" blocked c_get http://11.0.0.20/ at-c0
-start_core
+start_core -   # every site is on the "local" subnet now, so none can open
 check "with the core up, the site never sees your address (relayed or blocked)" ok no_leak_get http://11.0.0.20/
 kill_core
 in_c ip addr del 11.0.0.77/24 dev at-c0
