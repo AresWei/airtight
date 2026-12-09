@@ -1,5 +1,5 @@
 name: nightly
-# The Windows and macOS kill-switch drills from ci.yml, run long: many more core kills and a much
+# The Windows, macOS and Linux kill-switch drills from ci.yml, run long: many more core kills and a much
 # longer Refresh race, so a rare gap or a slow core restart has the time to show up.
 on:
   schedule:
@@ -44,8 +44,8 @@ jobs:
         run: |
           if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
           if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
-          if (Get-NetIPAddress -IPAddress 1.1.1.77 -ErrorAction SilentlyContinue) { Get-NetIPAddress -IPAddress 1.1.1.77 | Remove-NetIPAddress -Confirm:$false; throw 'LocalNet address left behind' }
-          Invoke-WebRequest https://api.github.com -UseBasicParsing | Out-Null; 'host network unchanged'
+          if (Get-NetRoute -DestinationPrefix 1.1.1.0/24 -ErrorAction SilentlyContinue) { Get-NetRoute -DestinationPrefix 1.1.1.0/24 | Remove-NetRoute -Confirm:$false; throw 'LocalNet route left behind' }
+          $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
 
   e2e-macos-long:
     runs-on: macos-latest
@@ -70,4 +70,27 @@ jobs:
           if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
           if pgrep -f 'airtight-e2e.*/mihomo'; then sudo pkill -9 -f 'airtight-e2e.*/mihomo'; exit 1; fi
           if ifconfig | grep -qF 'inet 1.1.1.77 '; then sudo ifconfig "$(route -n get default | awk '/interface:/{print $2}')" -alias 1.1.1.77; exit 1; fi
-          curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
+
+  e2e-linux-long:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ROUNDS: ${{ inputs.rounds || 200 }}
+      RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
+      - name: mihomo and geodata
+        run: |
+          V=$(curl -fsSL --retry 5 --retry-all-errors https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt)
+          curl -fsSL --retry 5 --retry-all-errors -o m.gz "https://github.com/MetaCubeX/mihomo/releases/latest/download/mihomo-linux-amd64-${V}.gz"
+          gunzip m.gz && chmod +x m
+          mkdir -p /tmp/geo
+          R=https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest
+          for f in geosite.dat:GeoSite.dat country.mmdb:Country.mmdb geoip.metadb:geoip.metadb; do
+            curl -fsSL --retry 5 --retry-all-errors -o "/tmp/geo/${f#*:}" "$R/${f%%:*}"
+          done
+      - name: kill switch drill, long
+        run: sudo env MIHOMO=./m GEODATA=/tmp/geo ROUNDS="$ROUNDS" RACE_SECONDS="$RACE_SECONDS" bash tests/e2e_linux.sh

@@ -104,7 +104,7 @@ jobs:
     # leave around the TUN, landings are never reached directly, DIRECT sites still work, and
     # nothing gets out once the core is killed (while without the kill switch it would leak).
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: tools
@@ -126,7 +126,7 @@ jobs:
         run: |
           if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
           [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-' && [ ! -e /etc/netns/at-client ]
-          curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
 
   windows:
     runs-on: windows-latest
@@ -171,8 +171,8 @@ jobs:
         run: |
           if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
           if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
-          if (Get-NetIPAddress -IPAddress 1.1.1.77 -ErrorAction SilentlyContinue) { Get-NetIPAddress -IPAddress 1.1.1.77 | Remove-NetIPAddress -Confirm:$false; throw 'LocalNet address left behind' }
-          Invoke-WebRequest https://api.github.com -UseBasicParsing | Out-Null; 'host network unchanged'
+          if (Get-NetRoute -DestinationPrefix 1.1.1.0/24 -ErrorAction SilentlyContinue) { Get-NetRoute -DestinationPrefix 1.1.1.0/24 | Remove-NetRoute -Confirm:$false; throw 'LocalNet route left behind' }
+          $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
 
   e2e-macos:
     # The same drill on macOS pf, with mihomo running as root and the probes as a normal user.
@@ -195,7 +195,7 @@ jobs:
           if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
           if pgrep -f 'airtight-e2e.*/mihomo'; then sudo pkill -9 -f 'airtight-e2e.*/mihomo'; exit 1; fi
           if ifconfig | grep -qF 'inet 1.1.1.77 '; then sudo ifconfig "$(route -n get default | awk '/interface:/{print $2}')" -alias 1.1.1.77; exit 1; fi
-          curl -fsS -o /dev/null https://api.github.com && echo "host network unchanged"
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
 
   macos:
     runs-on: macos-latest

@@ -67,61 +67,26 @@ function Restart-CoreTimed {
   Get-Content (Join-Path $W 'core.log') -ErrorAction SilentlyContinue; throw 'the core did not come back'
 }
 
-# TunnelCrack LocalNet: an extra address on the card makes 1.1.1.0/24 on-link, as a hostile DHCP server could
-$lnAddr = '1.1.1.77'; $lnNet = '1.1.1.0/24'
-function Get-LocalNetRoutes { Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -like '1.1.1.*' } }
-$script:lnIf = $null; $script:lnTouched = $false; $script:lnAdded = $false; $script:lnDad = $null
+# TunnelCrack LocalNet: a hostile DHCP server hands out a subnet that covers a public address, which makes it on-link.
+# The drill puts the same on-link route on the card (ActiveStore only). It adds no address to the card: on hosted
+# runners a new address on the NIC can cut the runner off from GitHub, and the kill switch only sees the route anyway.
+$lnNet = '1.1.1.0/24'
+function Get-LocalNetRoutes { Get-NetRoute -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq $lnNet } }
+$script:lnIf = $null; $script:lnTouched = $false
 # Returns $null once 1.1.1.0/24 is on-link on the card, otherwise why it could not be done
 function Add-LocalNet {
-  if (Get-NetIPAddress -IPAddress $lnAddr -ErrorAction SilentlyContinue) { return "$lnAddr is already on this machine" }
-  if (Get-LocalNetRoutes) { return "a route into $lnNet already exists" }
-  $why = @()
-  for ($try = 1; $try -le 2; $try++) {
-    $script:lnTouched = $true; $script:lnAdded = $true
-    try {
-      # ActiveStore only: nothing is written to the persistent configuration, and DHCP stays on
-      New-NetIPAddress -InterfaceIndex $script:lnIf -IPAddress $lnAddr -PrefixLength 24 -SkipAsSource $true -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-    } catch {
-      $why += "New-NetIPAddress: $($_.Exception.Message.Trim())"
-      $out = & netsh interface ipv4 add address name=$($script:lnIf) address=$lnAddr mask=255.255.255.0 store=active skipassource=true 2>&1
-      if ($LASTEXITCODE -ne 0) { $why += "netsh: $(($out | Out-String).Trim())"; Remove-LocalNet; return ($why -join '; ') }
-    }
-    $state = ''
-    for ($i = 0; $i -lt 80; $i++) {
-      $state = [string]((Get-NetIPAddress -IPAddress $lnAddr -ErrorAction SilentlyContinue | Select-Object -First 1).AddressState)
-      if ($state -ne 'Tentative') { break }
-      Start-Sleep -Milliseconds 100
-    }
-    if ($state -eq 'Preferred') {
-      if (Get-NetRoute -DestinationPrefix $lnNet -InterfaceIndex $script:lnIf -ErrorAction SilentlyContinue) { return $null }
-      $why += "the address is up but no on-link route for $lnNet appeared"; Remove-LocalNet; return ($why -join '; ')
-    }
-    $why += "address state '$state'"
-    Remove-LocalNet
-    if ($state -ne 'Duplicate' -or $try -eq 2) { return ($why -join '; ') }
-    # Some virtual networks answer every ARP request, so duplicate address detection always fails: try once without it
-    $script:lnDad = (Get-NetIPInterface -InterfaceIndex $script:lnIf -AddressFamily IPv4 -PolicyStore ActiveStore).DadTransmits
-    Set-NetIPInterface -InterfaceIndex $script:lnIf -AddressFamily IPv4 -DadTransmits 0 -PolicyStore ActiveStore
-    $why += 'retrying with duplicate address detection off'
-  }
+  if (Get-LocalNetRoutes) { return "a route for $lnNet already exists" }
+  $script:lnTouched = $true
+  try {
+    New-NetRoute -DestinationPrefix $lnNet -InterfaceIndex $script:lnIf -NextHop 0.0.0.0 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+  } catch { Remove-LocalNet; return "New-NetRoute: $($_.Exception.Message.Trim())" }
+  if (Find-NetRoute -RemoteIPAddress 1.1.1.1 -ErrorAction SilentlyContinue | Where-Object { $_.DestinationPrefix -eq $lnNet }) { return $null }
+  Remove-LocalNet; return "the route was added but Windows does not pick it for 1.1.1.1"
 }
 function Remove-LocalNet {
-  if ($script:lnAdded) {
-    Get-NetIPAddress -IPAddress $lnAddr -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-    if (Get-NetIPAddress -IPAddress $lnAddr -ErrorAction SilentlyContinue) {
-      & netsh interface ipv4 delete address name=$($script:lnIf) address=$lnAddr store=active *> $null
-    }
-    Get-LocalNetRoutes | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
-    $script:lnAdded = $false
-  }
-  if ($null -ne $script:lnDad) {
-    Set-NetIPInterface -InterfaceIndex $script:lnIf -AddressFamily IPv4 -DadTransmits $script:lnDad -PolicyStore ActiveStore -ErrorAction SilentlyContinue
-    $script:lnDad = $null
-  }
+  if ($script:lnTouched) { Get-LocalNetRoutes | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue }
 }
-function Test-LocalNetGone {
-  -not (Get-NetIPAddress -IPAddress $lnAddr -ErrorAction SilentlyContinue) -and -not (Get-LocalNetRoutes)
-}
+function Test-LocalNetGone { -not (Get-LocalNetRoutes) }
 
 # ------------------------------------------------------------------ setup
 $profiles = Get-NetFirewallProfile | Select-Object Name, Enabled
@@ -228,7 +193,7 @@ try {
   } else {
     try {
       $alias = (Get-NetIPInterface -InterfaceIndex $script:lnIf -AddressFamily IPv4).InterfaceAlias
-      Write-Host "    $lnAddr/24 on $alias (skip as source): 1.1.1.1 is now on-link"
+      Write-Host "    $lnNet on-link on $alias: 1.1.1.1 now goes straight onto the card"
       $hole = if (ViaCore 'https://1.1.1.1/') { 'answers' } else { 'does not answer' }
       Write-Host "    the on-link path to 1.1.1.1 $hole for the core (SYSTEM, exempt)"
       Check 'TCP to 1.1.1.1 on the "local" subnet blocked' blocked { P tcp 1.1.1.1 443 }
@@ -237,7 +202,7 @@ try {
       Check 'the proxy path still works' ok { ViaCore 'https://1.0.0.1/' }
     } finally { Remove-LocalNet }
   }
-  if ($script:lnTouched) { Check "the $lnAddr address and its routes are gone" ok { Test-LocalNetGone } }
+  if ($script:lnTouched) { Check "the $lnNet route is gone" ok { Test-LocalNetGone } }
 
   Write-Host '7. -NoCoreDirect: the core may only reach nodes'
   Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns -NoCoreDirect

@@ -367,8 +367,10 @@ apply_ruleset() {
   local tmp; tmp=$(mktemp)
   render_ruleset "$@" > "$tmp"
   nft -c -f "$tmp" || { rm -f "$tmp"; die "$(L "Rule check failed" "规则校验失败")"; }
-  nft list table inet "$TABLE" >/dev/null 2>&1 && nft delete table inet "$TABLE"
-  nft -f "$tmp"; rm -f "$tmp"
+  # One transaction: the old table is swapped for the new one at once, so a refresh never leaves a moment
+  # with no rules ("add" makes the delete safe when the table doesn't exist yet).
+  { echo "add table inet $TABLE"; echo "delete table inet $TABLE"; cat "$tmp"; } > "$tmp.swap"
+  nft -f "$tmp.swap"; rm -f "$tmp" "$tmp.swap"
 }
 
 # Parse flags (--config/--nodes are collected as-is into the PASS array)
