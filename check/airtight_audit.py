@@ -14,6 +14,7 @@ The web page (docs/audit/) runs the same audit() in the browser.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -198,6 +199,36 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
                   "mihomo fills it with a direct connection.",
                   "它的节点来自筛选或订阅。如果一个都没匹配上（筛选写错、订阅更新失败），mihomo 会用直连填充它。"),
                 T("Add empty-fallback: REJECT to the group.", "给这个组加上 empty-fallback: REJECT。"))
+
+    # -- nodes written as domains (TunnelCrack "ServerIP"): whoever answers the lookup picks the address
+    #    that the kill switch allows straight out, so a hostile Wi-Fi can point it at any site.
+    def _is_ip(h: str) -> bool:
+        try:
+            ipaddress.ip_address(h.strip("[]"))
+            return True
+        except ValueError:
+            return False
+
+    named = [str(p.get("name")) for p in proxies
+             if isinstance(p, dict) and p.get("server") and not _is_ip(str(p.get("server")))]
+    if named:
+        psn = _servers(dns.get("proxy-server-nameserver"))
+        safe_psn = bool(psn) and all(re.match(r"^(https|tls|quic)://", x.strip(), re.I) for x in psn)
+        shown = "、".join(named[:3]) + ("…" if len(named) > 3 else "")
+        shown_en = ", ".join(named[:3]) + ("…" if len(named) > 3 else "")
+        add("node-domain", MEDIUM if safe_psn else HIGH,
+            T(f"{len(named)} node(s) are written as domains ({shown_en})", f"有 {len(named)} 个节点写成了域名（{shown}）"),
+            T("A node's address comes from a DNS lookup. On a network that answers lookups falsely (public Wi-Fi, a hostile router), "
+              "the lookup can return any site's address, and the kill switch then lets traffic to that site go straight out "
+              "around the tunnel (the TunnelCrack ServerIP attack). Plain lookups also show the network which provider you use."
+              + ("" if safe_psn else " proxy-server-nameserver is missing or unencrypted, so the core's own lookups are exposed too."),
+              "节点地址来自 DNS 解析。在会伪造解析结果的网络上（公共 Wi-Fi、被控制的路由器），解析可以返回任意网站的地址，"
+              "kill switch 随后会放行到这个网站的直连流量，绕过隧道（TunnelCrack 的 ServerIP 攻击）。明文解析还会让网络看到你用的是哪家机场。"
+              + ("" if safe_psn else "proxy-server-nameserver 缺失或未加密，内核自己的解析也同样暴露。")),
+            T("Write first-hop nodes as IP addresses (most providers list them). If you must keep domains, set "
+              "proxy-server-nameserver to an encrypted resolver (https:// or tls://) and run the kill switch's Refresh only on a network you trust.",
+              "把第一跳节点改写为 IP 地址（多数机场都会列出）。如果必须保留域名，把 proxy-server-nameserver 设为加密解析（https:// 或 tls://），"
+              "并且只在可信网络上执行 kill switch 的 Refresh。"))
 
     # -- chains: a landing without UDP lets UDP leave from the front node
     landings = [p for p in proxies if isinstance(p, dict) and p.get("dialer-proxy")]

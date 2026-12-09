@@ -1,0 +1,149 @@
+#!/bin/bash
+# Kill-switch drill on a real macOS pf, with a real mihomo core running as root.
+#
+# What it proves, with numbers:
+#   1. Apps (this user, not root) cannot leave on the physical card: TCP, UDP DNS, STUN (WebRTC), DoT.
+#   2. The core keeps working through the switch (it runs as root, like a client's service mode),
+#      and with --no-core-direct it can only reach the nodes.
+#   3. Chaos: the core is killed with kill -9 again and again; nothing leaks while it is down,
+#      and it comes back working.
+#   4. Refresh race: thousands of connection attempts while the rules are reloaded over and over.
+#   5. TunnelVision-style attack (CVE-2024-3661): a /32 route for a public address on the physical
+#      card does not open a way out.
+# At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
+# attempt is below 3/n at 95% confidence (the rule of three).
+#
+# A hosted CI runner talks to GitHub the whole time, so its open connections and DNS servers go in the
+# nodes file. The protected window is kept short and down always runs. Runs as a normal user with sudo.
+#
+#   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [ROUNDS]
+set -u
+cd "$(dirname "$0")/.." || exit 1
+: "${MIHOMO:?set MIHOMO to a mihomo binary}"
+[[ $EUID -ne 0 ]] || { echo "run as a normal user (the probes must not be root); sudo is used where needed" >&2; exit 1; }
+ROUNDS=${1:-20}
+RACE_SECONDS=${RACE_SECONDS:-30}
+KS="$PWD/killswitch/macos/airtight.sh"
+PROBE="python3 -I $PWD/tests/e2e_probe.py"
+W=$(mktemp -d /tmp/airtight-e2e.XXXXXX); chmod 755 "$W"
+NODE=1.0.0.1                 # stands in for a proxy node: must stay reachable
+SITES="1.1.1.1 8.8.8.8"      # ordinary sites: must be blocked
+EVIL=9.9.9.9                 # the TunnelVision target
+STATE="/Library/Application Support/Airtight"
+HAD_STATE=no; [[ -d $STATE ]] && HAD_STATE=yes
+CORE_PID=""
+FAILED=0; BLOCKED=0; LEAKS=0
+
+cp "$MIHOMO" "$W/mihomo"; chmod 755 "$W/mihomo"
+cat > "$W/config.yaml" <<'YAML'
+mixed-port: 7890
+bind-address: 127.0.0.1
+allow-lan: false
+mode: direct
+log-level: warning
+ipv6: false
+geo-auto-update: false
+YAML
+
+p() { $PROBE "$@" >/dev/null 2>&1; }
+via_core() { curl -s -o /dev/null -m 6 -x http://127.0.0.1:7890 "$1"; }
+# the log belongs to this user on purpose
+# shellcheck disable=SC2024
+ks() { sudo AIRTIGHT_LANG=en bash "$KS" "$@" > "$W/ks.log" 2>&1 || { cat "$W/ks.log"; echo "airtight.sh $* failed"; exit 1; }; }
+check() {  # check "description" ok|blocked command...
+  local desc=$1 want=$2 got=blocked; shift 2
+  "$@" && got=ok
+  if [[ $want == blocked ]]; then if [[ $got == blocked ]]; then BLOCKED=$((BLOCKED+1)); else LEAKS=$((LEAKS+1)); fi; fi
+  if [[ $got == "$want" ]]; then printf '  PASS  %s\n' "$desc"
+  else printf '  FAIL  %s (expected %s, got %s)\n' "$desc" "$want" "$got"; FAILED=1; fi
+}
+count() { if "$@"; then LEAKS=$((LEAKS+1)); else BLOCKED=$((BLOCKED+1)); fi; }
+start_core() {
+  CORE_PID=$(sudo sh -c "'$W/mihomo' -d '$W' > '$W/core.log' 2>&1 & echo \$!")
+  for _ in $(seq 60); do via_core https://1.0.0.1/ && return 0; sleep 0.25; done
+  cat "$W/core.log"; echo "the core did not start"; exit 1
+}
+stop_core() { [[ -n $CORE_PID ]] && sudo kill -9 "$CORE_PID" 2>/dev/null; CORE_PID=""; sleep 0.3; }
+cleanup() {
+  sudo route -n delete -host "$EVIL" >/dev/null 2>&1
+  sudo AIRTIGHT_LANG=en bash "$KS" down >/dev/null 2>&1
+  stop_core
+  [[ $HAD_STATE == no ]] && sudo rm -rf "$STATE"
+  sudo rm -rf "$W"
+}
+trap cleanup EXIT
+
+# ------------------------------------------------------------------ setup
+# Reachable before the switch? A probe that cannot get out anyway proves nothing, so it is skipped.
+TCP_SITES=""; DNS_SITES=""
+for s in $SITES; do p tcp "$s" 443 && TCP_SITES="$TCP_SITES $s"; p dns "$s" && DNS_SITES="$DNS_SITES $s"; done
+STUN_HOST=$(python3 -c 'import socket; print(socket.gethostbyname("stun.l.google.com"))' 2>/dev/null)
+STUN_OK=no; [[ -n $STUN_HOST ]] && p stun "$STUN_HOST" 19302 && STUN_OK=yes
+if ! p tcp $NODE 443 || [[ -z $TCP_SITES ]]; then echo "SKIP: this runner cannot reach the test addresses"; exit 0; fi
+FIRST=$(echo $TCP_SITES | cut -d' ' -f1)
+echo "reachable before the switch: tcp [$TCP_SITES ] dns [$DNS_SITES ] stun [$STUN_OK]"
+
+GW=$(route -n get default | awk '/gateway:/{print $2}')
+{ $PROBE established; scutil --dns | awk '/nameserver\[[0-9]+\]/{print $3}' | grep -E '^[0-9.]+$'; } |
+  sort -u | grep -vxF -e 1.1.1.1 -e 8.8.8.8 -e "$EVIL" -e "${STUN_HOST:-none}" > "$W/keep.txt"
+{ cat "$W/keep.txt"; echo $NODE; } > "$W/nodes.txt"
+echo "nodes file: the test node and $(grep -c . "$W/keep.txt") runner address(es); gateway $GW"
+
+start_core
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+sleep 1
+
+echo "1. Apps cannot leave around the TUN"
+for s in $TCP_SITES; do check "TCP to $s blocked" blocked p tcp "$s" 443; done
+for s in $DNS_SITES; do check "UDP DNS to $s blocked" blocked p dns "$s"; done
+[[ $STUN_OK == yes ]] && check "STUN (WebRTC) blocked" blocked p stun "$STUN_HOST" 19302
+check "DoT to 8.8.8.8:853 blocked" blocked p tcp 8.8.8.8 853
+check "the node is reachable" ok p tcp $NODE 443
+
+echo "2. The core (root) keeps working through the switch"
+check "core reaches a DIRECT site" ok via_core https://1.1.1.1/
+
+echo "3. Chaos: kill the core $ROUNDS times"
+before=$LEAKS
+for _ in $(seq "$ROUNDS"); do
+  stop_core
+  for s in $TCP_SITES; do count p tcp "$s" 443 1; done
+  [[ -n $DNS_SITES ]] && count p dns "$(echo $DNS_SITES | cut -d' ' -f1)" 1
+  via_core https://1.1.1.1/ && { echo "the proxy answered with the core killed"; exit 1; }
+  start_core
+done
+check "no leak while the core was down ($ROUNDS rounds)" ok test "$LEAKS" -eq "$before"
+check "the core works again after the last restart" ok via_core https://1.1.1.1/
+
+echo "4. Refresh race"
+( for _ in 1 2 3 4 5 6 7 8 9 10; do sudo AIRTIGHT_LANG=en bash "$KS" refresh >/dev/null 2>&1; done ) &
+RPID=$!
+out=$($PROBE race "$RACE_SECONDS" "$FIRST" 443); race_rc=$?
+wait $RPID
+echo "    $out"
+a=$(echo "$out" | sed -n 's/.*attempts=\([0-9]*\).*/\1/p'); l=$(echo "$out" | sed -n 's/.*leaks=\([0-9]*\).*/\1/p')
+BLOCKED=$((BLOCKED + ${a:-0} - ${l:-0})); LEAKS=$((LEAKS + ${l:-0}))
+if [[ $race_rc -eq 0 ]]; then echo "  PASS  nothing got out while the rules were reloaded"; else echo "  FAIL  connections got out while the rules were reloaded"; FAILED=1; fi
+check "still on after the race" ok test -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
+
+echo "5. TunnelVision: a malicious /32 route onto the physical card"
+sudo route -n add -host "$EVIL" "$GW" >/dev/null
+check "TCP to $EVIL via the pushed route blocked" blocked p tcp "$EVIL" 443
+check "UDP DNS to $EVIL via the pushed route blocked" blocked p dns "$EVIL"
+sudo route -n delete -host "$EVIL" >/dev/null
+
+echo "6. --no-core-direct: the core may only reach nodes"
+ks up --nodes "$W/nodes.txt" --allow-lan-dns --no-core-direct
+sleep 1
+check "core to a DIRECT site blocked" blocked via_core https://1.1.1.1/
+check "core to the node still works" ok via_core https://1.0.0.1/
+
+echo "7. Down leaves the network as it was"
+ks down
+check "no Airtight rules left" ok test -z "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
+check "TCP to $FIRST works again" ok p tcp "$FIRST" 443
+
+bound=$(awk -v n="$BLOCKED" 'BEGIN{ if (n>0) printf "%.3f", 300/n; else print 100 }')
+echo
+echo "blocked attempts: $BLOCKED · leaks: $LEAKS · leak chance per attempt below $bound% (95%, rule of three)"
+[[ $FAILED -eq 0 && $LEAKS -eq 0 ]]

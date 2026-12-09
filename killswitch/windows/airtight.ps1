@@ -273,7 +273,9 @@ function Invoke-Up {
   $aliases = @(Get-PhysicalAliases)
   if (-not $aliases) { throw (L 'No physical network card found' '未找到物理网卡') }
 
-  Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
+  # Refresh replaces the rules without a gap: the new set is created next to the old one, then the old one is
+  # removed by name. Removing first would leave a moment with no rules at all, when traffic leaks around the TUN.
+  $old = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue | ForEach-Object Name)
   $common = @{ Group = $Group; Direction = 'Outbound'; Action = 'Block'; Profile = 'Any'; InterfaceAlias = $aliases }
 
   # The proxy core's own connections (to nodes, and DIRECT rules such as your own country's sites) leave on the
@@ -298,6 +300,7 @@ function Invoke-Up {
   # DoT (853): keep the system and browsers from getting around the TUN's DNS hijack
   New-NetFirewallRule -DisplayName 'Airtight · Block DoT 853' -Group $Group `
     -Direction Outbound -Action Block -Profile Any -Protocol TCP -RemotePort 853 | Out-Null
+  foreach ($n in $old) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
 
   New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
   @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect } |
