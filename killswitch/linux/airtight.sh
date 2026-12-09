@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # ==============================================================================
 # Airtight kill switch for Linux (nftables)
 #
@@ -18,10 +18,15 @@
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
 #   sudo ./airtight.sh refresh | down | status
 #   sudo ./airtight.sh install | uninstall     protect from boot with systemd
+#   sudo ./airtight.sh guard [--loop]          check the rules (once, or all the time) and re-arm them from the saved set
+#   sudo ./airtight.sh guard-install | guard-uninstall      a systemd service that runs guard --loop
+#   sudo ./airtight.sh helper-install --user NAME | helper-uninstall
 #
 # Language: English by default; Chinese when AIRTIGHT_LANG=zh or the locale is zh_*.
 # ==============================================================================
 set -euo pipefail
+# A fixed PATH: under sudo (the helper) the caller's PATH must not pick the tools this script runs as root
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 
 TABLE="airtight"
 STATE_DIR="${AIRTIGHT_STATE_DIR:-/etc/airtight}"   # overridable for tests
@@ -35,6 +40,19 @@ MARKS_CACHE="$STATE_DIR/marks"
 LAND_CACHE="$STATE_DIR/landings.resolved"
 LAND_ADDRS=()
 UNIT="/etc/systemd/system/airtight-killswitch.service"
+# The last rule set that was applied, kept for guard: the file, its checksum and the fingerprint of the loaded table
+RULES_FILE="$STATE_DIR/rules.nft"
+RULES_SUM="$STATE_DIR/rules.sha256"
+FP_FILE="$STATE_DIR/rules.fp"
+PAUSED_FILE="$STATE_DIR/paused"
+LOCK_FILE="$STATE_DIR/.lock"
+GUARD_STATUS="$STATE_DIR/guard.json"
+GUARD_UNIT="/etc/systemd/system/airtight-guard.service"
+# The installed copy that the boot service, guard and the helper run. Whichever is removed last removes it.
+COPY="/usr/local/sbin/airtight"
+SUDOERS_FILE="/etc/sudoers.d/airtight"
+HELPER_JSON="$STATE_DIR/helper.json"
+HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard")
 
 # Chinese DoH used to resolve node domains (matches proxy-server-nameserver in the generated configs)
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
@@ -72,6 +90,13 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
   sudo ./airtight.sh pause 120               临时放行 120 秒（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     systemd 开机兜底（早于代理启动）
+  sudo ./airtight.sh guard [--loop]          检查规则（一次，或持续检查），被改动时用上次保存的规则重新加固
+  sudo ./airtight.sh guard-install | guard-uninstall
+                                             systemd 服务（airtight-guard）持续运行 guard --loop，
+                                             状态写在 /etc/airtight/guard.json；它不会自行开启防护
+  sudo ./airtight.sh helper-install --user NAME | helper-uninstall
+                                             默认关闭。开启后该用户可免密码以 root 执行这几个固定命令：
+                                             up --config auto [--no-core-direct]、down、pause 120、refresh、status、guard
 
 语言：默认英文；AIRTIGHT_LANG=zh 或系统语言为 zh_* 时显示中文。
 EOF
@@ -94,6 +119,15 @@ Usage:
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     protect from boot with systemd
+  sudo ./airtight.sh guard [--loop]          check the rules (once, or all the time) and re-arm them from the saved
+                                             set when they were changed
+  sudo ./airtight.sh guard-install | guard-uninstall
+                                             a systemd service (airtight-guard) that runs guard --loop; its status
+                                             is in /etc/airtight/guard.json. It never turns protection on by itself
+  sudo ./airtight.sh helper-install --user NAME | helper-uninstall
+                                             off by default. Lets that user run, without a password, exactly:
+                                             up --config auto [--no-core-direct], down, pause 120, refresh,
+                                             status, guard. No network port, no arguments from the caller
 
 Language: English by default; Chinese when AIRTIGHT_LANG=zh or the locale is zh_*.
 EOF
@@ -363,14 +397,45 @@ render_ruleset() {
   echo "}"
 }
 
+sha256_of() { sha256sum "$1" | awk '{print $1}'; }
+# What guard compares: the loaded table without counters
+rules_fp() { nft -s list table inet "$TABLE" 2>/dev/null | sha256sum | awk '{print $1}'; }
+
+# One Airtight command at a time changes the rules (up, refresh, boot, down, pause, guard)
+LOCK_HELD=no
+lock_take() {  # seconds to wait → 1 when still busy after that
+  [[ $LOCK_HELD == yes ]] && return 0
+  mkdir -p "$STATE_DIR"
+  exec 9>>"$LOCK_FILE" || return 1
+  flock -w "${1:-30}" 9 || { exec 9>&-; return 1; }
+  LOCK_HELD=yes
+}
+lock_drop() { if [[ $LOCK_HELD == yes ]]; then flock -u 9 2>/dev/null || true; exec 9>&-; LOCK_HELD=no; fi; return 0; }
+
+# Load a checked rule file in one transaction: the old table is swapped for the new one at once, so a
+# refresh never leaves a moment with no rules ("add" makes the delete safe when the table doesn't exist yet).
+load_rules_file() {
+  local f=$1 swap
+  swap=$(mktemp) || return 1
+  { echo "add table inet $TABLE"; echo "delete table inet $TABLE"; cat "$f"; } > "$swap"
+  if ! nft -f "$swap"; then rm -f "$swap"; return 1; fi
+  rm -f "$swap"
+}
+
 apply_ruleset() {
   local tmp; tmp=$(mktemp)
   render_ruleset "$@" > "$tmp"
   nft -c -f "$tmp" || { rm -f "$tmp"; die "$(L "Rule check failed" "规则校验失败")"; }
-  # One transaction: the old table is swapped for the new one at once, so a refresh never leaves a moment
-  # with no rules ("add" makes the delete safe when the table doesn't exist yet).
-  { echo "add table inet $TABLE"; echo "delete table inet $TABLE"; cat "$tmp"; } > "$tmp.swap"
-  nft -f "$tmp.swap"; rm -f "$tmp" "$tmp.swap"
+  lock_take 30 || { rm -f "$tmp"; die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"; }
+  load_rules_file "$tmp" || { rm -f "$tmp"; lock_drop; die "$(L "Could not load the rules" "规则加载失败")"; }
+  # Keep what was just loaded, for guard
+  mkdir -p "$STATE_DIR"
+  cp "$tmp" "$RULES_FILE.new" && chmod 600 "$RULES_FILE.new" && mv -f "$RULES_FILE.new" "$RULES_FILE"
+  sha256_of "$RULES_FILE" > "$RULES_SUM"
+  rules_fp > "$FP_FILE"
+  chmod 644 "$RULES_SUM" "$FP_FILE"
+  rm -f "$tmp" "$PAUSED_FILE"
+  lock_drop
 }
 
 # Parse flags (--config/--nodes are collected as-is into the PASS array)
@@ -442,20 +507,31 @@ cmd_boot() {
 
 cmd_down() {
   need_root; need_nft
+  # Down always works: it waits a little for a running guard pass, then goes ahead anyway.
+  # The marker goes first, so a guard pass that starts now leaves the rules alone.
+  if [[ -d $STATE_DIR ]]; then lock_take 10 || true; fi
+  rm -f "$STATE_DIR/active" "$PAUSED_FILE"
   if nft list table inet "$TABLE" >/dev/null 2>&1; then
-    nft delete table inet "$TABLE"; rm -f "$STATE_DIR/active"; info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
+    nft delete table inet "$TABLE"; lock_drop; info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
   else
-    info "$(L "Not on" "未启用")"
+    lock_drop; info "$(L "Not on" "未启用")"
   fi
 }
 
 cmd_pause() {
   need_root; need_nft
   local secs=${1:-120}
-  [[ $secs =~ ^[0-9]+$ ]] || die "$(L "pause needs a number of seconds" "pause 需要秒数")"
+  PAUSE_WAS_ON=no
+  [[ $secs =~ ^[0-9]+$ && $secs -ge 1 && $secs -le 3600 ]] || die "$(L "pause needs a number of seconds (1-3600)" "pause 需要秒数（1-3600）")"
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
-  trap 'cmd_boot >/dev/null; info "$(L "Protection restored" "已恢复防护")"' EXIT INT TERM
-  cmd_down >/dev/null
+  [[ -e $STATE_DIR/active ]] && PAUSE_WAS_ON=yes
+  lock_take 30 || die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"
+  # The pause ends by itself even if this process is killed: guard re-arms once the time in the marker has passed
+  echo $(( $(date +%s) + secs )) > "$PAUSED_FILE"; chmod 644 "$PAUSED_FILE"
+  trap 'cmd_boot >/dev/null; [[ $PAUSE_WAS_ON == yes ]] && mark_active; lock_drop; info "$(L "Protection restored" "已恢复防护")"' EXIT
+  trap 'exit 130' INT TERM
+  nft delete table inet "$TABLE" 2>/dev/null || true
+  lock_drop
   info "$(L "Direct traffic allowed for ${secs} seconds: finish the Wi-Fi sign-in. Protection returns when time runs out or on Ctrl-C." "已临时放行 ${secs} 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。")"
   sleep "$secs"
 }
@@ -468,6 +544,8 @@ cmd_status() {
   else
     info "$(L "Status: off" "状态：未启用")"
   fi
+  [[ -r $GUARD_STATUS ]] && info "$(L "Guard: " "守护：")$(cat "$GUARD_STATUS")"
+  return 0
 }
 
 cmd_detect() {
@@ -540,7 +618,7 @@ cmd_doctor() {
 cmd_install() {
   need_root
   [[ -r $NODES_CACHE ]] || die "$(L "Run up once first to build the node cache" "请先执行一次 up，生成节点缓存")"
-  install -m 0755 "$(readlink -f "$0")" /usr/local/sbin/airtight
+  install_copy
   cat > "$UNIT" <<'EOF'
 [Unit]
 Description=Airtight kill switch (block non-TUN egress)
@@ -565,9 +643,249 @@ EOF
 cmd_uninstall() {
   need_root
   systemctl disable --now airtight-killswitch.service 2>/dev/null || true
-  rm -f "$UNIT" /usr/local/sbin/airtight
+  rm -f "$UNIT"
+  guard_installed || helper_installed || rm -f "$COPY"
   systemctl daemon-reload
   info "$(L "Service removed (if rules are still active, run down)" "已卸载服务（当前规则如仍在，请执行 down）")"
+}
+
+# ------------------------------------------------------------------ guard
+# Status for the app: one JSON object, world-readable, replaced atomically
+guard_status() {  # ok action detail
+  local tmp d
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  d=$(printf '%s' "$3" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n\r\t' '   ')
+  tmp=$(mktemp "$STATE_DIR/.guard.XXXXXX" 2>/dev/null) || return 0
+  if printf '{"time":"%s","ok":%s,"action":"%s","detail":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$d" > "$tmp" &&
+     chmod 644 "$tmp" && mv -f "$tmp" "$GUARD_STATUS"; then return 0; fi
+  rm -f "$tmp"; return 0
+}
+
+# Load the last applied rule set again from saved state only: no DNS lookup, no new address.
+# First the saved rule file (when its checksum holds), else the same rules rendered from the caches.
+rearm_saved() {
+  local tmp
+  if [[ -s $RULES_FILE && -s $RULES_SUM && ! -L $RULES_FILE && $(sha256_of "$RULES_FILE") == "$(cat "$RULES_SUM")" ]]; then
+    nft -c -f "$RULES_FILE" >/dev/null 2>&1 || return 1
+    load_rules_file "$RULES_FILE" || return 1
+  elif [[ -s $NODES_CACHE ]]; then
+    load_saved_flags
+    [[ -s $BOOT_CACHE ]] && mapfile -t BOOTSTRAP_V4 < "$BOOT_CACHE"
+    [[ -s $MARKS_CACHE ]] && mapfile -t CORE_MARKS < "$MARKS_CACHE"
+    [[ -s $LAND_CACHE ]] && mapfile -t LAND_ADDRS < "$LAND_CACHE"
+    local -a addrs; mapfile -t addrs < "$NODES_CACHE"
+    tmp=$(mktemp) || return 1
+    render_ruleset "${addrs[@]}" > "$tmp"
+    if ! nft -c -f "$tmp" >/dev/null 2>&1 || ! load_rules_file "$tmp"; then rm -f "$tmp"; return 1; fi
+    cp "$tmp" "$RULES_FILE.new" && chmod 600 "$RULES_FILE.new" && mv -f "$RULES_FILE.new" "$RULES_FILE" &&
+      sha256_of "$RULES_FILE" > "$RULES_SUM"
+    rm -f "$tmp"
+  else
+    return 1
+  fi
+}
+
+# One guard pass. It never turns protection on by itself: without the active marker it touches nothing.
+guard_pass() {
+  local reasons="" saved live why="" until
+  if [[ ! -e $STATE_DIR/active ]]; then
+    guard_status true none off; info "$(L "Guard: protection is off, nothing to do" "守护：防护未开启，不做任何事")"; return 0
+  fi
+  if ! lock_take 5; then
+    guard_status true none busy
+    info "$(L "Guard: another Airtight command is changing the rules; checking again later" "守护：另一个 Airtight 命令正在修改规则，稍后再查")"; return 0
+  fi
+  if [[ ! -e $STATE_DIR/active ]]; then   # down ran while we waited
+    lock_drop; guard_status true none off; info "$(L "Guard: protection is off, nothing to do" "守护：防护未开启，不做任何事")"; return 0
+  fi
+  if [[ -e $PAUSED_FILE ]]; then
+    until=$(cat "$PAUSED_FILE" 2>/dev/null || echo 0)
+    [[ $until =~ ^[0-9]+$ ]] || until=0
+    if [[ $(date +%s) -lt $until ]]; then
+      lock_drop; guard_status true none paused; info "$(L "Guard: paused for a Wi-Fi sign-in" "守护：正在为 Wi-Fi 认证临时放行")"; return 0
+    fi
+    rm -f "$PAUSED_FILE"; reasons="pause ran out; "
+  fi
+  saved=$(cat "$FP_FILE" 2>/dev/null || true)
+  live=$(rules_fp)
+  if ! nft list table inet "$TABLE" >/dev/null 2>&1; then reasons="${reasons}rules missing; "
+  elif [[ -z $saved ]]; then reasons="${reasons}no saved fingerprint; "
+  elif [[ $live != "$saved" ]]; then reasons="${reasons}rules changed; "; fi
+  reasons=${reasons%; }
+  if [[ -z $reasons ]]; then
+    lock_drop; guard_status true none intact; info "$(L "Guard: rules intact" "守护：规则完好")"; return 0
+  fi
+  if ! rearm_saved; then
+    why="the saved rules could not be loaded"
+  else
+    live=$(rules_fp)
+    if [[ -z $saved ]]; then saved=$live; printf '%s\n' "$saved" > "$FP_FILE"; chmod 644 "$FP_FILE"; fi
+    [[ $live == "$saved" ]] || why="rules still differ after the reload"
+  fi
+  lock_drop
+  if [[ -z $why ]]; then
+    guard_status true rearmed "$reasons"
+    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（$reasons）")"
+    return 0
+  fi
+  guard_status false failed "$reasons: $why"
+  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（$reasons：$why）")"
+  return 1
+}
+
+# A cheap look at what guard checks
+quick_fp() {
+  {
+    nft -s list table inet "$TABLE" 2>/dev/null || echo missing
+    [[ -e $STATE_DIR/active ]] && echo active
+    cat "$PAUSED_FILE" "$FP_FILE" 2>/dev/null || true
+  } | sha256sum | awk '{print $1}'
+}
+
+# Every 5 s the cheap look; a full pass when it changes, and at least every 30 s. No error ends it.
+guard_loop() {
+  local last="" cur now last_full=0
+  info "$(L "Guard: watching (a look every 5 s, a full check at least every 30 s)" "守护：开始监视（每 5 秒查看一次，至少每 30 秒完整检查一次）")"
+  while :; do
+    cur=$(quick_fp 2>/dev/null) || cur=error
+    now=$(date +%s) || now=0
+    # a pause is watched every tick, so a pause whose process was killed still ends on time
+    if [[ $cur != "$last" || -e $PAUSED_FILE || $((now - last_full)) -ge 30 || $now -lt $last_full ]]; then
+      ( trap lock_drop EXIT; guard_pass ) || true
+      last_full=$(date +%s) || last_full=0
+      last=$(quick_fp 2>/dev/null) || last=error
+    fi
+    sleep "${AIRTIGHT_GUARD_TICK:-5}" || true
+  done
+}
+
+cmd_guard() {
+  need_root; need_nft
+  case ${1:-} in
+    "") if guard_pass; then return 0; else exit 1; fi ;;
+    --loop) [[ $# -eq 1 ]] || die "$(L "Unknown option: $2" "未知参数：$2")"; guard_loop ;;
+    *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
+  esac
+}
+
+# Every folder from the file up to / is root-owned, not a symlink and not writable by group or others
+root_path_ok() {
+  local p=$1 st
+  while :; do
+    [[ ! -L $p ]] || return 1
+    st=$(stat -c '%u %a' "$p" 2>/dev/null) || return 1
+    [[ ${st%% *} == 0 ]] || return 1
+    if (( (8#${st##* }) & 8#022 )); then return 1; fi
+    [[ $p != / ]] || return 0
+    p=$(dirname "$p")
+  done
+}
+
+# The copy that the boot service, guard and the helper run: root:root 755, byte for byte this script
+install_copy() {
+  local src want tmp
+  src=$(readlink -f "$0")
+  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（$src），无法安装")"
+  want=$(sha256_of "$src")
+  mkdir -p "$(dirname "$COPY")"
+  if [[ $src != "$COPY" ]] && { [[ -L $COPY || ! -f $COPY ]] || [[ $(sha256_of "$COPY") != "$want" ]]; }; then
+    tmp=$(mktemp "$(dirname "$COPY")/.airtight.XXXXXX")
+    cat "$src" > "$tmp"
+    chown root:root "$tmp"; chmod 755 "$tmp"
+    mv -f "$tmp" "$COPY"      # a new file: a guard still running the old copy reads on undisturbed
+  fi
+  chown root:root "$COPY"; chmod 755 "$COPY"
+  [[ $(sha256_of "$COPY") == "$want" ]] || { rm -f "$COPY"; die "$(L "The installed copy differs from this script; removed it" "已安装的副本与本脚本不一致，已删除")"; }
+  root_path_ok "$COPY" || die "$(L "A folder above $COPY is not root-owned or is writable by others; not using it" "$COPY 的某个上级目录不属于 root 或可被他人写入，不使用")"
+}
+boot_installed()   { [[ -e $UNIT ]]; }
+guard_installed()  { [[ -e $GUARD_UNIT ]]; }
+helper_installed() { [[ -e $SUDOERS_FILE || -e $HELPER_JSON ]]; }
+
+cmd_guard_install() {
+  need_root; need_nft
+  command -v systemctl >/dev/null || die "$(L "systemd not found: run guard --loop from your own service manager" "未找到 systemd：请用你自己的服务管理器运行 guard --loop")"
+  install_copy
+  rm -f "$GUARD_STATUS"
+  local tmp; tmp=$(mktemp "/etc/systemd/system/.airtight-guard.XXXXXX")
+  cat > "$tmp" <<EOF
+[Unit]
+Description=Airtight guard (re-arm the kill switch if its rules are changed)
+After=airtight-killswitch.service
+
+[Service]
+Type=simple
+ExecStart=$COPY guard --loop
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 644 "$tmp"; mv -f "$tmp" "$GUARD_UNIT"
+  systemctl daemon-reload
+  systemctl enable airtight-guard.service >/dev/null 2>&1 || true
+  systemctl restart airtight-guard.service
+  systemctl is-active -q airtight-guard.service || die "$(L "The guard service did not start" "守护服务未能启动")"
+  info "$(L "Guard installed: airtight-guard looks at the rules every 5 s and re-arms them from the saved set. It never turns protection on by itself" "已安装守护：airtight-guard 每 5 秒检查规则，被改动时用保存的规则重新加固；它不会自行开启防护")"
+}
+
+cmd_guard_uninstall() {
+  need_root
+  systemctl disable --now airtight-guard.service >/dev/null 2>&1 || true
+  rm -f "$GUARD_UNIT" "$GUARD_STATUS"
+  rmdir "$STATE_DIR" 2>/dev/null || true
+  systemctl daemon-reload 2>/dev/null || true
+  boot_installed || helper_installed || rm -f "$COPY"
+  info "$(L "Guard removed" "已卸载守护")"
+}
+
+cmd_helper_install() {
+  need_root
+  local user="" uid a line tmp
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --user) need_val "$@"; user=$2; shift 2 ;;
+      *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
+    esac
+  done
+  [[ -n $user ]] || die "$(L "helper-install needs --user NAME" "helper-install 需要 --user NAME")"
+  # a plain short user name, so no sudoers keyword (ALL), group (%), uid (#) or alias can slip in
+  [[ $user =~ ^[a-z_][a-z0-9_.-]{0,31}$ && $user != ALL ]] || die "$(L "Not a plain user name: $user" "不是普通的用户名：$user")"
+  uid=$(id -u "$user" 2>/dev/null) || die "$(L "No such user: $user" "没有这个用户：$user")"
+  [[ $uid != 0 ]] || die "$(L "The helper is for a normal user, not root" "辅助程序只给普通用户，不给 root")"
+  command -v visudo >/dev/null || die "$(L "visudo not found: install sudo first" "未找到 visudo，请先安装 sudo")"
+  grep -Eq '^[#@]includedir[[:space:]]+/etc/sudoers\.d/?[[:space:]]*$' /etc/sudoers ||
+    die "$(L "/etc/sudoers does not read /etc/sudoers.d; leaving it alone" "/etc/sudoers 没有包含 /etc/sudoers.d，不做改动")"
+  install_copy
+  line=""
+  for a in "${HELPER_CMDS[@]}"; do line="${line:+$line, }$COPY $a"; done
+  mkdir -p /etc/sudoers.d
+  tmp=$(mktemp /etc/sudoers.d/.airtight.XXXXXX)   # a name with a dot: sudo skips it until it is renamed
+  {
+    echo "# Airtight helper (airtight.sh helper-install): $user may run exactly these commands as root"
+    echo "# without a password, with no other arguments. Remove with: sudo airtight helper-uninstall"
+    echo "$user ALL = (root) NOPASSWD: $line"
+  } > "$tmp"
+  chown root:root "$tmp"; chmod 440 "$tmp"
+  visudo -cf "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; die "$(L "visudo rejected the helper's sudoers file; nothing changed" "visudo 拒绝了辅助程序的 sudoers 文件，未做改动")"; }
+  mv -f "$tmp" "$SUDOERS_FILE"
+  visudo -c >/dev/null 2>&1 || { rm -f "$SUDOERS_FILE"; die "$(L "sudo's configuration did not check out with the helper in it; removed it" "加入辅助程序后 sudo 配置校验失败，已移除")"; }
+  mkdir -p "$STATE_DIR"; chmod 755 "$STATE_DIR"
+  tmp=$(mktemp "$STATE_DIR/.helper.XXXXXX")
+  printf '{"user":"%s","uid":%s,"copy":"%s","sha256":"%s","sudoers":"%s","time":"%s"}\n' \
+    "$user" "$uid" "$COPY" "$(sha256_of "$COPY")" "$SUDOERS_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"
+  chmod 644 "$tmp"; mv -f "$tmp" "$HELPER_JSON"
+  info "$(L "Helper on: $user may run, without a password, sudo $COPY with exactly one of:" "辅助程序已开启：$user 可免密码执行 sudo $COPY，参数只能是以下之一：")"
+  for a in "${HELPER_CMDS[@]}"; do echo "    $a"; done
+}
+
+cmd_helper_uninstall() {
+  need_root
+  rm -f "$SUDOERS_FILE" "$HELPER_JSON"
+  rmdir "$STATE_DIR" 2>/dev/null || true
+  boot_installed || guard_installed || rm -f "$COPY"
+  info "$(L "Helper removed" "已卸载辅助程序")"
 }
 
 cmd_render() {
@@ -577,6 +895,7 @@ cmd_render() {
   render_ruleset ${addrs[@]+"${addrs[@]}"}
 }
 
+trap lock_drop EXIT
 case ${1:-} in
   up)        shift; cmd_up "$@" ;;
   refresh)   cmd_refresh ;;
@@ -588,6 +907,11 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  guard)     shift; cmd_guard "$@" ;;
+  guard-install)    cmd_guard_install ;;
+  guard-uninstall)  cmd_guard_uninstall ;;
+  helper-install)   shift; cmd_helper_install "$@" ;;
+  helper-uninstall) cmd_helper_uninstall ;;
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;                    # preview: first-hop addresses that will be allowed

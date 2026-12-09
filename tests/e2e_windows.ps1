@@ -13,6 +13,11 @@
 #      physical card does not open a way out.
 #   6. TunnelCrack LocalNet attack: a hostile network hands out a subnet that covers a public address
 #      (here 1.1.1.0/24 on the physical card), so it looks local; it stays blocked.
+#   7. -NoCoreDirect: the core may only reach the nodes.
+#   8. Guard: the rules are deleted behind the switch's back; the guard (a SYSTEM task from startup) puts back the
+#      very same rule set within 30 s, and once the switch is off it never turns the rules back on.
+#   9. Helper: one named standard user may start the fixed SYSTEM tasks and another may not (the task's security
+#      descriptor, and a real start as each user where the runner allows a process under another account).
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
@@ -87,6 +92,111 @@ function Remove-LocalNet {
   if ($script:lnTouched) { Get-LocalNetRoutes | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue }
 }
 function Test-LocalNetGone { -not (Get-LocalNetRoutes) }
+
+# ------------------------------------------------------------------ guard and helper
+$adir = Join-Path $env:ProgramData 'Airtight'
+$guardJson = Join-Path $adir 'guard.json'
+$copy = Join-Path $env:ProgramFiles 'Airtight\airtight.ps1'
+$psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$script:guardTouched = $false; $script:helperTouched = $false; $script:testUsers = @(); $script:seclogonStarted = $false
+# Run by a test user: start the helper's Status task (Start-ScheduledTask, schtasks if that cmdlet is not usable)
+$startStatus = @'
+try { Start-ScheduledTask -TaskPath '\Airtight\' -TaskName Status -ErrorAction Stop; exit 0 }
+catch { & schtasks.exe /run /tn '\Airtight\Status' *> $null; if ($LASTEXITCODE -eq 0) { exit 0 } else { exit 5 } }
+'@
+
+# The rule set as Windows reports it, worked out here apart from the script: one sorted line per rule
+function Get-RuleSnapshot {
+  $lines = foreach ($r in @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue)) {
+    $a = $r | Get-NetFirewallAddressFilter; $pf = $r | Get-NetFirewallPortFilter
+    $nf = $r | Get-NetFirewallInterfaceFilter; $sf = $r | Get-NetFirewallSecurityFilter
+    (@($r.DisplayName, $r.Direction, $r.Action, $r.Enabled, $r.Profile, (@($a.RemoteAddress) -join ','), $pf.Protocol,
+       (@($pf.RemotePort) -join ','), (@($nf.InterfaceAlias) -join ','), $sf.LocalUser) | ForEach-Object { [string]$_ }) -join '|'
+  }
+  [string[]]$sorted = @($lines)
+  [Array]::Sort($sorted, [StringComparer]::Ordinal)
+  $sorted -join "`n"
+}
+function Read-GuardStatus { try { Get-Content -LiteralPath $guardJson -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null } }
+function Get-StatusTime($st) {
+  # PowerShell 7 turns an ISO time in JSON into a DateTime by itself
+  if ($st.time -is [datetime]) { return $st.time.ToUniversalTime() }
+  $t = [datetime]::MinValue
+  if ([datetime]::TryParse([string]$st.time, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$t)) { return $t }
+  [datetime]::MinValue
+}
+# The first guard.json written at or after $Since (second resolution), with action $Want if given; $null on timeout
+function Wait-GuardStatus([datetime]$Since, [double]$Timeout, [string]$Want) {
+  $floor = $Since.AddTicks(-($Since.Ticks % [TimeSpan]::TicksPerSecond))
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt $Timeout) {
+    $st = Read-GuardStatus
+    if ($st -and (Get-StatusTime $st) -ge $floor -and (-not $Want -or $st.action -eq $Want)) { return $st }
+    Start-Sleep -Milliseconds 250
+  }
+  $null
+}
+function Show-GuardStatus($st) { if ($st) { "action=$($st.action) ok=$($st.ok) detail=$($st.detail)" } else { 'none' } }
+function Get-AirtightTasks { try { @(Get-ScheduledTask -TaskPath '\Airtight\' -ErrorAction Stop) } catch { @() } }
+function Get-GuardProcs { @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { [string]$_.CommandLine -match 'Guard\s+-Loop' }) }
+function Get-Sid([string]$Name) { (New-Object Security.Principal.NTAccount $Name).Translate([Security.Principal.SecurityIdentifier]).Value }
+# 14 characters: net.exe asks before taking a longer one
+function New-TestPassword {
+  $chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  $b = New-Object byte[] 10
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  'Aa1-' + (-join ($b | ForEach-Object { $chars[$_ % $chars.Length] }))
+}
+function New-TestUser([string]$Name, [string]$Password) {
+  try {
+    New-LocalUser -Name $Name -Password (ConvertTo-SecureString $Password -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires -ErrorAction Stop | Out-Null
+    try { Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $Name -ErrorAction Stop } catch { }
+  } catch {
+    # the LocalAccounts module does not load in every PowerShell 7
+    & net.exe user $Name $Password /add /expires:never *> $null
+    if ($LASTEXITCODE -ne 0) { throw "could not create the test user $Name" }
+  }
+  $script:testUsers += $Name
+}
+function Remove-TestUser([string]$Name) {
+  $sid = $null
+  try { $sid = Get-Sid $Name } catch { return }
+  try { Remove-LocalUser -Name $Name -ErrorAction Stop } catch { & net.exe user $Name /delete *> $null }
+  Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { $_.SID -eq $sid } | Remove-CimInstance -ErrorAction SilentlyContinue
+}
+# Run powershell as a test user; returns its exit code, or $null if it did not end within a minute
+function Invoke-AsUser([string]$Name, [string]$Password, [string]$Command) {
+  $cred = New-Object System.Management.Automation.PSCredential ("$env:COMPUTERNAME\$Name", (ConvertTo-SecureString $Password -AsPlainText -Force))
+  $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+  $p = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-NonInteractive', '-EncodedCommand', $enc) -Credential $cred -WorkingDirectory $env:SystemRoot -PassThru
+  try { $null = $p.Handle } catch { }    # keep the handle, or the exit code of a process under another account is lost
+  if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch { }; return $null }
+  $p.ExitCode
+}
+# Who other than SYSTEM, Administrators and TrustedInstaller can change a file or folder (or owns it)
+function Get-UnsafeWriters([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return "missing $Path" }
+  $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+  $acl = Get-Acl -LiteralPath $Path
+  $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+  if ($owner -notin $trusted) { "owner $owner" }
+  foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+    if ([string]$r.AccessControlType -ne 'Allow' -or $r.IdentityReference.Value -in $trusted) { continue }
+    # write data, append, write attributes, delete, change permissions, take ownership, generic write/all
+    if (([int64][int]$r.FileSystemRights -band 0x500D0116) -ne 0) { "$($r.IdentityReference.Value) $($r.FileSystemRights)" }
+  }
+}
+function Get-SddlAces([string]$Sddl) {
+  foreach ($m in [regex]::Matches($Sddl, '\(([A-Z]+);[^;]*;([^;]*);[^;]*;[^;]*;([^;)]+)[^)]*\)')) {
+    [pscustomobject]@{ Type = $m.Groups[1].Value; Rights = $m.Groups[2].Value; Sid = $m.Groups[3].Value }
+  }
+}
+# Rights that let one read and start a task but not change it
+function Test-ReadRunOnly([string]$Rights) {
+  if ($Rights -match '^0x[0-9a-fA-F]+$') { return (([Convert]::ToInt64($Rights.Substring(2), 16) -band 0x500D0116) -eq 0) }
+  $codes = @([regex]::Matches($Rights, '[A-Z]{2}') | ForEach-Object Value)
+  $codes.Count -gt 0 -and -not @($codes | Where-Object { $_ -notin 'FR', 'FX', 'GR', 'GX', 'RC' }).Count
+}
 
 # ------------------------------------------------------------------ setup
 $profiles = Get-NetFirewallProfile | Select-Object Name, Enabled
@@ -209,8 +319,114 @@ try {
   Start-Sleep 1
   Check 'core to a DIRECT site blocked' blocked { ViaCore 'https://1.1.1.1/' }
   Check 'core to the node still works' ok { ViaCore 'https://1.0.0.1/' }
+
+  Write-Host '8. Guard: rules removed behind the switch come back; with the switch off they stay off'
+  Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns
+  Start-Sleep 1
+  $snapBefore = Get-RuleSnapshot
+  $nRules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
+  $since = [datetime]::UtcNow
+  $script:guardTouched = $true
+  Ks InstallGuard
+  $first = Wait-GuardStatus $since 40
+  Write-Host "    guard.json after its first pass: $(Show-GuardStatus $first)"
+  # also proves that the guard (Windows PowerShell 5.1) reads the rule set as Up (PowerShell 7) recorded it
+  Check 'the guard runs and finds the rule set intact' ok { $first -and $first.ok -and $first.action -eq 'none' -and $first.detail -eq 'intact' }
+  $cut = [datetime]::UtcNow
+  Remove-NetFirewallRule -Group Airtight
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $rearm = $null
+  while ($sw.Elapsed.TotalSeconds -lt 40) {
+    if (@(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count -ge $nRules) { $rearm = $sw.Elapsed.TotalSeconds; break }
+    Start-Sleep -Milliseconds 250
+  }
+  if ($null -ne $rearm) { Write-Host ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '    all {0} rules back after {1:0.00}s', $nRules, $rearm)) }
+  else { Write-Host "    the rules were not back after 40 s" }
+  Check 'the guard puts the rules back within 30 s' ok { $null -ne $rearm -and $rearm -le 30 }
+  $after = Wait-GuardStatus $cut 15 'rearmed'
+  if (-not $after) { $after = Read-GuardStatus }
+  Write-Host "    guard.json after the rearm: $(Show-GuardStatus $after)"
+  $snapAfter = Get-RuleSnapshot
+  if ($snapAfter -ne $snapBefore) { Write-Host "    before:`n$snapBefore`n    after:`n$snapAfter" }
+  Check 'the rule set after the rearm is the one applied before (nothing loosened)' ok { $snapAfter -eq $snapBefore }
+  foreach ($s in $tcpSites) { Check "TCP to $s blocked after the rearm" blocked { P tcp $s 443 } }
+  Check 'guard.json reports the rearm' ok { $after -and ($after.action -eq 'rearmed' -or $after.ok) }
+  Ks Down
+  Start-Sleep 8
+  $offSt = Read-GuardStatus
+  Write-Host "    guard.json 8 s after Down: $(Show-GuardStatus $offSt)"
+  Check 'with the switch off the guard does not turn the rules back on' ok { -not (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) }
+  Check 'guard.json says the switch is off' ok { $offSt -and $offSt.ok -and $offSt.detail -eq 'off' }
+  Ks UninstallGuard
+  Check 'UninstallGuard removes the task' ok { -not @(Get-AirtightTasks | Where-Object TaskName -eq 'Guard').Count }
+  Check 'no guard process is left running' ok { -not @(Get-GuardProcs).Count }
+  Check 'UninstallGuard removes the installed copy' ok { -not (Test-Path $copy) }
+
+  Write-Host '9. Helper: one named standard user may start the fixed tasks, nobody else'
+  $u1 = 'at-e2e-u1'; $u2 = 'at-e2e-u2'
+  foreach ($u in $u1, $u2) { Remove-TestUser $u }    # left over from a run that was cut short
+  $pw1 = New-TestPassword; $pw2 = New-TestPassword
+  New-TestUser $u1 $pw1; New-TestUser $u2 $pw2
+  $sid1 = Get-Sid $u1; $sid2 = Get-Sid $u2
+  $script:helperTouched = $true
+  Ks InstallHelper -User $u1
+  Check 'the installed copy is this script (SHA-256)' ok { (Test-Path $copy) -and (Get-FileHash $copy -Algorithm SHA256).Hash -eq (Get-FileHash $ks -Algorithm SHA256).Hash }
+  $unsafe = @(Get-UnsafeWriters $copy) + @(Get-UnsafeWriters (Split-Path $copy))
+  if ($unsafe.Count) { Write-Host "    can change it: $($unsafe -join '; ')" }
+  Check 'only SYSTEM and Administrators can change the installed copy or its folder' ok { -not $unsafe.Count }
+  $svc = New-Object -ComObject Schedule.Service; $svc.Connect()
+  $sd = $svc.GetFolder('\Airtight').GetTask('Refresh').GetSecurityDescriptor(4)
+  Write-Host "    Refresh task: $sd"
+  $aces = @(Get-SddlAces $sd)
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $mine = @($aces | Where-Object { $_.Type -eq 'A' -and $_.Sid -eq $sid1 })
+  Check "the Refresh task lets $u1 start it (read and execute only)" ok { $mine.Count -ge 1 -and -not @($mine | Where-Object { -not (Test-ReadRunOnly $_.Rights) }).Count }
+  Check "the Refresh task gives $u2 nothing" ok { -not @($aces | Where-Object { $_.Type -eq 'A' -and $_.Sid -eq $sid2 }).Count }
+  $others = @($aces | Where-Object { $_.Type -eq 'A' -and $_.Sid -notin 'SY', 'BA', 'S-1-5-18', 'S-1-5-32-544', $sid1, $me })
+  if ($others.Count) { Write-Host "    also allowed: $(($others | ForEach-Object { "$($_.Sid) $($_.Rights)" }) -join '; ')" }
+  Check 'the Refresh task gives no other user or group any access' ok { -not $others.Count }
+
+  # A real start as each user. Hosted runners may not run a process under another account at all; then the
+  # security descriptor above is the proof.
+  $sl = Get-Service seclogon -ErrorAction SilentlyContinue
+  if ($sl -and $sl.Status -ne 'Running') { try { Start-Service seclogon -ErrorAction Stop; $script:seclogonStarted = $true } catch { } }
+  $c1 = $null; $c2 = $null; $e1 = $null; $e2 = $null
+  try { $c1 = Invoke-AsUser $u1 $pw1 'exit 7' } catch { $e1 = $_.Exception.Message }
+  try { $c2 = Invoke-AsUser $u2 $pw2 'exit 7' } catch { $e2 = $_.Exception.Message }
+  $skip = $null
+  if ($e1 -and $e2) { $skip = "Start-Process -Credential fails here ($e1)" }
+  elseif ($e1 -or $e2) { Write-Host "  FAIL  Start-Process -Credential works for one test user only ($u1 $e1 / $u2 $e2)"; $script:failed++; $skip = 'see the line above' }
+  elseif ($c1 -ne 7 -or $c2 -ne 7) { $skip = "a process under a test user does not run here (exit codes $c1 / $c2)" }
+  if ($skip) {
+    Write-Host "  SKIP  starting the Status task as $u1 and $u2 : $skip; the task's security descriptor is the proof"
+  } else {
+    $statusOut = Join-Path $adir 'helper-Status.txt'
+    $run0 = (Get-ScheduledTaskInfo -TaskPath '\Airtight\' -TaskName Status).LastRunTime
+    $c = Invoke-AsUser $u2 $pw2 $startStatus
+    Start-Sleep 3
+    $run2 = (Get-ScheduledTaskInfo -TaskPath '\Airtight\' -TaskName Status).LastRunTime
+    Write-Host "    as ${u2}: exit $c, task last run $run2"
+    Check "$u2 cannot start the Status task" ok { $c -ne 0 -and $run2 -eq $run0 }
+    $wrote = (Get-Item -LiteralPath $statusOut).LastWriteTimeUtc
+    $c = Invoke-AsUser $u1 $pw1 $startStatus
+    $ran = $false
+    for ($i = 0; $i -lt 120 -and -not $ran; $i++) {
+      Start-Sleep -Milliseconds 250
+      $ran = ((Get-Item -LiteralPath $statusOut).LastWriteTimeUtc -gt $wrote) -and ((Get-ScheduledTask -TaskPath '\Airtight\' -TaskName Status).State -ne 'Running')
+    }
+    $text = [string](Get-Content -LiteralPath $statusOut -Raw -ErrorAction SilentlyContinue)
+    Write-Host "    as ${u1}: exit $c; helper-Status.txt: $($text.Trim())"
+    Check "$u1 can start the Status task (it runs as SYSTEM)" ok { $c -eq 0 -and $ran -and $text -match 'airtight' }
+  }
+  Ks UninstallHelper
+  Check 'UninstallHelper removes the tasks' ok { -not @(Get-AirtightTasks).Count }
+  Check 'UninstallHelper removes the installed copy' ok { -not (Test-Path $copy) }
+  Check 'UninstallHelper removes helper.json and the output files' ok { -not (Test-Path (Join-Path $adir 'helper.json')) -and -not @(Get-ChildItem -LiteralPath $adir -Filter 'helper-*.txt' -ErrorAction SilentlyContinue).Count }
 } finally {
   Remove-LocalNet
+  if ($script:guardTouched) { try { & $ks UninstallGuard *> $null } catch { } }
+  if ($script:helperTouched) { try { & $ks UninstallHelper *> $null } catch { } }
+  foreach ($u in $script:testUsers) { try { Remove-TestUser $u } catch { } }
+  if ($script:seclogonStarted) { Stop-Service seclogon -ErrorAction SilentlyContinue }
   & $ks Down *> $null
   Stop-Core
   Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
@@ -218,7 +434,7 @@ try {
   if (-not $hadState) { Remove-Item (Join-Path $env:ProgramData 'Airtight') -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host '8. Down leaves the network as it was'
+Write-Host '10. Down leaves the network as it was'
 Check 'no Airtight rules left' ok { -not (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) }
 Check "TCP to $($tcpSites[0]) works again" ok { P tcp $tcpSites[0] 443 }
 

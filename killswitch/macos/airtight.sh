@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # ==============================================================================
 # Airtight kill switch for macOS (pf)
 #
@@ -17,10 +17,16 @@
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
 #   sudo ./airtight.sh refresh | down | status
 #   sudo ./airtight.sh install | uninstall     protect from boot with a LaunchDaemon
+#   sudo ./airtight.sh guard [--loop]          check the rules (once, or all the time) and re-arm them from the saved set
+#   sudo ./airtight.sh guard-install | guard-uninstall      a LaunchDaemon that runs guard --loop
+#   sudo ./airtight.sh helper-install --user NAME | helper-uninstall
+#                                              let one user run a fixed list of commands without a password (off by default)
 #
 # Language: English by default; Chinese when AIRTIGHT_LANG=zh or the locale is zh_*.
 # ==============================================================================
 set -euo pipefail
+# A fixed PATH: under sudo (the helper) the caller's PATH must not pick the tools this script runs as root
+PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
 
 ANCHOR="com.apple/250.Airtight"
 STATE_DIR="/Library/Application Support/Airtight"
@@ -34,6 +40,24 @@ LAND_CACHE="$STATE_DIR/landings.resolved"
 LAND_ADDRS=()
 TOKEN_FILE="$STATE_DIR/pf.token"
 PLIST="/Library/LaunchDaemons/dev.airtight.killswitch.plist"
+# The last rule set that was applied, kept for guard: the file, its checksum, the fingerprint of the
+# loaded rules and tables, and the network cards that were up
+RULES_FILE="$STATE_DIR/rules.pf"
+RULES_SUM="$STATE_DIR/rules.sha256"
+FP_FILE="$STATE_DIR/rules.fp"
+IFACES_FILE="$STATE_DIR/ifaces"
+LOCK_DIR="$STATE_DIR/.lock"
+TABLES="airtight_nodes airtight_boot airtight_lan airtight_land"
+GUARD_STATUS="$STATE_DIR/guard.json"
+GUARD_LABEL="dev.airtight.guard"
+GUARD_PLIST="/Library/LaunchDaemons/$GUARD_LABEL.plist"
+# The installed copy that guard and the helper run. It stays while either one uses it;
+# whichever is uninstalled last removes it.
+COPY_DIR="$STATE_DIR/bin"
+COPY="$COPY_DIR/airtight.sh"
+SUDOERS_FILE="/etc/sudoers.d/airtight"
+HELPER_JSON="$STATE_DIR/helper.json"
+HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard")
 
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 LAN=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255 fe80::/10 fc00::/7 ff00::/8)
@@ -63,6 +87,18 @@ Airtight kill switch · macOS（pf）
   sudo ./airtight.sh pause 120               临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     LaunchDaemon 开机兜底
+  sudo ./airtight.sh guard [--loop]          检查规则（一次，或持续检查），被改动时用上次保存的规则重新加固
+                                             只恢复或收紧：不重新解析 DNS，不新增放行地址；防护未开启时什么都不做
+  sudo ./airtight.sh guard-install | guard-uninstall
+                                             LaunchDaemon（dev.airtight.guard）持续运行 guard --loop
+                                             状态写在 /Library/Application Support/Airtight/guard.json
+  sudo ./airtight.sh helper-install --user NAME | helper-uninstall
+                                             （默认关闭）允许一个用户免密码执行固定的几条命令：
+                                             up --config auto [--no-core-direct]、down、pause 120、refresh、status、guard
+                                             不开端口，不接受调用者的参数
+
+guard 与 helper 运行同一份已安装的副本 /Library/Application Support/Airtight/bin/airtight.sh
+（root 所有，仅 root 可写）；两者都卸载后才删除这份副本。
 
 语言：默认英文；AIRTIGHT_LANG=zh 或系统语言为 zh_* 时显示中文。
 EOF
@@ -84,6 +120,19 @@ Usage:
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
   sudo ./airtight.sh refresh | down | status
   sudo ./airtight.sh install | uninstall     protect from boot with a LaunchDaemon
+  sudo ./airtight.sh guard [--loop]          check the rules (once, or all the time) and re-arm them from the saved
+                                             set if they were changed. Only restores or tightens: no new DNS lookups,
+                                             no new allowed addresses; does nothing while protection is off
+  sudo ./airtight.sh guard-install | guard-uninstall
+                                             a LaunchDaemon (dev.airtight.guard) that runs guard --loop;
+                                             its status is in /Library/Application Support/Airtight/guard.json
+  sudo ./airtight.sh helper-install --user NAME | helper-uninstall
+                                             (off by default) let one user run a fixed list of commands without a
+                                             password: up --config auto [--no-core-direct], down, pause 120, refresh,
+                                             status, guard. No network port, no arguments from the caller
+
+guard and the helper run the same installed copy, /Library/Application Support/Airtight/bin/airtight.sh
+(root-owned, writable only by root); it is removed when both are uninstalled.
 
 Language: English by default; Chinese when AIRTIGHT_LANG=zh or the locale is zh_*.
 EOF
@@ -95,7 +144,10 @@ info() { echo "airtight: $*"; }
 note() { echo "airtight: $*" >&2; }
 need_root() { [[ $EUID -eq 0 ]] || die "$(L "Root privileges required (run with sudo)" "需要 root 权限（sudo）")"; }
 
-is_ip() { [[ $1 =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$ || $1 == *:* ]]; }
+IP4_RE='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
+IP6_RE='^[0-9a-fA-F.]*:[0-9a-fA-F:.]*(/[0-9]{1,3})?$'     # hex, dots and at least one colon
+HOST_RE='^[A-Za-z0-9_]([A-Za-z0-9._-]*[A-Za-z0-9])?$'
+is_ip() { [[ $1 =~ $IP4_RE || $1 =~ $IP6_RE ]]; }
 is_ip_any() { is_ip "$1"; }
 
 # ------------------------------------------------------------------ node parsing
@@ -134,7 +186,9 @@ extract_servers() {
 resolve_host() {
   local h=$1
   if is_ip "$h"; then echo "$h"; return; fi
-  { dig +short A "$h"; dig +short AAAA "$h"; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+$' | grep -E '[.:]' || true
+  # Only plausible host names reach dig (a value such as "-f/some/file" would be read as an option)
+  [[ $h =~ $HOST_RE ]] || return 0
+  { dig +short -t A -q "$h"; dig +short -t AAAA -q "$h"; } 2>/dev/null | grep -E '^[0-9a-fA-F:.]+$' | grep -E '[.:]' || true
 }
 
 # ------------------------------------------------------------------ client detection
@@ -171,7 +225,8 @@ known_dirs() {
     "$h/.config/mihomo" "$h/.config/clash"
 }
 
-yaml_with_proxies() {  # dir → yaml files that contain proxies
+yaml_with_proxies() {  # dir → yaml files that contain proxies (absolute dirs only, so find never reads one as an option)
+  [[ $1 == /* ]] || return 0
   find "$1" -maxdepth 3 -name '*.yaml' -size -20M -exec grep -l '^proxies:' {} + 2>/dev/null || true
 }
 
@@ -307,15 +362,85 @@ ensure_pf_main() {
   fi
 }
 
+pf_on() { local s; s=$(pfctl -si 2>/dev/null || true); [[ $s == *"Status: Enabled"* ]]; }
+main_has_anchor() { local r; r=$(pfctl -sr 2>/dev/null || true); [[ $r == *'anchor "com.apple/*"'* ]]; }
+
+# Turn pf on with our own reference token. If pf was switched off behind our back (pfctl -d),
+# the old token is dropped and a new one taken, so down still releases what we hold.
+pf_enable() {
+  if [[ -s $TOKEN_FILE ]] && pf_on; then return 0; fi
+  if [[ -s $TOKEN_FILE ]]; then pfctl -q -X "$(cat "$TOKEN_FILE")" 2>/dev/null || true; fi
+  pfctl -E 2>&1 | awk '/Token/{print $3}' > "$TOKEN_FILE"
+}
+
+sha256_of() { shasum -a 256 < "$1" | awk '{print $1}'; }
+
+# The anchor's rules and the contents of its tables, as pf has them loaded now
+live_rules() {
+  local t
+  pfctl -a "$ANCHOR" -sr 2>/dev/null || true
+  for t in $TABLES; do
+    echo "table <$t>"
+    pfctl -a "$ANCHOR" -t "$t" -T show 2>/dev/null | sed 's/^[[:space:]]*//' | sort || true
+  done
+}
+rules_fp() { live_rules | shasum -a 256 | awk '{print $1}'; }
+
+# Network cards that are up, apart from loopback, the TUNs and Apple's peer-to-peer links. The rules
+# name no card (everything but lo0 and utun is blocked by default), so a new card is covered as it
+# appears; guard still re-arms when the set changes, to re-assert pf after a network change.
+phys_ifaces() {
+  local i out=""
+  for i in $(ifconfig -lu 2>/dev/null || true); do
+    case $i in lo*|utun*|awdl*|llw*|pflog*|gif*|stf*) ;; *) out="$out$i"$'\n' ;; esac
+  done
+  printf '%s' "$out" | sort | tr '\n' ' ' | sed 's/ $//'
+}
+
+# One Airtight command at a time changes the rules (up, refresh, boot, down, guard). A directory is the
+# lock (macOS has no flock); a lock left by a process that is gone is taken over.
+LOCK_HELD=no
+lock_take() {  # seconds to wait → 1 when still busy after that
+  local tries=0 pid me mtime
+  [[ $LOCK_HELD == yes ]] && return 0
+  mkdir -p "$STATE_DIR"
+  me=$(exec sh -c 'echo "$PPID"')
+  while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [[ -n $pid ]] && ! kill -0 "$pid" 2>/dev/null; then rm -rf "$LOCK_DIR"; continue; fi
+    if [[ -z $pid ]]; then
+      mtime=$(stat -f %m "$LOCK_DIR" 2>/dev/null || echo 0)
+      if [[ $(( $(date +%s) - mtime )) -gt 10 ]]; then rm -rf "$LOCK_DIR"; continue; fi
+    fi
+    [[ $tries -lt $(( $1 * 4 )) ]] || return 1
+    sleep 0.25; tries=$((tries + 1))
+  done
+  echo "$me" > "$LOCK_DIR/pid"
+  LOCK_HELD=yes
+}
+lock_drop() { if [[ $LOCK_HELD == yes ]]; then rm -rf "$LOCK_DIR"; LOCK_HELD=no; fi; return 0; }
+
+# Keep what was just loaded, for guard: the rule file and its checksum, the fingerprint, the cards
+save_applied() {
+  mkdir -p "$STATE_DIR"
+  cp "$1" "$RULES_FILE.new" && chmod 600 "$RULES_FILE.new" && mv -f "$RULES_FILE.new" "$RULES_FILE"
+  sha256_of "$RULES_FILE" > "$RULES_SUM"
+  rules_fp > "$FP_FILE"
+  phys_ifaces > "$IFACES_FILE"
+  chmod 644 "$RULES_SUM" "$FP_FILE" "$IFACES_FILE"
+}
+
 apply_rules() {
   local tmp; tmp=$(mktemp)
   render_rules "$@" > "$tmp"
   pfctl -nf "$tmp" -a "$ANCHOR" || { rm -f "$tmp"; die "$(L "Rule check failed" "规则校验失败")"; }
+  lock_take 30 || { rm -f "$tmp"; die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"; }
   ensure_pf_main
-  pfctl -q -a "$ANCHOR" -f "$tmp"; rm -f "$tmp"
-  if [[ ! -s $TOKEN_FILE ]]; then
-    pfctl -E 2>&1 | awk '/Token/{print $3}' > "$TOKEN_FILE"
-  fi
+  pfctl -q -a "$ANCHOR" -f "$tmp"
+  pf_enable
+  save_applied "$tmp"
+  rm -f "$tmp"
+  lock_drop
 }
 
 PASS=()
@@ -366,9 +491,10 @@ cmd_refresh() {
   cmd_up "${saved[@]}"
 }
 
-cmd_boot() {
-  need_root
-  [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
+# The saved node, bootstrap and landing lists and the saved options, without any DNS lookup
+CACHED_ADDRS=()
+load_caches() {
+  local l
   load_saved_flags
   if [[ -s $LAND_CACHE ]]; then
     LAND_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && LAND_ADDRS+=("$l"); done < "$LAND_CACHE"
@@ -376,17 +502,27 @@ cmd_boot() {
   if [[ -s $BOOT_CACHE ]]; then
     BOOTSTRAP_V4=(); while IFS= read -r l; do [[ -n $l ]] && BOOTSTRAP_V4+=("$l"); done < "$BOOT_CACHE"
   fi
-  local -a addrs=(); local l
-  while IFS= read -r l; do addrs+=("$l"); done < "$NODES_CACHE"
-  apply_rules "${addrs[@]}"
-  info "$(L "Boot rules active (${#addrs[@]} first-hop addresses)" "兜底规则已生效（${#addrs[@]} 个第一跳地址）")"
+  CACHED_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && CACHED_ADDRS+=("$l"); done < "$NODES_CACHE"
+}
+
+cmd_boot() {
+  need_root
+  [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
+  load_caches
+  apply_rules ${CACHED_ADDRS[@]+"${CACHED_ADDRS[@]}"}
+  info "$(L "Boot rules active (${#CACHED_ADDRS[@]} first-hop addresses)" "兜底规则已生效（${#CACHED_ADDRS[@]} 个第一跳地址）")"
 }
 
 cmd_down() {
   need_root
+  # Down always works: it waits a little for a running guard pass, then goes ahead anyway.
+  # The marker goes first, so a guard pass that starts now leaves the rules alone.
+  if [[ -d $STATE_DIR ]]; then lock_take 10 || true; fi
+  rm -f "$STATE_DIR/active"
   pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
   if [[ -s $TOKEN_FILE ]]; then pfctl -q -X "$(cat "$TOKEN_FILE")" 2>/dev/null || true; fi
-  rm -f "$TOKEN_FILE" "$STATE_DIR/active"
+  rm -f "$TOKEN_FILE"
+  lock_drop
   info "$(L "Off. Your network is back to normal" "已关闭，网络恢复正常")"
 }
 
@@ -395,7 +531,10 @@ cmd_pause() {
   local secs=${1:-120}
   [[ $secs =~ ^[0-9]+$ ]] || die "$(L "pause needs a number of seconds" "pause 需要秒数")"
   [[ -r $NODES_CACHE ]] || die "$(L "No node cache: run up first" "无节点缓存，请先执行 up")"
-  trap 'cmd_boot >/dev/null; info "$(L "Protection restored" "已恢复防护")"' EXIT INT TERM
+  PAUSE_WAS_ON=no; [[ -e $STATE_DIR/active ]] && PAUSE_WAS_ON=yes
+  # restore on every way out; mark it on again only if it was on, so guard watches it again
+  trap 'cmd_boot >/dev/null; [[ $PAUSE_WAS_ON == yes ]] && mark_active; lock_drop; info "$(L "Protection restored" "已恢复防护")"' EXIT
+  trap 'exit 130' INT TERM
   cmd_down >/dev/null
   info "$(L "Direct traffic allowed for ${secs} seconds: finish the Wi-Fi sign-in. Protection returns when time runs out or on Ctrl-C." "已临时放行 ${secs} 秒：请完成 Wi-Fi 认证。到时或按 Ctrl-C 自动恢复。")"
   sleep "$secs"
@@ -408,6 +547,11 @@ cmd_status() {
   else
     info "$(L "Status: off" "状态：未启用")"
   fi
+  if [[ -r $GUARD_STATUS ]]; then info "$(L "Guard: " "守护：")$(cat "$GUARD_STATUS")"; fi
+  if [[ -r $HELPER_JSON ]]; then
+    info "$(L "Helper: on for user " "辅助程序：已为此用户开启 ")$(sed -n 's/.*"user":"\([^"]*\)".*/\1/p' "$HELPER_JSON")"
+  fi
+  return 0
 }
 
 cmd_detect() {
@@ -485,6 +629,252 @@ cmd_uninstall() {
   info "$(L "Removed (if rules are still active, run down)" "已卸载（当前规则如仍在，请执行 down）")"
 }
 
+# ------------------------------------------------------------------ guard
+# Status for the app: one JSON object, world-readable, replaced atomically
+guard_status() {  # ok action detail
+  local tmp d
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  d=$(printf '%s' "$3" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n\r\t' '   ')
+  tmp=$(mktemp "$STATE_DIR/.guard.XXXXXX" 2>/dev/null) || return 0
+  if printf '{"time":"%s","ok":%s,"action":"%s","detail":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$d" > "$tmp" &&
+     chmod 644 "$tmp" && mv -f "$tmp" "$GUARD_STATUS"; then return 0; fi
+  rm -f "$tmp"; return 0
+}
+
+# Load the last applied rule set again from saved state only: no DNS lookup, no new address.
+# First the saved rule file (when its checksum holds), else the same rules rendered from the caches.
+rearm_saved() {
+  local tmp
+  if [[ -s $RULES_FILE && -s $RULES_SUM && ! -L $RULES_FILE && $(sha256_of "$RULES_FILE") == "$(cat "$RULES_SUM")" ]]; then
+    pfctl -q -nf "$RULES_FILE" -a "$ANCHOR" || return 1
+    ensure_pf_main || return 1
+    pfctl -q -a "$ANCHOR" -f "$RULES_FILE" || return 1
+  elif [[ -s $NODES_CACHE ]]; then
+    load_caches || return 1
+    tmp=$(mktemp) || return 1
+    render_rules ${CACHED_ADDRS[@]+"${CACHED_ADDRS[@]}"} > "$tmp"
+    if ! pfctl -q -nf "$tmp" -a "$ANCHOR" || ! ensure_pf_main || ! pfctl -q -a "$ANCHOR" -f "$tmp"; then rm -f "$tmp"; return 1; fi
+    cp "$tmp" "$RULES_FILE.new" && chmod 600 "$RULES_FILE.new" && mv -f "$RULES_FILE.new" "$RULES_FILE" &&
+      sha256_of "$RULES_FILE" > "$RULES_SUM"
+    rm -f "$tmp"
+  else
+    return 1
+  fi
+  pf_enable || return 1
+}
+
+# One guard pass. It never turns protection on by itself: without the active marker it touches nothing.
+guard_pass() {
+  local reasons="" saved live why=""
+  if [[ ! -e $STATE_DIR/active ]]; then
+    guard_status true none off; info "$(L "Guard: protection is off, nothing to do" "守护：防护未开启，不做任何事")"; return 0
+  fi
+  if ! lock_take 5; then
+    guard_status true none busy
+    info "$(L "Guard: another Airtight command is changing the rules; checking again later" "守护：另一个 Airtight 命令正在修改规则，稍后再查")"; return 0
+  fi
+  if [[ ! -e $STATE_DIR/active ]]; then   # down ran while we waited
+    lock_drop; guard_status true none off; info "$(L "Guard: protection is off, nothing to do" "守护：防护未开启，不做任何事")"; return 0
+  fi
+  saved=$(cat "$FP_FILE" 2>/dev/null || true)
+  live=$(rules_fp)
+  if [[ -z $(pfctl -a "$ANCHOR" -sr 2>/dev/null || true) ]]; then reasons="rules missing; "
+  elif [[ -z $saved ]]; then reasons="no saved fingerprint; "
+  elif [[ $live != "$saved" ]]; then reasons="rules changed; "; fi
+  pf_on || reasons="${reasons}pf disabled; "
+  main_has_anchor || reasons="${reasons}anchor not evaluated; "
+  [[ $(phys_ifaces) == "$(cat "$IFACES_FILE" 2>/dev/null || true)" ]] || reasons="${reasons}interfaces changed; "
+  reasons=${reasons%; }
+  if [[ -z $reasons ]]; then
+    lock_drop; guard_status true none intact; info "$(L "Guard: rules intact" "守护：规则完好")"; return 0
+  fi
+  if ! rearm_saved; then
+    why="the saved rules could not be loaded"
+  else
+    if [[ -z $saved ]]; then saved=$(rules_fp); printf '%s\n' "$saved" > "$FP_FILE"; chmod 644 "$FP_FILE"; fi
+    live=$(rules_fp)
+    if [[ $live != "$saved" ]]; then
+      # a widened table that the reload did not put back: empty the tables (tighter), then load again
+      pfctl -q -a "$ANCHOR" -F Tables 2>/dev/null || true
+      rearm_saved || true
+      live=$(rules_fp)
+    fi
+    [[ $live == "$saved" ]] || why="rules still differ after the reload"
+    pf_on || why="${why:+$why; }pf is still disabled"
+    main_has_anchor || why="${why:+$why; }the anchor is still not evaluated"
+  fi
+  if [[ -z $why ]]; then
+    phys_ifaces > "$IFACES_FILE"; chmod 644 "$IFACES_FILE"
+    lock_drop
+    guard_status true rearmed "$reasons"
+    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（$reasons）")"
+    return 0
+  fi
+  lock_drop
+  guard_status false failed "$reasons: $why"
+  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（$reasons：$why）")"
+  return 1
+}
+
+# A cheap look at what guard checks: rules and tables, pf on, the anchor hooked in, cards, default route
+quick_fp() {
+  {
+    live_rules
+    pf_on && echo enabled
+    main_has_anchor && echo anchored
+    phys_ifaces
+    route -n get default 2>/dev/null | awk '/interface:/{print $2}' || true
+    [[ -e $STATE_DIR/active ]] && echo active
+    cat "$FP_FILE" 2>/dev/null || true
+  } | shasum -a 256 | awk '{print $1}'
+}
+
+# Every 5 s the cheap look; a full pass when it changes, and at least every 30 s. No error ends it.
+guard_loop() {
+  local last="" cur now last_full=0
+  info "$(L "Guard: watching (a look every 5 s, a full check at least every 30 s)" "守护：开始监视（每 5 秒查看一次，至少每 30 秒完整检查一次）")"
+  while :; do
+    cur=$(quick_fp 2>/dev/null) || cur=error
+    now=$(date +%s) || now=0
+    if [[ $cur != "$last" || $((now - last_full)) -ge 30 || $now -lt $last_full ]]; then
+      ( trap lock_drop EXIT; guard_pass ) || true
+      last_full=$(date +%s) || last_full=0
+      last=$(quick_fp 2>/dev/null) || last=error
+    fi
+    sleep 5 || true
+  done
+}
+
+cmd_guard() {
+  need_root
+  case ${1:-} in
+    "") if guard_pass; then return 0; else exit 1; fi ;;
+    --loop) [[ $# -eq 1 ]] || die "$(L "Unknown option: $2" "未知参数：$2")"; guard_loop ;;
+    *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
+  esac
+}
+
+# Every folder from the file up to / is root-owned, not a symlink and not writable by group or others
+root_path_ok() {
+  local p=$1 st
+  while :; do
+    [[ ! -L $p ]] || return 1
+    st=$(stat -f '%u %Lp' "$p" 2>/dev/null) || return 1
+    [[ ${st%% *} == 0 ]] || return 1
+    if (( (8#${st##* }) & 8#022 )); then return 1; fi
+    [[ $p != / ]] || return 0
+    p=$(dirname "$p")
+  done
+}
+
+# The copy that guard and the helper run: root:wheel 755, byte for byte this script
+install_copy() {
+  local src=$0 want tmp
+  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（$src），无法安装")"
+  want=$(sha256_of "$src")
+  mkdir -p "$COPY_DIR"
+  [[ ! -L $STATE_DIR && ! -L $COPY_DIR ]] || die "$(L "$COPY_DIR or the folder above it is a symlink; not installing" "$COPY_DIR 或其上级是符号链接，不安装")"
+  chown root:wheel "$STATE_DIR" "$COPY_DIR"; chmod 755 "$STATE_DIR" "$COPY_DIR"
+  if [[ -L $COPY || ! -f $COPY ]] || [[ $(sha256_of "$COPY") != "$want" ]]; then
+    tmp=$(mktemp "$COPY_DIR/.airtight.XXXXXX")
+    cat "$src" > "$tmp"
+    chown root:wheel "$tmp"; chmod 755 "$tmp"
+    mv -f "$tmp" "$COPY"      # a new file: a guard still running the old copy reads on undisturbed
+  fi
+  chown root:wheel "$COPY"; chmod 755 "$COPY"
+  [[ $(sha256_of "$COPY") == "$want" ]] || { rm -f "$COPY"; die "$(L "The installed copy differs from this script; removed it" "已安装的副本与本脚本不一致，已删除")"; }
+  root_path_ok "$COPY" || die "$(L "A folder above $COPY is not root-owned or is writable by others; not using it" "$COPY 的某个上级目录不属于 root 或可被他人写入，不使用")"
+}
+guard_installed()  { [[ -e $GUARD_PLIST ]]; }
+helper_installed() { [[ -e $SUDOERS_FILE || -e $HELPER_JSON ]]; }
+remove_copy() { rm -f "$COPY"; rmdir "$COPY_DIR" 2>/dev/null || true; }
+
+cmd_guard_install() {
+  need_root
+  install_copy
+  rm -f "$GUARD_STATUS"
+  local tmp n=0
+  tmp=$(mktemp "/Library/LaunchDaemons/.$GUARD_LABEL.XXXXXX")
+  cat > "$tmp" <<PLIST_END
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$GUARD_LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$COPY</string><string>guard</string><string>--loop</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+</dict></plist>
+PLIST_END
+  chown root:wheel "$tmp"; chmod 644 "$tmp"; mv -f "$tmp" "$GUARD_PLIST"
+  # installing again restarts it, on the (possibly new) copy
+  launchctl bootout "system/$GUARD_LABEL" 2>/dev/null || true
+  until launchctl bootstrap system "$GUARD_PLIST" 2>/dev/null; do
+    n=$((n + 1))
+    if [[ $n -ge 5 ]]; then launchctl load -w "$GUARD_PLIST" 2>/dev/null || true; break; fi
+    sleep 1
+  done
+  launchctl print "system/$GUARD_LABEL" >/dev/null 2>&1 || die "$(L "The guard LaunchDaemon did not load" "守护 LaunchDaemon 未能加载")"
+  info "$(L "Guard installed: $GUARD_LABEL looks at the rules every 5 s and re-arms them from the saved set. It never turns protection on by itself" "已安装守护：$GUARD_LABEL 每 5 秒检查规则，被改动时用保存的规则重新加固；它不会自行开启防护")"
+}
+
+cmd_guard_uninstall() {
+  need_root
+  launchctl bootout "system/$GUARD_LABEL" 2>/dev/null || launchctl unload -w "$GUARD_PLIST" 2>/dev/null || true
+  rm -f "$GUARD_PLIST" "$GUARD_STATUS"
+  helper_installed || remove_copy
+  info "$(L "Guard removed" "已卸载守护")"
+}
+
+# A word for sudoers: backslashes, spaces and sudoers' separators escaped with a backslash
+sudoers_word() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/\([ ,:=]\)/\\\1/g'; }
+
+cmd_helper_install() {
+  need_root
+  local user="" uid c a line tmp
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --user) need_val "$@"; user=$2; shift 2 ;;
+      *) die "$(L "Unknown option: $1" "未知参数：$1")" ;;
+    esac
+  done
+  [[ -n $user ]] || die "$(L "helper-install needs --user NAME" "helper-install 需要 --user NAME")"
+  # a plain short user name, so no sudoers keyword (ALL), group (%), uid (#) or alias can slip in
+  [[ $user =~ ^[a-z_][a-z0-9_.-]{0,31}$ ]] || die "$(L "Not a plain user name: $user" "不是普通的用户名：$user")"
+  uid=$(id -u "$user" 2>/dev/null) || die "$(L "No such user: $user" "没有这个用户：$user")"
+  [[ $uid != 0 ]] || die "$(L "The helper is for a normal user, not root" "辅助程序只给普通用户，不给 root")"
+  grep -Eq '^[#@]includedir[[:space:]]+(/private)?/etc/sudoers\.d/?[[:space:]]*$' /etc/sudoers ||
+    die "$(L "/etc/sudoers does not read /etc/sudoers.d; leaving it alone" "/etc/sudoers 没有包含 /etc/sudoers.d，不做改动")"
+  install_copy
+  c=$(sudoers_word "$COPY")
+  line=""
+  for a in "${HELPER_CMDS[@]}"; do line="${line:+$line, }$c $a"; done
+  mkdir -p /etc/sudoers.d
+  tmp=$(mktemp /etc/sudoers.d/.airtight.XXXXXX)   # a name with a dot: sudo skips it until it is renamed
+  {
+    echo "# Airtight helper (airtight.sh helper-install): $user may run exactly these commands as root"
+    echo "# without a password, with no other arguments. Remove with: sudo airtight.sh helper-uninstall"
+    echo "$user ALL = (root) NOPASSWD: $line"
+  } > "$tmp"
+  chown root:wheel "$tmp"; chmod 440 "$tmp"
+  visudo -cf "$tmp" >/dev/null 2>&1 || { rm -f "$tmp"; die "$(L "visudo rejected the helper's sudoers file; nothing changed" "visudo 拒绝了辅助程序的 sudoers 文件，未做改动")"; }
+  mv -f "$tmp" "$SUDOERS_FILE"
+  visudo -c >/dev/null 2>&1 || { rm -f "$SUDOERS_FILE"; die "$(L "sudo's configuration did not check out with the helper in it; removed it" "加入辅助程序后 sudo 配置校验失败，已移除")"; }
+  tmp=$(mktemp "$STATE_DIR/.helper.XXXXXX")
+  printf '{"user":"%s","uid":%s,"copy":"%s","sha256":"%s","sudoers":"%s","time":"%s"}\n' \
+    "$user" "$uid" "$COPY" "$(sha256_of "$COPY")" "$SUDOERS_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"
+  chmod 644 "$tmp"; mv -f "$tmp" "$HELPER_JSON"
+  info "$(L "Helper on: $user may run, without a password, sudo \"$COPY\" with exactly one of:" "辅助程序已开启：$user 可免密码执行 sudo \"$COPY\"，参数只能是以下之一：")"
+  for a in "${HELPER_CMDS[@]}"; do echo "    $a"; done
+}
+
+cmd_helper_uninstall() {
+  need_root
+  rm -f "$SUDOERS_FILE" "$HELPER_JSON"
+  guard_installed || remove_copy
+  info "$(L "Helper removed" "已卸载辅助程序")"
+}
+
 cmd_render() {
   local -a flags=() addrs=(); local a
   for a in "$@"; do if [[ $a == --* ]]; then flags+=("$a"); else addrs+=("$a"); fi; done
@@ -492,6 +882,7 @@ cmd_render() {
   render_rules ${addrs[@]+"${addrs[@]}"}
 }
 
+trap lock_drop EXIT
 case ${1:-} in
   up)        shift; cmd_up "$@" ;;
   refresh)   cmd_refresh ;;
@@ -503,6 +894,11 @@ case ${1:-} in
   doctor)    cmd_doctor ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
+  guard)     shift; cmd_guard "$@" ;;
+  guard-install)    cmd_guard_install ;;
+  guard-uninstall)  cmd_guard_uninstall ;;
+  helper-install)   shift; cmd_helper_install "$@" ;;
+  helper-uninstall) cmd_helper_uninstall ;;
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;

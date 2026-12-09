@@ -82,6 +82,20 @@ Messages are in English. For Chinese, use a `zh_*` locale or run `sudo AIRTIGHT_
 | Turn it off for now | `sudo ./airtight.sh down` |
 | Status | `sudo ./airtight.sh status` |
 
+## Guard and helper (optional)
+
+**Guard: the rules are put back if something changes them.** LaunchDaemon `dev.airtight.guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `/Library/Application Support/Airtight/guard.json`, which the desktop app shows.
+
+```bash
+sudo ./airtight.sh guard-install      # remove with sudo ./airtight.sh guard-uninstall
+```
+
+**Helper: on, off and pause without a password prompt.** Off by default. a sudoers file, `/etc/sudoers.d/airtight` (checked with `visudo`), lets that one user run the root-owned copy in `/Library/Application Support/Airtight/bin/` with exactly `up --config auto`, `up --config auto --no-core-direct`, `down`, `pause 120`, `refresh`, `status` or `guard`, nothing else. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+
+```bash
+sudo ./airtight.sh helper-install --user "$USER"      # remove with sudo ./airtight.sh helper-uninstall
+```
+
 ## Getting your connection back
 
 ```bash

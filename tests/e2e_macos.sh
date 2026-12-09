@@ -13,6 +13,10 @@
 #      card does not open a way out.
 #   6. TunnelCrack LocalNet attack: a hostile network hands out a subnet that covers a public address
 #      (here 1.1.1.0/24 on the physical card), so it looks local; it stays blocked.
+#   7. Guard: the anchor is flushed (and a table widened) behind the switch's back; the guard
+#      LaunchDaemon puts the same rules back within 30 s, no looser, and does nothing after down.
+#   8. Helper: one standard user may run exactly the allowed commands as root without a password;
+#      another user, other arguments and other commands are refused.
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
@@ -47,6 +51,10 @@ STATE="/Library/Application Support/Airtight"
 HAD_STATE=no; [[ -d $STATE ]] && HAD_STATE=yes
 CORE_PID=""
 FAILED=0; BLOCKED=0; LEAKS=0
+GUARD_PLIST=/Library/LaunchDaemons/dev.airtight.guard.plist
+COPY="$STATE/bin/airtight.sh"
+SUDOERS=/etc/sudoers.d/airtight
+GUARD_ON=no; HELPER_ON=no; U1=""; U2=""
 
 cp "$MIHOMO" "$W/mihomo"; chmod 755 "$W/mihomo"
 cat > "$W/config.yaml" <<'YAML'
@@ -102,7 +110,76 @@ remove_localnet() {
 }
 gw_of() { route -n get "$1" 2>/dev/null | awk '/gateway:/{print $2}'; }
 localnet_gone() { ! ifconfig | grep -qF "inet $LN_ADDR " && [[ $(gw_of 1.1.1.1) == "$GW" ]]; }
+not() { ! "$@"; }
+quiet() { "$@" >/dev/null 2>&1; }
+# The anchor's rules and table contents, as one hash: equal means not one address more or less
+anchor_fp() {
+  { sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null
+    for t in airtight_nodes airtight_boot airtight_lan airtight_land; do
+      echo "<$t>"; sudo pfctl -a com.apple/250.Airtight -t "$t" -T show 2>/dev/null | sed 's/^ *//' | sort
+    done; } | shasum -a 256 | cut -d' ' -f1
+}
+rules_loaded() { [[ -n $(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null) ]]; }
+fp_is() { [[ $(anchor_fp) == "$1" ]]; }
+guard_says() { local j s; j=$(cat "$STATE/guard.json" 2>/dev/null); for s in "$@"; do [[ $j == *"$s"* ]] || return 1; done; }
+# wait_until LIMIT command...: poll every 0.25 s; WAITED is the seconds it took (LIMIT on a timeout)
+wait_until() {
+  local limit=$1 t0 t; shift; t0=$(now)
+  while :; do
+    if "$@"; then t=$(now); WAITED=$(awk -v a="$t0" -v b="$t" 'BEGIN{ printf "%.2f", b - a }'); return 0; fi
+    t=$(now)
+    if awk -v a="$t0" -v b="$t" -v m="$limit" 'BEGIN{ exit !(b - a >= m) }'; then WAITED=$limit; return 1; fi
+    sleep 0.25
+  done
+}
+# Standard (not admin) users for the helper drill, with a random password nobody keeps
+make_user() {
+  local u=$1 pw uid
+  pw=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)
+  sudo sysadminctl -addUser "$u" -fullName "Airtight drill" -password "$pw" >/dev/null 2>&1
+  sudo dscacheutil -flushcache >/dev/null 2>&1
+  id -u "$u" >/dev/null 2>&1 && return 0
+  uid=$(dscl . -list /Users UniqueID | awk '$2 > m && $2 < 60000 { m = $2 } END { print m + 1 }')
+  sudo dscl . -create "/Users/$u" && sudo dscl . -create "/Users/$u" UserShell /usr/bin/false &&
+    sudo dscl . -create "/Users/$u" RealName "Airtight drill" && sudo dscl . -create "/Users/$u" UniqueID "$uid" &&
+    sudo dscl . -create "/Users/$u" PrimaryGroupID 20 && sudo dscl . -create "/Users/$u" NFSHomeDirectory /var/empty &&
+    sudo dscl . -passwd "/Users/$u" "$pw" >/dev/null 2>&1
+  sudo dscacheutil -flushcache >/dev/null 2>&1
+  id -u "$u" >/dev/null 2>&1
+}
+drop_user() {
+  local u=$1
+  [[ $u == atdrill* ]] || return 0
+  if id -u "$u" >/dev/null 2>&1; then
+    sudo sysadminctl -deleteUser "$u" >/dev/null 2>&1
+    sudo dscacheutil -flushcache >/dev/null 2>&1
+    id -u "$u" >/dev/null 2>&1 && sudo dscl . -delete "/Users/$u" >/dev/null 2>&1
+  fi
+  sudo rm -rf "/Users/$u"
+}
+as_user() { local u=$1; shift; (cd / && sudo -u "$u" "$@") >/dev/null 2>&1; }
+# refused USER command...: it failed and never ran (no output from the script, no root shell)
+refused() {
+  local u=$1 out rc; shift
+  out=$(cd / && sudo -u "$u" "$@" 2>&1); rc=$?
+  [[ $rc -ne 0 && $out != *"airtight:"* && $out != *"uid=0"* ]]
+}
+# The helper commands sudo -l lists for a user, one per line, with the path's escaped spaces undone
+allowed() {
+  sudo env COLUMNS=4096 sudo -l -U "$1" 2>/dev/null | sed 's/\\ / /g' | tr '\n\t' '  ' | tr -s ' ' |
+    awk -v p="$COPY" '{ n = split($0, a, p); for (i = 2; i <= n; i++) { s = a[i]; sub(/,.*/, "", s); sub(/ +$/, "", s); print p s } }' | sort
+}
 cleanup() {
+  if [[ $GUARD_ON == yes ]]; then
+    sudo AIRTIGHT_LANG=en bash "$KS" guard-uninstall >/dev/null 2>&1
+    sudo launchctl bootout system/dev.airtight.guard >/dev/null 2>&1; sudo rm -f "$GUARD_PLIST"
+  fi
+  if [[ $HELPER_ON == yes ]]; then
+    sudo AIRTIGHT_LANG=en bash "$KS" helper-uninstall >/dev/null 2>&1
+    sudo rm -f "$SUDOERS" "$STATE/helper.json"
+  fi
+  [[ -n $U1 ]] && drop_user "$U1"
+  [[ -n $U2 ]] && drop_user "$U2"
   remove_localnet
   sudo route -n delete -host "$EVIL" >/dev/null 2>&1
   sudo AIRTIGHT_LANG=en bash "$KS" down >/dev/null 2>&1
@@ -239,7 +316,96 @@ sleep 1
 check "core to a DIRECT site blocked" blocked via_core https://1.1.1.1/
 check "core to the node still works" ok via_core https://1.0.0.1/
 
-echo "8. Down leaves the network as it was"
+echo "8. Guard: rules flushed behind the switch's back come back within 30 s, and no looser"
+if [[ -e $GUARD_PLIST ]]; then
+  echo "  SKIP  this machine already has a guard LaunchDaemon; not replacing it"
+else
+  ks up --nodes "$W/nodes.txt" --allow-lan-dns
+  sleep 1
+  FP0=$(anchor_fp)
+  GUARD_ON=yes
+  ks guard-install
+  check "the guard LaunchDaemon is loaded" ok quiet sudo launchctl print system/dev.airtight.guard
+  check "its first pass wrote guard.json" ok wait_until 15 guard_says '"ok":true'
+  sudo pfctl -a com.apple/250.Airtight -F all >/dev/null 2>&1
+  if wait_until 40 rules_loaded; then REARM=$WAITED; else REARM=""; fi
+  if [[ -n $REARM ]]; then echo "    rules back after $REARM s"; else echo "    rules not back within 40 s"; fi
+  check "re-armed within 30 s" ok awk -v t="${REARM:-99}" 'BEGIN{ exit !(t <= 30) }'
+  sleep 1
+  check "the re-armed rules and tables equal those before (not looser)" ok fp_is "$FP0"
+  check "TCP to $FIRST still blocked" blocked p tcp "$FIRST" 443
+  check "guard.json says rearmed, ok" ok guard_says '"action":"rearmed"' '"ok":true'
+  check "guard.json is world-readable, root-owned" ok test "$(stat -f '%Su %Lp' "$STATE/guard.json")" = "root 644"
+  # widen a table instead: the first site goes into the node table, which lets it out
+  sudo pfctl -a com.apple/250.Airtight -t airtight_nodes -T add "$FIRST" >/dev/null 2>&1
+  if wait_until 40 fp_is "$FP0"; then TIGHT=$WAITED; else TIGHT=""; fi
+  if [[ -n $TIGHT ]]; then echo "    widened node table put back after $TIGHT s"; else echo "    widened node table not put back within 40 s"; fi
+  check "a widened node table is put back within 30 s" ok awk -v t="${TIGHT:-99}" 'BEGIN{ exit !(t <= 30) }'
+  check "TCP to $FIRST blocked again" blocked p tcp "$FIRST" 443
+  ks down
+  sleep 8
+  check "8 s after down the guard has not loaded the rules again" ok not rules_loaded
+  check "guard.json says off" ok guard_says '"action":"none"' '"detail":"off"'
+  ks guard-uninstall
+  GUARD_ON=no
+  check "the guard LaunchDaemon is gone" ok not quiet sudo launchctl print system/dev.airtight.guard
+  check "its plist is gone" ok test ! -e "$GUARD_PLIST"
+  check "no guard process is left" ok wait_until 10 not quiet pgrep -f 'airtight.sh guard --loop'
+  check "the installed copy is gone (nothing else uses it)" ok test ! -e "$COPY"
+fi
+
+echo "9. Helper: one user may run a fixed list of commands as root; nobody else, nothing else"
+if [[ -e $SUDOERS ]]; then
+  echo "  SKIP  this machine already has $SUDOERS; not replacing it"
+else
+  U1=atdrill1$$; U2=atdrill2$$
+  if ! make_user "$U1" || ! make_user "$U2"; then
+    echo "  FAIL  could not create the two test users"; FAILED=1
+  else
+    HELPER_ON=yes
+    ks helper-install --user "$U1"
+    EXPECT=$(for a in "up --config auto" "up --config auto --no-core-direct" down "pause 120" refresh status guard; do
+      echo "$COPY $a"; done | sort)
+    check "the copy is root:wheel, mode 755" ok test "$(stat -f '%Su:%Sg %Lp' "$COPY")" = "root:wheel 755"
+    check "the copy is byte for byte the script" ok test "$(shasum -a 256 < "$COPY" | cut -d' ' -f1)" = "$(shasum -a 256 < "$KS" | cut -d' ' -f1)"
+    root_path() {  # the path and every folder above it: root-owned, no symlink, not writable by group or others
+      local d=$1
+      while :; do
+        [[ ! -L $d && $(stat -f '%u' "$d") == 0 ]] || { echo "    not root-owned or a symlink: $d"; return 1; }
+        if (( 8#$(stat -f '%Lp' "$d") & 8#022 )); then echo "    writable by group or others: $d"; return 1; fi
+        [[ $d != / ]] || return 0
+        d=$(dirname "$d")
+      done
+    }
+    check "every folder above the copy is root-owned and not writable by group or others" ok root_path "$COPY"
+    check "$U1 cannot write the copy" ok not as_user "$U1" test -w "$COPY"
+    check "the sudoers file is root:wheel, mode 440" ok test "$(stat -f '%Su:%Sg %Lp' "$SUDOERS")" = "root:wheel 440"
+    got=$(allowed "$U1")
+    check "sudo -l lists exactly the 7 helper commands for $U1" ok test "$got" = "$EXPECT"
+    [[ $got == "$EXPECT" ]] || { echo "--- listed"; echo "$got"; echo "--- sudo -l"; sudo sudo -l -U "$U1"; }
+    check "sudo -l lists none of them for $U2" ok test -z "$(allowed "$U2")"
+    check "helper.json names $U1" ok grep -qF "\"user\":\"$U1\"" "$STATE/helper.json"
+    check "$U1 runs status as root without a password" ok as_user "$U1" sudo -n "$COPY" status
+    check "$U1 runs one guard pass" ok as_user "$U1" sudo -n "$COPY" guard
+    check "$U1 may not run up with a config of its own" ok refused "$U1" sudo -n "$COPY" up --config /tmp/x
+    check "$U1 may not add arguments" ok refused "$U1" sudo -n "$COPY" status --extra
+    check "$U1 may not run a shell as root" ok refused "$U1" sudo -n /bin/sh -c id
+    check "$U2 may not run status" ok refused "$U2" sudo -n "$COPY" status
+    ks helper-uninstall
+    HELPER_ON=no
+    check "the sudoers file is gone" ok test ! -e "$SUDOERS"
+    check "helper.json is gone" ok test ! -e "$STATE/helper.json"
+    check "the installed copy is gone" ok test ! -e "$COPY"
+    check "$U1 may not run status any more" ok refused "$U1" sudo -n "$COPY" status
+    [[ -e $GUARD_PLIST ]] || sudo rm -f "$STATE/guard.json"   # written by the one guard pass above
+  fi
+  drop_user "$U1"; drop_user "$U2"
+  check "test user $U1 is deleted" ok not quiet id -u "$U1"
+  check "test user $U2 is deleted" ok not quiet id -u "$U2"
+  U1=""; U2=""
+fi
+
+echo "10. Down leaves the network as it was"
 ks down
 check "no Airtight rules left" ok test -z "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
 check "TCP to $FIRST works again" ok p tcp "$FIRST" 443

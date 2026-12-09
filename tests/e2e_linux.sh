@@ -43,6 +43,9 @@ cleanup() {
   sleep 0.3
   ip netns del at-client 2>/dev/null; ip netns del at-wan 2>/dev/null
   rm -rf "$W" /etc/netns/at-client /etc/netns/at-wan; rmdir /etc/netns 2>/dev/null
+  # What sections 6 and 7 put on the host, if they stopped halfway
+  systemctl disable --now airtight-guard.service >/dev/null 2>&1; rm -f /etc/systemd/system/airtight-guard.service
+  rm -f /etc/sudoers.d/airtight; userdel at-e2e-u1 2>/dev/null; userdel at-e2e-u2 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -127,6 +130,7 @@ check() {  # check "description" expect(ok|blocked) command...
   local got=blocked
   "$@" >/dev/null 2>&1 && got=ok
   if [[ $want == blocked ]]; then if [[ $got == blocked ]]; then BLOCKED=$((BLOCKED+1)); else LEAKS=$((LEAKS+1)); fi; fi
+  [[ $want == denied ]] && want=blocked   # "denied": must fail, but it is not a network attempt (not counted)
   if [[ $got == "$want" ]]; then printf '  PASS  %s\n' "$desc"
   else printf '  FAIL  %s (expected %s, got %s)\n' "$desc" "$want" "$got"; FAILED=1; fi
 }
@@ -271,6 +275,56 @@ kill_core
 in_c ip addr del 11.0.0.77/24 dev at-c0
 check "the address is gone" ok bash -c "! ip netns exec at-client ip -4 addr show dev at-c0 | grep -q 11.0.0.77"
 
+echo "3f. Guard: someone changes the rules behind the kill switch's back (core down)"
+fp_ok() { [[ $(in_c nft -s list table inet airtight 2>/dev/null | sha256sum | awk '{print $1}') == "$(cat "$AIRTIGHT_STATE_DIR/rules.fp")" ]]; }
+gstat() { grep -q "\"action\":\"$1\"" "$AIRTIGHT_STATE_DIR/guard.json"; }
+rearmed_within() {  # rearmed_within SECONDS: the table is back and matches the saved fingerprint
+  local end=$((SECONDS + $1))
+  while [[ $SECONDS -le $end ]]; do fp_ok && return 0; sleep 0.1; done
+  return 1
+}
+ks guard
+check "one guard pass: the rules are intact, nothing changed" ok bash -c "grep -q '\"detail\":\"intact\"' '$AIRTIGHT_STATE_DIR/guard.json'"
+check "the guard status is world-readable" ok bash -c "[[ \$(stat -c %a '$AIRTIGHT_STATE_DIR/guard.json') == 644 ]]"
+in_c nft insert rule inet airtight output accept
+check "a rule that accepts everything was slipped in" ok bash -c "ip netns exec at-client nft list chain inet airtight output | head -4 | grep -q 'accept\$'"
+ks guard
+check "one guard pass re-arms from the saved rules" ok gstat rearmed
+check "  … the rules match the saved fingerprint again" ok fp_ok
+check "  … and TCP is blocked again" blocked c_get http://11.0.0.20/
+in_c nft add table inet at-evil
+in_c nft add chain inet at-evil o '{ type filter hook output priority -10; policy accept; }'
+in_c nft add rule inet at-evil o accept
+check "another table that accepts everything first does not open the way" blocked c_get http://11.0.0.20/
+in_c nft delete table inet at-evil
+
+ip netns exec at-client env AIRTIGHT_GUARD_TICK=1 bash killswitch/linux/airtight.sh guard --loop > "$W/guard.log" 2>&1 &
+GUARD_PID=$!; PIDS+=("$GUARD_PID")
+sleep 1.5
+t0=$SECONDS
+in_c nft delete table inet airtight
+check "guard --loop puts a deleted table back within 3 s" ok rearmed_within 3
+echo "    re-armed after about $((SECONDS - t0)) s"
+check "  … and TCP is blocked" blocked c_get http://11.0.0.20/
+in_c nft flush chain inet airtight output
+in_c nft add rule inet airtight output accept
+check "guard --loop undoes an emptied chain within 3 s" ok rearmed_within 3
+check "  … and UDP is blocked" blocked c_udp 11.0.0.20 7
+ks down
+sleep 3
+check "guard leaves it off after down (it never turns protection on)" denied in_c nft list table inet airtight
+check "  … and the network is back" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
+ks up --config "$W/client/config.yaml"
+ip netns exec at-client bash killswitch/linux/airtight.sh pause 2 > /dev/null 2>&1 &
+PAUSE_PID=$!
+sleep 0.7
+check "pause takes the rules down" denied in_c nft list table inet airtight
+kill -9 "$PAUSE_PID" 2>/dev/null || true; wait "$PAUSE_PID" 2>/dev/null || true
+check "a pause that is killed still ends: guard re-arms when its time runs out" ok rearmed_within 5
+check "  … guard says why" ok bash -c "grep -q 'pause ran out' '$AIRTIGHT_STATE_DIR/guard.json'"
+check "  … and TCP is blocked" blocked c_get http://11.0.0.20/
+kill "$GUARD_PID" 2>/dev/null || true; wait "$GUARD_PID" 2>/dev/null || true
+
 check "the on/off marker for the desktop app says on" ok test -s "$AIRTIGHT_STATE_DIR/active"
 echo "4. Kill switch off: the network is back"
 ks down
@@ -287,6 +341,48 @@ check "sites still go through the relay" ok peer_is http://11.0.0.20/ "not:$CLIE
 check "the DIRECT site is blocked" blocked c_get http://11.0.0.40/
 kill_core
 ks down
+
+echo "6. guard-install: a systemd service runs guard --loop (protection off here, so it must leave everything alone)"
+host() { env -u AIRTIGHT_STATE_DIR bash killswitch/linux/airtight.sh "$@" >/dev/null; }
+HOST_STATE_EXISTED=no; [[ -e /etc/airtight ]] && HOST_STATE_EXISTED=yes
+if [[ -d /run/systemd/system ]]; then
+  host guard-install
+  check "the guard service is running" ok systemctl is-active -q airtight-guard
+  for i in $(seq 30); do grep -q '"action":"none"' /etc/airtight/guard.json 2>/dev/null && break; sleep 0.2; done
+  check "  … it reports off and does nothing" ok grep -q '"detail":"off"' /etc/airtight/guard.json
+  check "  … no rules appeared" denied nft list table inet airtight
+  check "  … it runs the installed copy, byte for byte this script" ok cmp -s /usr/local/sbin/airtight killswitch/linux/airtight.sh
+  host guard-uninstall
+  check "guard-uninstall stops and removes the service" denied test -e /etc/systemd/system/airtight-guard.service
+  check "  … and the installed copy" denied test -e /usr/local/sbin/airtight
+else
+  echo "  SKIP  no systemd here"
+fi
+
+echo "7. Helper (off by default): one user may run exactly the allowed commands, nothing else"
+useradd -M -s /bin/bash at-e2e-u1; useradd -M -s /bin/bash at-e2e-u2
+as1() { runuser -u at-e2e-u1 -- "$@"; }
+check "before helper-install, the user can't run anything as root" denied as1 sudo -n /usr/local/sbin/airtight status
+host helper-install --user at-e2e-u1
+check "sudo's configuration checks out with the helper in it" ok visudo -c
+check "the sudoers file is root-owned and 440" ok bash -c "[[ \$(stat -c '%U %a' /etc/sudoers.d/airtight) == 'root 440' ]]"
+check "the user runs status without a password" ok as1 sudo -n /usr/local/sbin/airtight status
+check "the user runs guard without a password" ok as1 sudo -n /usr/local/sbin/airtight guard
+check "  … but can't add arguments" denied as1 sudo -n /usr/local/sbin/airtight up --config /etc/shadow
+check "  … can't run another command of the script" denied as1 sudo -n /usr/local/sbin/airtight install
+check "  … can't run a shell" denied as1 sudo -n /bin/sh -c id
+check "  … can't run another copy of the script" denied as1 sudo -n /bin/bash "$PWD/killswitch/linux/airtight.sh" status
+check "  … and can't change the installed copy" denied as1 sh -c 'echo x >> /usr/local/sbin/airtight'
+check "another user gets nothing" denied runuser -u at-e2e-u2 -- sudo -n /usr/local/sbin/airtight status
+check "a user name that is a sudoers keyword is refused" denied host helper-install --user ALL
+check "  … and so is a group" denied host helper-install --user %sudo
+check "  … and root" denied host helper-install --user root
+host helper-uninstall
+check "helper-uninstall removes the sudoers file" denied test -e /etc/sudoers.d/airtight
+check "  … and the installed copy" denied test -e /usr/local/sbin/airtight
+check "  … and the user can't run status any more" denied as1 sudo -n /usr/local/sbin/airtight status
+userdel at-e2e-u1; userdel at-e2e-u2
+[[ $HOST_STATE_EXISTED == yes ]] || rm -rf /etc/airtight
 
 if [[ $FAILED -ne 0 ]]; then
   echo "--- core log"; tail -n 40 "$W/core.log"

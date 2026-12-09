@@ -14,6 +14,7 @@ use std::{
 };
 
 mod killswitch;
+mod update;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -156,6 +157,10 @@ struct KsStatus {
     since: Option<String>,
     os: &'static str,
     recover: String,
+    /// the guard's last result, when the guard is installed: {"time","ok","action","detail"}
+    guard: Option<serde_json::Value>,
+    /// on, off and pause run through the helper, without a password prompt
+    helper: bool,
 }
 
 /// On or off, from the marker the scripts keep: no administrator rights needed
@@ -173,6 +178,8 @@ fn ks_status() -> KsStatus {
         since,
         os: match os { killswitch::Os::Windows => "windows", killswitch::Os::MacOs => "macos", killswitch::Os::Linux => "linux" },
         recover: recover.into(),
+        guard: fs::read_to_string(killswitch::guard_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
+        helper: killswitch::helper_ready(os),
     }
 }
 
@@ -220,9 +227,21 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
+            // in-app updates only in a build that was given the updater's public key
+            if update::pubkey(app.handle()).is_some() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![publish, share_lan, open_link, ks_status, ks_run])
+        .invoke_handler(tauri::generate_handler![
+            publish,
+            share_lan,
+            open_link,
+            ks_status,
+            ks_run,
+            update::check_update,
+            update::install_update
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Airtight");
 }

@@ -55,15 +55,33 @@ jobs:
         working-directory: app
         shell: bash
         run: node build-ui.mjs && cd src-tauri && cargo test
+      # In-app updates are built in only when the updater's key pair is set up: the public key as the
+      # repository variable AIRTIGHT_UPDATER_PUBKEY, the private key and its password as the secrets
+      # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Then every updater file is signed.
       - name: build
         working-directory: app
-        run: npx tauri build ${{ matrix.args }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATER_PUBKEY: ${{ vars.AIRTIGHT_UPDATER_PUBKEY }}
+        run: |
+          if [ -n "$UPDATER_PUBKEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            conf=$(node -e 'console.log(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.env.UPDATER_PUBKEY,
+              endpoints: ["https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/latest/download/latest.json"]}}}))')
+            npx tauri build ${{ matrix.args }} --config "$conf"
+          else
+            echo "::notice::The updater key is not set up: building without in-app updates"
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            npx tauri build ${{ matrix.args }}
+          fi
       - name: collect installers
         shell: bash
         run: |
           mkdir out
           find app/src-tauri/target -path '*/release/bundle/*' -type f -name 'Airtight*' \
-            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \
+               -o -name '*.app.tar.gz' -o -name '*.sig' \) \
             -exec cp {} out/ \;
           ls -la out && test -n "$(ls out)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -109,6 +127,14 @@ jobs:
           awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md
           printf '\n---\nVerify a download: `gh attestation verify <file> -R %s`, or compare it with `SHA256SUMS`. The dependencies the app is built from are listed in `airtight-sbom.cdx.json` (CycloneDX).\n' "$GITHUB_REPOSITORY" >> notes.md
+      - name: latest.json for in-app updates (only when the files are signed)
+        run: |
+          if ls dist/*.sig >/dev/null 2>&1; then
+            python3 tools/updater_manifest.py dist "$TAG" "$GITHUB_REPOSITORY" notes.md > latest.json
+            mv latest.json dist/ && cat dist/latest.json
+          else
+            echo "no signed updater files: the release has no latest.json, so the app offers no in-app update"
+          fi
       - name: publish
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |

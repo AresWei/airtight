@@ -118,6 +118,14 @@
     <label class="opt"><input type="checkbox" id="ks-strict"><span><span data-t="strict"></span><small data-t="strictSub"></small></span></label>
     <p class="note" id="ks-busy" hidden></p>
     <pre class="log" id="ks-log" hidden></pre>
+    <p class="note" id="ks-guard" hidden></p>
+    <p class="note" id="ks-helper" hidden></p>
+  </section>
+
+  <section class="card" aria-labelledby="up-title" id="up-card" hidden>
+    <h2 id="up-title" data-t="upTitle"></h2>
+    <p class="sub" id="up-state" aria-live="polite"></p>
+    <div class="row"><button type="button" id="up-check" data-t="upCheck"></button><button type="button" class="primary" id="up-install" hidden></button></div>
   </section>
 
   <section class="card" aria-labelledby="st-title">
@@ -165,6 +173,11 @@
     busy: { up: "正在开启，请在系统弹出的窗口里输入密码或同意…", down: "正在关闭…", pause: "已暂停 2 分钟：请完成 Wi-Fi 登录等操作，到时自动恢复保护。", doctor: "正在诊断…" },
     cancelled: "已取消：没有获得管理员权限，什么都没有改动。",
     failed: "没有成功，下面是输出：",
+    guard: (g) => g.action === "rearmed" ? `守护：规则曾被改动，已于 ${new Date(g.time).toLocaleString()} 恢复。` : g.ok ? `守护：在运行，最近检查 ${new Date(g.time).toLocaleTimeString()}（${g.detail}）。` : `守护：无法恢复规则（${g.detail}）。请关闭再开启一次。`,
+    helper: "助手已开启：开启、关闭和暂停不再弹出密码框。",
+    upTitle: "更新", upCheck: "检查更新", upNone: (v) => `已是最新版本（${v}）。`, upChecking: "正在检查…",
+    upAvail: (v, c) => `有新版本 ${v}（当前 ${c}）。安装包的签名会先校验，签名不对就不会安装。`, upInstall: (v) => `安装 ${v} 并重启`,
+    upInstalling: "正在下载并校验签名…", upFail: (e) => `更新没有成功：${e}`,
     cTitle: "开启 kill switch 之前",
     cList: [
       "开启后，<b>只有代理程序能联网</b>。代理停止、退出或崩溃时，<b>整台电脑断网</b>。",
@@ -211,6 +224,11 @@
     busy: { up: "Turning on. Enter your password or approve in the system dialog…", down: "Turning off…", pause: "Paused for 2 minutes: finish a Wi-Fi sign-in now. Protection returns on its own.", doctor: "Diagnosing…" },
     cancelled: "Cancelled: no administrator rights were given, and nothing changed.",
     failed: "That didn’t work. The output:",
+    guard: (g) => g.action === "rearmed" ? `Guard: the rules were changed and put back at ${new Date(g.time).toLocaleString()}.` : g.ok ? `Guard: running, last check ${new Date(g.time).toLocaleTimeString()} (${g.detail}).` : `Guard: could not put the rules back (${g.detail}). Turn the kill switch off and on again.`,
+    helper: "Helper on: turning on, off and pausing no longer ask for your password.",
+    upTitle: "Updates", upCheck: "Check for updates", upNone: (v) => `You have the latest version (${v}).`, upChecking: "Checking…",
+    upAvail: (v, c) => `Version ${v} is out (you have ${c}). Its signature is checked first; a file that fails is not installed.`, upInstall: (v) => `Install ${v} and restart`,
+    upInstalling: "Downloading and checking the signature…", upFail: (e) => `The update didn’t work: ${e}`,
     cTitle: "Before you turn the kill switch on",
     cList: [
       "Only the proxy can reach the internet. <b>When the proxy stops, quits or crashes, the whole computer goes offline.</b>",
@@ -274,6 +292,10 @@
     $("#ks-up").hidden = ks.on; $("#ks-down").hidden = !ks.on; $("#ks-pause").hidden = !ks.on;
     $("#ks-strict").closest("label").hidden = ks.on;
     ["up", "down", "pause", "doctor"].forEach((a) => { $("#ks-" + a).disabled = busy; });
+    $("#ks-guard").hidden = !(ks.on && ks.guard);
+    if (ks.on && ks.guard) $("#ks-guard").textContent = L.guard(ks.guard);
+    $("#ks-helper").hidden = !ks.helper;
+    if (ks.helper) $("#ks-helper").textContent = L.helper;
   }
   async function act(action) {
     busy = true; await refresh();
@@ -305,6 +327,27 @@
   $("#ks-down").addEventListener("click", () => act("down"));
   $("#ks-pause").addEventListener("click", () => act("pause"));
   $("#ks-doctor").addEventListener("click", () => act("doctor"));
+  setInterval(() => { if (!busy) refresh(); }, 10000);   // the guard may change things while the page is open
+
+  // -- updates (only in a build with the updater's public key) --
+  async function checkUpdate(quiet) {
+    $("#up-state").textContent = L.upChecking; $("#up-install").hidden = true;
+    try {
+      const u = await invoke("check_update");
+      if (!u.configured) { $("#up-card").hidden = true; return; }
+      $("#up-card").hidden = false;
+      if (u.available) {
+        $("#up-state").textContent = L.upAvail(u.version, u.current);
+        $("#up-install").textContent = L.upInstall(u.version); $("#up-install").hidden = false;
+      } else $("#up-state").textContent = L.upNone(u.current);
+    } catch (e) { if (!quiet) { $("#up-card").hidden = false; $("#up-state").textContent = L.upFail(e); } else $("#up-state").textContent = ""; }
+  }
+  $("#up-check").addEventListener("click", () => checkUpdate(false));
+  $("#up-install").addEventListener("click", async () => {
+    $("#up-install").disabled = true; $("#up-state").textContent = L.upInstalling;
+    try { await invoke("install_update"); } catch (e) { $("#up-state").textContent = L.upFail(e); $("#up-install").disabled = false; }
+  });
+  checkUpdate(true);
 
   // -- self-test --
   // The checks are the leak check page's own, run in a hidden frame: one source for both.

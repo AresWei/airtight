@@ -5,6 +5,11 @@
 //! polkit on Linux). The elevated shell first checks the file's SHA-256 against the copy compiled in,
 //! so a script changed on disk is never run as administrator.
 //! Reading whether it is on needs no rights: the scripts keep a world-readable marker.
+//!
+//! When the helper is installed for this user (off by default: `helper-install --user NAME` /
+//! `InstallHelper -User NAME`), on, off and pause run without a password prompt: through sudo on
+//! macOS and Linux, through the helper's scheduled tasks on Windows. The app uses the helper only
+//! when the installed copy is byte for byte the script compiled into the app.
 
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
@@ -43,15 +48,139 @@ pub fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The folder where the scripts keep their world-readable state
+pub fn state_dir(os: Os) -> std::path::PathBuf {
+    match os {
+        Os::Linux => "/etc/airtight".into(),
+        Os::MacOs => "/Library/Application Support/Airtight".into(),
+        Os::Windows => Path::new(&std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into())).join("Airtight"),
+    }
+}
+
 /// Where the scripts keep the on/off marker
 pub fn marker(os: Os) -> std::path::PathBuf {
+    state_dir(os).join("active")
+}
+
+/// The guard's last result: {"time","ok","action","detail"}
+pub fn guard_file(os: Os) -> std::path::PathBuf {
+    state_dir(os).join("guard.json")
+}
+
+/// The copy of the script that the helper runs (installed by helper-install)
+pub fn helper_copy(os: Os) -> std::path::PathBuf {
     match os {
-        Os::Linux => "/etc/airtight/active".into(),
-        Os::MacOs => "/Library/Application Support/Airtight/active".into(),
-        Os::Windows => Path::new(&std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into()))
+        Os::Linux => "/usr/local/sbin/airtight".into(),
+        Os::MacOs => "/Library/Application Support/Airtight/bin/airtight.sh".into(),
+        Os::Windows => Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
             .join("Airtight")
-            .join("active"),
+            .join("airtight.ps1"),
     }
+}
+
+/// What the helper may run: the same fixed commands the scripts allow, nothing else
+pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<String>> {
+    match action {
+        Action::Doctor => None,
+        _ if os == Os::Windows => Some(vec![match (action, no_core_direct) {
+            (Action::Up, false) => "Up",
+            (Action::Up, true) => "UpNoCoreDirect",
+            (Action::Down, _) => "Down",
+            _ => "Pause",
+        }
+        .into()]),
+        _ => Some(args(os, action, no_core_direct)),
+    }
+}
+
+/// The helper is there and runs exactly the script compiled into the app
+pub fn helper_ready(os: Os) -> bool {
+    if !state_dir(os).join("helper.json").exists() {
+        return false;
+    }
+    let copy = helper_copy(os);
+    match fs::read(&copy) {
+        Ok(bytes) => bytes == script(os).0 && owned_by_root(&copy),
+        Err(_) => false,
+    }
+}
+
+#[cfg(unix)]
+fn owned_by_root(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(p).map(|m| m.uid() == 0 && m.mode() & 0o022 == 0 && !m.file_type().is_symlink()).unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn owned_by_root(_: &Path) -> bool {
+    true // Program Files: only administrators can write there
+}
+
+/// The program and arguments that run a helper command
+pub fn helper_command(os: Os, hargs: &[String]) -> (String, Vec<String>) {
+    match os {
+        Os::Windows => {
+            let name = hargs.first().map(String::as_str).unwrap_or("Status");
+            // Start the task, wait until this run has finished, and pass on its result
+            let ps = format!(
+                "$ErrorActionPreference = 'Stop'; $p = '\\Airtight\\'; $n = {n}; $t0 = (Get-Date).AddSeconds(-2)\n\
+                 try {{ Start-ScheduledTask -TaskPath $p -TaskName $n }} catch {{ exit 125 }}\n\
+                 $end = (Get-Date).AddSeconds(300)\n\
+                 while ((Get-Date) -lt $end) {{\n\
+                   Start-Sleep -Milliseconds 250\n\
+                   $i = Get-ScheduledTaskInfo -TaskPath $p -TaskName $n\n\
+                   if ($i.LastRunTime -ge $t0 -and (Get-ScheduledTask -TaskPath $p -TaskName $n).State -ne 'Running') {{ exit [int]$i.LastTaskResult }}\n\
+                 }}\n\
+                 exit 124",
+                n = ps_quote(name)
+            );
+            ("powershell.exe".into(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), ps])
+        }
+        _ => {
+            let mut v = vec!["-n".into(), helper_copy(os).to_string_lossy().to_string()];
+            v.extend(hargs.iter().cloned());
+            ("/usr/bin/sudo".into(), v)
+        }
+    }
+}
+
+/// Run through the helper. None when the helper is not there or refuses: the caller asks for rights instead.
+fn run_helper(os: Os, action: Action, no_core_direct: bool) -> Option<Outcome> {
+    let hargs = helper_args(os, action, no_core_direct)?;
+    if !helper_ready(os) {
+        return None;
+    }
+    let (program, argv) = helper_command(os, &hargs);
+    if os != Os::Windows {
+        // sudo -l: is exactly this command allowed for us, without a password?
+        let mut probe = vec!["-n".to_string(), "-l".to_string()];
+        probe.extend(argv[1..].iter().cloned());
+        if !Command::new(&program).args(&probe).output().map(|o| o.status.success()).unwrap_or(false) {
+            return None;
+        }
+    }
+    let mut cmd = Command::new(&program);
+    cmd.args(&argv);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let result = cmd.output().ok()?;
+    let mut output = String::from_utf8_lossy(&result.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&result.stderr).to_string();
+    if os == Os::Windows {
+        // 125: the task could not be started (not the helper's user, or no such task): ask for rights instead
+        if result.status.code() == Some(125) {
+            return None;
+        }
+        let name = hargs.first().cloned().unwrap_or_default();
+        output = fs::read_to_string(state_dir(os).join(format!("helper-{name}.txt"))).unwrap_or_default().trim_start_matches('\u{feff}').to_string();
+    }
+    if !result.status.success() && !stderr.trim().is_empty() {
+        output.push_str(&stderr);
+    }
+    Some(Outcome { ok: result.status.success(), cancelled: false, output: output.trim().to_string(), helper: true })
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -195,11 +324,16 @@ pub struct Outcome {
     pub ok: bool,
     pub cancelled: bool,
     pub output: String,
+    /// run by the helper, without a password prompt
+    pub helper: bool,
 }
 
 /// Write the script, run it elevated and collect what it printed.
 pub fn run(dir: &Path, action: Action, lang: &str, no_core_direct: bool) -> Result<Outcome, String> {
     let os = this_os();
+    if let Some(outcome) = run_helper(os, action, no_core_direct) {
+        return Ok(outcome);
+    }
     let (bytes, name) = script(os);
     let dir = dir.join("killswitch");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -241,7 +375,7 @@ pub fn run(dir: &Path, action: Action, lang: &str, no_core_direct: bool) -> Resu
     if !result.status.success() && !stderr.trim().is_empty() && !cancelled {
         output.push_str(&stderr);
     }
-    Ok(Outcome { ok: result.status.success(), cancelled, output: output.trim().to_string() })
+    Ok(Outcome { ok: result.status.success(), cancelled, output: output.trim().to_string(), helper: false })
 }
 
 #[cfg(test)]
@@ -250,8 +384,10 @@ mod tests {
 
     #[test]
     fn the_scripts_are_the_repository_files() {
-        assert!(LINUX.starts_with(b"#!/usr/bin/env bash"));
-        assert!(MACOS.starts_with(b"#!/usr/bin/env bash") || MACOS.starts_with(b"#!/bin/bash"));
+        // a fixed shell: under sudo (the helper) the caller's PATH must not choose it
+        assert!(LINUX.starts_with(b"#!/bin/bash"));
+        assert!(MACOS.starts_with(b"#!/bin/bash"));
+        assert!(String::from_utf8_lossy(LINUX).contains("\nPATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH\n"));
         assert!(WINDOWS.starts_with(b"\xef\xbb\xbf"), "PowerShell 5.1 needs the BOM");
         assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
@@ -298,6 +434,28 @@ mod tests {
         assert!(b64.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
         assert_eq!(encode_ps("ab"), "YQBiAA==");
         assert_eq!(ps_quote(r"C:\Users\o'neil\a.ps1"), r"'C:\Users\o''neil\a.ps1'");
+    }
+
+    #[test]
+    fn the_helper_runs_only_its_fixed_commands() {
+        // the same strings as the scripts' sudoers lines and task names
+        let unix = include_str!("../../../killswitch/linux/airtight.sh");
+        for (a, strict) in [(Action::Up, false), (Action::Up, true), (Action::Down, false), (Action::Pause, false)] {
+            let h = helper_args(Os::Linux, a, strict).unwrap().join(" ");
+            assert!(unix.contains(&format!("\"{h}\"")), "{h} is one of HELPER_CMDS");
+        }
+        assert_eq!(helper_args(Os::Linux, Action::Doctor, false), None);
+        let win = String::from_utf8_lossy(WINDOWS);
+        for (a, strict, name) in [(Action::Up, false, "Up"), (Action::Up, true, "UpNoCoreDirect"), (Action::Down, false, "Down"), (Action::Pause, false, "Pause")] {
+            assert_eq!(helper_args(Os::Windows, a, strict).unwrap(), [name]);
+            assert!(win.contains(&format!("  {name} ")), "{name} is one of HelperTasks");
+        }
+        let (p, a) = helper_command(Os::MacOs, &["down".into()]);
+        assert_eq!(p, "/usr/bin/sudo");
+        assert_eq!(a, ["-n", "/Library/Application Support/Airtight/bin/airtight.sh", "down"], "one argument, never through a shell");
+        let (p, a) = helper_command(Os::Windows, &["Up".into()]);
+        assert_eq!(p, "powershell.exe");
+        assert!(a.last().unwrap().contains("-TaskName $n") && a.last().unwrap().contains("$n = 'Up'"));
     }
 
     /// A stand-in script in a folder whose name has a space and a quote, and its hash

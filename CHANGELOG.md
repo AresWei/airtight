@@ -18,6 +18,10 @@ Release notes are taken from this file: the section for a version becomes its Gi
 - **Desktop app: strict Content Security Policy.** Scripts only from the app's own files (no `eval`), connections only to the app and the leak check's test services, no plugins or outside framing.
 - **Releases ship an SBOM** (`airtight-sbom.cdx.json`, CycloneDX) of the Rust crates and npm packages in the app, covered by the build provenance attestation and `SHA256SUMS`.
 - **OpenSSF Scorecard** now grades the repository's supply-chain practices weekly and on each push to main.
+- **Guard: the kill switch puts itself back.** `guard-install` (`InstallGuard` on Windows) adds a system service that checks the rules every 5 seconds and re-applies the last set you turned on if they disappear or are changed, from saved state only (no DNS, no new address, so it can only restore or tighten). It never turns protection on by itself, and a Pause ends on time even if the pause process is killed. Drills on all three systems delete, empty and widen the rules behind its back and check that nothing gets out.
+- **Helper: on, off and pause without a password prompt** (off by default). `helper-install --user NAME` (`InstallHelper -User NAME`) lets one user run exactly seven fixed commands as root (sudoers on macOS and Linux, SYSTEM tasks on Windows), with no arguments and no network port. The app uses it only when the installed copy matches its own script byte for byte. Drills check that the user can run those commands and nothing else, and that other users get nothing.
+- **Signed in-app updates** (once the updater key is set up for releases). The app checks GitHub Releases and installs a new version only when its minisign signature matches the public key built into the app; a changed file, a file signed with another key or a cut-short download is refused (tested). Without the key the app is built exactly as before.
+- **Hardened scripts under sudo:** the macOS and Linux scripts now start with `/bin/bash` and a fixed PATH, so the caller's environment cannot choose the tools they run as root.
 
 中文说明：
 
@@ -35,6 +39,10 @@ Release notes are taken from this file: the section for a version becomes its Gi
 - **桌面应用启用严格的 CSP**：脚本只能来自应用自带的文件（禁用 `eval`），只能连接应用自身和泄漏检测所用的测试服务，不能加载插件或被外部页面嵌入。
 - **发布附带 SBOM**（`airtight-sbom.cdx.json`，CycloneDX 格式），列出应用所含的 Rust crate 和 npm 包，同样有构建来源证明和 `SHA256SUMS`。
 - **新增 OpenSSF Scorecard**：每周及每次推送到 main 时为仓库的供应链做法打分。
+- **守护：kill switch 被改动后自动恢复**：`guard-install`（Windows 为 `InstallGuard`）安装一个系统服务，每 5 秒检查一次规则；规则消失或被改动时，用你上次开启的那套规则重新加固，只用保存下来的内容（不做 DNS 查询、不加新地址，只会恢复或收紧）。它不会自行开启防护；Pause 的进程即使被结束，也会按时恢复。三个系统的演练都会在它背后删除、清空、放宽规则，并检查没有流量漏出。
+- **助手：开启、关闭、暂停不再输入密码**（默认关闭）：`helper-install --user 用户名`（Windows 为 `InstallHelper -User 用户名`）只允许一个用户以 root 执行七个固定命令（macOS、Linux 用 sudoers，Windows 用 SYSTEM 计划任务），不接受参数，不开网络端口。应用只在已安装的副本与自身脚本逐字节一致时才使用它。演练检查这个用户只能执行这些命令，其他用户什么都不能执行。
+- **应用内签名更新**（为发布配置好更新密钥后生效）：应用从 GitHub Releases 检查新版本，只有 minisign 签名与应用内置的公钥一致时才会安装；被改过的文件、用其他密钥签名的文件、下载不完整的文件都会被拒绝（有测试）。没有配置密钥时，应用的构建与以前完全相同。
+- **sudo 下运行更安全**：macOS 和 Linux 脚本改为以 `/bin/bash` 启动并固定 PATH，调用者的环境无法决定脚本以 root 运行的工具。
 
 ## [1.0.0]
 

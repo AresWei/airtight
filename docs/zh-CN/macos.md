@@ -81,6 +81,20 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 | 暂时关闭 | `sudo ./airtight.sh down` |
 | 查看状态 | `sudo ./airtight.sh status` |
 
+## 守护与助手（可选）
+
+**守护：规则被改动时自动恢复。** LaunchDaemon `dev.airtight.guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `/Library/Application Support/Airtight/guard.json`，桌面应用会显示。
+
+```bash
+sudo ./airtight.sh guard-install      # 卸载：sudo ./airtight.sh guard-uninstall
+```
+
+**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一个 sudoers 文件 `/etc/sudoers.d/airtight`（经 `visudo` 校验）允许这一个用户执行 `/Library/Application Support/Airtight/bin/` 里属于 root 的副本，参数只能是 `up --config auto`、`up --config auto --no-core-direct`、`down`、`pause 120`、`refresh`、`status` 或 `guard`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
+
+```bash
+sudo ./airtight.sh helper-install --user "$USER"      # 卸载：sudo ./airtight.sh helper-uninstall
+```
+
 ## 断网后如何恢复
 
 ```bash

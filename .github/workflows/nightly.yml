@@ -45,6 +45,10 @@ jobs:
           if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
           if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
           if (Get-NetRoute -DestinationPrefix 1.1.1.0/24 -ErrorAction SilentlyContinue) { Get-NetRoute -DestinationPrefix 1.1.1.0/24 | Remove-NetRoute -Confirm:$false; throw 'LocalNet route left behind' }
+          if (Get-ScheduledTask -TaskPath '\Airtight\' -ErrorAction SilentlyContinue) { Get-ScheduledTask -TaskPath '\Airtight\' | Unregister-ScheduledTask -Confirm:$false; throw 'Airtight tasks left behind' }
+          $g = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'airtight\.ps1"?\s+Guard\s+-Loop' }; if ($g) { $g | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; throw 'guard left running' }
+          if (Test-Path "$env:ProgramFiles\Airtight") { Remove-Item "$env:ProgramFiles\Airtight" -Recurse -Force; throw 'installed copy left behind' }
+          foreach ($u in 'at-e2e-u1','at-e2e-u2') { if (Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True AND Name='$u'") { net user $u /delete; throw "test user $u left behind" } }
           $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
 
   e2e-macos-long:
@@ -70,6 +74,12 @@ jobs:
           if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
           if pgrep -f 'airtight-e2e.*/mihomo'; then sudo pkill -9 -f 'airtight-e2e.*/mihomo'; exit 1; fi
           if ifconfig | grep -qF 'inet 1.1.1.77 '; then sudo ifconfig "$(route -n get default | awk '/interface:/{print $2}')" -alias 1.1.1.77; exit 1; fi
+          if [ -e /Library/LaunchDaemons/dev.airtight.guard.plist ] || sudo launchctl print system/dev.airtight.guard >/dev/null 2>&1; then sudo launchctl bootout system/dev.airtight.guard 2>/dev/null; sudo rm -f /Library/LaunchDaemons/dev.airtight.guard.plist; exit 1; fi
+          if pgrep -f 'airtight.sh guard --loop'; then sudo pkill -9 -f 'airtight.sh guard --loop'; exit 1; fi
+          if [ -e /etc/sudoers.d/airtight ]; then sudo rm -f /etc/sudoers.d/airtight; exit 1; fi
+          sudo visudo -c >/dev/null || exit 1
+          left=$(dscl . -list /Users | grep '^atdrill' || true); if [ -n "$left" ]; then for u in $left; do sudo sysadminctl -deleteUser "$u" >/dev/null 2>&1 || sudo dscl . -delete "/Users/$u"; done; exit 1; fi
+          if [ -e "/Library/Application Support/Airtight" ]; then sudo rm -rf "/Library/Application Support/Airtight"; exit 1; fi
           code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
 
   e2e-linux-long:
@@ -94,3 +104,11 @@ jobs:
           done
       - name: kill switch drill, long
         run: sudo env MIHOMO=./m GEODATA=/tmp/geo ROUNDS="$ROUNDS" RACE_SECONDS="$RACE_SECONDS" bash tests/e2e_linux.sh
+      - name: the drill leaves the host as it was
+        if: always()
+        run: |
+          if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
+          [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-' && [ ! -e /etc/netns/at-client ]
+          if systemctl list-unit-files 'airtight-*' --no-legend 2>/dev/null | grep -q .; then sudo systemctl disable --now airtight-guard airtight-killswitch 2>/dev/null; sudo rm -f /etc/systemd/system/airtight-*.service; exit 1; fi
+          if [ -e /etc/sudoers.d/airtight ] || [ -e /usr/local/sbin/airtight ] || [ -e /etc/airtight ]; then sudo rm -rf /etc/sudoers.d/airtight /usr/local/sbin/airtight /etc/airtight; exit 1; fi
+          if getent passwd at-e2e-u1 at-e2e-u2 >/dev/null; then sudo userdel at-e2e-u1; sudo userdel at-e2e-u2; exit 1; fi
