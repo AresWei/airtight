@@ -1,4 +1,5 @@
-// The real desktop app, in its own window (Linux, WebKitGTK), driven over WebDriver by tauri-driver.
+// The real desktop app, in its own window (Linux: WebKitGTK; Windows: WebView2), driven over WebDriver by
+// tauri-driver.
 // Unlike tests/ui/protect.mjs, nothing is stood in: the page runs under the app's real Content Security
 // Policy and talks to the app's real commands. Only reads and moves between pages; it never presses a button
 // that would ask for a password or change the system.
@@ -12,6 +13,7 @@ const app = path.resolve(process.argv[2] || "app/src-tauri/target/debug/airtight
 const shots = path.resolve(process.argv[3] || "ui-shots");
 fs.mkdirSync(shots, { recursive: true });
 const WD = "http://127.0.0.1:4444";
+const win = process.platform === "win32";  // Windows takes no any-tun key (the firewall has no per-interface TUN pin)
 
 let failed = 0, passed = 0;
 const check = (desc, ok, extra = "") => {
@@ -73,7 +75,8 @@ try {
     check(`[${lang}] the real ks_status says the kill switch is off on this runner`, st.state === (lang === "zh" ? "未开启" : "Off"), st.state);
     check(`[${lang}] the Networks and other VPNs card is shown (the app gave this system's policy keys)`, st.card);
     check(`[${lang}]   … with its title`, st.cardTitle === (lang === "zh" ? "网络与其他 VPN" : "Networks and other VPNs"), st.cardTitle);
-    check(`[${lang}]   … the any-TUN switch, a Linux key, is there`, st.anytun);
+    if (win) check(`[${lang}]   … the any-TUN switch, which Windows does not take, is hidden`, !st.anytun);
+    else check(`[${lang}]   … the any-TUN switch, a Linux key, is there`, st.anytun);
     check(`[${lang}]   … nothing set yet: trusted networks off, no VPN hosts`, !st.lan && st.vpn === "");
     const spill = await run(`const card = document.querySelector("#pol-card"), r = card.getBoundingClientRect(), out = [];
       if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push("the page scrolls sideways");

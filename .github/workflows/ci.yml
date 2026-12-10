@@ -204,6 +204,51 @@ jobs:
         if: always()
         with: {name: app-window-shots, path: ui-shots, retention-days: 14}
 
+  app-window-windows:
+    # The same check in the real app on Windows (WebView2, through Microsoft's Edge WebDriver)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: {node-version: "22"}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {workspaces: app/src-tauri}
+      - name: tauri-driver (pinned)
+        run: cargo install tauri-driver --version 2.2.0 --locked
+      - name: build the app (debug, the pages built in, no installers)
+        working-directory: app
+        run: npm ci && node build-ui.mjs && npx tauri build --debug --no-bundle
+      - name: Edge WebDriver for the WebView2 that the app uses
+        shell: pwsh
+        run: |
+          $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv
+          "WebView2 runtime: $wv; Edge WebDriver on the runner: $env:EDGEWEBDRIVER"
+          $drv = Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe'
+          $have = if (Test-Path $drv) { (& $drv --version) -replace '^\D*([\d.]+).*$','$1' } else { '' }
+          if ($wv -and $have -ne $wv) {
+            # the driver must match the runtime; Microsoft's own download host
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$wv/edgedriver_win64.zip" -OutFile edgedriver.zip
+            Expand-Archive edgedriver.zip -DestinationPath edgedriver
+            $drv = "$PWD\edgedriver\msedgedriver.exe"
+          }
+          "driver: $drv ($(& $drv --version))"
+          "EDGE_DRIVER=$drv" >> $env:GITHUB_ENV
+      - name: the app's window
+        shell: pwsh
+        run: |
+          $d = Start-Process tauri-driver -ArgumentList '--native-driver', $env:EDGE_DRIVER -PassThru -NoNewWindow -RedirectStandardOutput tauri-driver.log -RedirectStandardError tauri-driver.err
+          try { node tests/ui/app_window.mjs app/src-tauri/target/debug/airtight.exe ui-shots; $rc = $LASTEXITCODE }
+          finally { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue; Get-Process airtight, msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force }
+          exit $rc
+      - name: tauri-driver's log
+        if: failure()
+        shell: pwsh
+        run: Get-Content tauri-driver.log, tauri-driver.err -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: {name: app-window-windows-shots, path: ui-shots, retention-days: 14}
+
   windows:
     runs-on: windows-latest
     steps:
