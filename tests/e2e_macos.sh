@@ -133,40 +133,41 @@ wait_until() {
   done
 }
 # Standard (not admin) users for the helper drill, with a random password nobody keeps
+# Bounded run: directory services and sudo can hang on a hosted runner, so every call gets a hard limit.
+limit() { local t=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$t" "$@"; }
+# Test users are made with dscl only (no sysadminctl: it can wait for a secure token prompt that never comes).
+# They have no password, no home and no login shell; sudo -u from root needs none of these.
 make_user() {
-  local u=$1 pw uid
-  pw=$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 24)
-  sudo sysadminctl -addUser "$u" -fullName "Airtight drill" -password "$pw" >/dev/null 2>&1
-  sudo dscacheutil -flushcache >/dev/null 2>&1
-  id -u "$u" >/dev/null 2>&1 && return 0
-  uid=$(dscl . -list /Users UniqueID | awk '$2 > m && $2 < 60000 { m = $2 } END { print m + 1 }')
-  sudo dscl . -create "/Users/$u" && sudo dscl . -create "/Users/$u" UserShell /usr/bin/false &&
-    sudo dscl . -create "/Users/$u" RealName "Airtight drill" && sudo dscl . -create "/Users/$u" UniqueID "$uid" &&
-    sudo dscl . -create "/Users/$u" PrimaryGroupID 20 && sudo dscl . -create "/Users/$u" NFSHomeDirectory /var/empty &&
-    sudo dscl . -passwd "/Users/$u" "$pw" >/dev/null 2>&1
-  sudo dscacheutil -flushcache >/dev/null 2>&1
-  id -u "$u" >/dev/null 2>&1
+  local u=$1 uid
+  uid=$(limit 30 dscl . -list /Users UniqueID | awk '$2 > m && $2 < 60000 { m = $2 } END { print m + 1 }')
+  [[ $uid =~ ^[0-9]+$ ]] && (( uid > 500 )) || uid=59001
+  limit 30 sudo dscl . -create "/Users/$u" &&
+    limit 30 sudo dscl . -create "/Users/$u" UserShell /usr/bin/false &&
+    limit 30 sudo dscl . -create "/Users/$u" RealName "Airtight drill" &&
+    limit 30 sudo dscl . -create "/Users/$u" UniqueID "$uid" &&
+    limit 30 sudo dscl . -create "/Users/$u" PrimaryGroupID 20 &&
+    limit 30 sudo dscl . -create "/Users/$u" NFSHomeDirectory /var/empty &&
+    limit 30 sudo dscl . -create "/Users/$u" Password '*' || return 1
+  limit 30 sudo dscacheutil -flushcache >/dev/null 2>&1
+  limit 30 id -u "$u" >/dev/null 2>&1
 }
 drop_user() {
   local u=$1
   [[ $u == atdrill* ]] || return 0
-  if id -u "$u" >/dev/null 2>&1; then
-    sudo sysadminctl -deleteUser "$u" >/dev/null 2>&1
-    sudo dscacheutil -flushcache >/dev/null 2>&1
-    id -u "$u" >/dev/null 2>&1 && sudo dscl . -delete "/Users/$u" >/dev/null 2>&1
-  fi
+  limit 30 sudo dscl . -delete "/Users/$u" >/dev/null 2>&1
+  limit 30 sudo dscacheutil -flushcache >/dev/null 2>&1
   sudo rm -rf "/Users/$u"
 }
-as_user() { local u=$1; shift; (cd / && sudo -u "$u" "$@") >/dev/null 2>&1; }
+as_user() { local u=$1; shift; (cd / && limit 60 sudo -u "$u" "$@") >/dev/null 2>&1; }
 # refused USER command...: it failed and never ran (no output from the script, no root shell)
 refused() {
   local u=$1 out rc; shift
-  out=$(cd / && sudo -u "$u" "$@" 2>&1); rc=$?
+  out=$(cd / && limit 60 sudo -u "$u" "$@" 2>&1); rc=$?
   [[ $rc -ne 0 && $out != *"airtight:"* && $out != *"uid=0"* ]]
 }
 # The helper commands sudo -l lists for a user, one per line, with the path's escaped spaces undone
 allowed() {
-  sudo env COLUMNS=4096 sudo -l -U "$1" 2>/dev/null | sed 's/\\ / /g' | tr '\n\t' '  ' | tr -s ' ' |
+  limit 60 sudo env COLUMNS=4096 sudo -l -U "$1" 2>/dev/null | sed 's/\\ / /g' | tr '\n\t' '  ' | tr -s ' ' |
     awk -v p="$COPY" '{ n = split($0, a, p); for (i = 2; i <= n; i++) { s = a[i]; sub(/,.*/, "", s); sub(/ +$/, "", s); print p s } }' | sort
 }
 cleanup() {

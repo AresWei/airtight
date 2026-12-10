@@ -78,7 +78,7 @@ jobs:
           if pgrep -f 'airtight.sh guard --loop'; then sudo pkill -9 -f 'airtight.sh guard --loop'; exit 1; fi
           if [ -e /etc/sudoers.d/airtight ]; then sudo rm -f /etc/sudoers.d/airtight; exit 1; fi
           sudo visudo -c >/dev/null || exit 1
-          left=$(dscl . -list /Users | grep '^atdrill' || true); if [ -n "$left" ]; then for u in $left; do sudo sysadminctl -deleteUser "$u" >/dev/null 2>&1 || sudo dscl . -delete "/Users/$u"; done; exit 1; fi
+          left=$(dscl . -list /Users | grep '^atdrill' || true); if [ -n "$left" ]; then for u in $left; do sudo dscl . -delete "/Users/$u"; done; exit 1; fi
           if [ -e "/Library/Application Support/Airtight" ]; then sudo rm -rf "/Library/Application Support/Airtight"; exit 1; fi
           code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
 
