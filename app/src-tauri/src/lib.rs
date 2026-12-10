@@ -242,10 +242,29 @@ fn start_local(dir: PathBuf) -> Result<Local, String> {
     Ok(Local { dir, token, port })
 }
 
+/// WebView2 skips WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the app passes its own arguments, and wry always
+/// does, so WebDriver's debugging port never opens. Debug builds only: the arguments wry would have used, plus
+/// that variable's. A release build never reads it.
+#[cfg(any(test, all(windows, debug_assertions)))]
+fn webview2_test_args(env: Option<String>) -> Option<String> {
+    let extra = env?.trim().to_string();
+    (!extra.is_empty()).then(|| format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            // the window is made here, not from the config alone, so a debug build on Windows can be driven by
+            // Edge WebDriver (tests/ui/app_window.mjs); a release build makes exactly the configured window
+            let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
+            #[allow(unused_mut)]
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+            #[cfg(all(windows, debug_assertions))]
+            if let Some(args) = webview2_test_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
+                window = window.additional_browser_args(&args);
+            }
+            window.build()?;
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
             // in-app updates only in a build that was given the updater's public key
@@ -271,6 +290,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview2_test_args_keep_wry_defaults() {
+        assert_eq!(webview2_test_args(None), None);
+        assert_eq!(webview2_test_args(Some("  ".into())), None);
+        assert_eq!(
+            webview2_test_args(Some("--remote-debugging-port=0".into())).as_deref(),
+            Some("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0")
+        );
+    }
     use std::io::{Read, Write};
     use std::net::TcpStream;
 

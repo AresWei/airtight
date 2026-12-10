@@ -245,20 +245,10 @@ jobs:
       - name: the app's window
         shell: pwsh
         run: |
-          # WebView2 opens its debugging port when this is set before it starts; Edge WebDriver attaches to it.
-          # (Letting the driver launch the app failed: the driver saw no port, DevToolsActivePort file doesn't exist.)
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9222'
-          $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\wv2-at"
-          $a = Start-Process app\src-tauri\target\debug\airtight.exe -PassThru
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $null; $env:WEBVIEW2_USER_DATA_FOLDER = $null
-          $up = $false; foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Out-String | Write-Host; $up = $true; break } catch { Start-Sleep 1 } }
-          if (-not $up) {
-            "the app's WebView2 did not open port 9222"; Get-ChildItem "$env:RUNNER_TEMP\wv2-at" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object FullName
-            Stop-Process -Id $a.Id -Force; exit 1 }
+          # the driver starts the debug build with its own WebView2 arguments; the app passes them on (lib.rs)
           $d = Start-Process $env:EDGE_DRIVER -ArgumentList '--port=4444', '--verbose', "--log-path=$PWD\edgedriver.log" -PassThru -NoNewWindow
-          $env:AIRTIGHT_DEBUGGER = '127.0.0.1:9222'
           try { node tests/ui/app_window.mjs app/src-tauri/target/debug/airtight.exe ui-shots; $rc = $LASTEXITCODE }
-          finally { Stop-Process -Id $d.Id, $a.Id -Force -ErrorAction SilentlyContinue; Get-Process airtight, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force }
+          finally { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue; Get-Process airtight, msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force }
           exit $rc
       - name: the driver's log
         if: failure()

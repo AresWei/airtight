@@ -34,10 +34,8 @@ for (let i = 0; ; i++) {
 }
 // Linux: tauri-driver in front of WebKit's driver. Windows: Microsoft's Edge WebDriver straight, which drives
 // the app's WebView2 (the same capabilities tauri-driver would send, and the driver's own log to read)
-// AIRTIGHT_DEBUGGER=host:port: attach to an app already started with WebView2's debugging port open
-const attach = process.env.AIRTIGHT_DEBUGGER;
 const caps = win
-  ? { browserName: "webview2", "ms:edgeOptions": attach ? { debuggerAddress: attach } : { binary: app, args: [], webviewOptions: {} } }
+  ? { browserName: "webview2", "ms:edgeOptions": { binary: app, args: [], webviewOptions: {} } }
   : { "tauri:options": { application: app } };
 const session = await wd("POST", "/session", { capabilities: { alwaysMatch: caps } });
 const id = session.sessionId;
