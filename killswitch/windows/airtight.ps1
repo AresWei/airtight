@@ -1029,19 +1029,31 @@ function Invoke-Selftest {
   if (-not $best) { Write-Host (L 'airtight: no IPv4 default route on a network card: nothing to test' 'airtight: 网卡上没有 IPv4 默认路由：没有可测的'); exit 2 }
   $idx = [int]$best.InterfaceIndex; $card = $phys[$idx]
   # an address no Block rule covers is let out on purpose (a proxy node, bootstrap DNS)
-  $blocked = @(Get-NetFirewallRule -Group $Group -Action Block -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter |
-      ForEach-Object { @($_.RemoteAddress) })
+  # (only rules that cover TCP to the target's port count: a DoT 853 block says nothing about 443)
+  $blocked = @(Get-NetFirewallRule -Group $Group -Action Block -ErrorAction SilentlyContinue | ForEach-Object {
+      $pf = $_ | Get-NetFirewallPortFilter
+      [pscustomobject]@{ Addr = @(($_ | Get-NetFirewallAddressFilter).RemoteAddress); Proto = [string]$pf.Protocol; Ports = @($pf.RemotePort | ForEach-Object { [string]$_ }) } })
   Write-Host ('== ' + (L "Leak self-test: TCP straight out of $card, around the TUN" "防泄漏实测：TCP 绕开 TUN，直接从 $card 出去"))
   $out = 0; $shut = 0
   foreach ($t in $targets) {
     $ip, $port = $t -split ':'
     $n = ConvertTo-UInt32 $ip
     $covered = $false
-    foreach ($ra in $blocked) {
-      $ra = [string]$ra
-      if ($ra -eq 'Any') { $covered = $true }
-      elseif ($ra -match '^([\d.]+)-([\d.]+)$') { if ($n -ge (ConvertTo-UInt32 $Matches[1]) -and $n -le (ConvertTo-UInt32 $Matches[2])) { $covered = $true } }
-      elseif ($ra -match '^[\d.]+(/\d+)?$') { $g = Get-Range $ra; if ($n -ge $g[0] -and $n -le $g[1]) { $covered = $true } }
+    foreach ($rule in $blocked) {
+      if ($rule.Proto -notin 'Any', 'TCP', '6') { continue }
+      $portHit = -not $rule.Ports.Count
+      foreach ($rp in $rule.Ports) {
+        if ($rp -eq 'Any' -or $rp -eq $port) { $portHit = $true }
+        elseif ($rp -match '^(\d+)-(\d+)$' -and [int]$port -ge [int]$Matches[1] -and [int]$port -le [int]$Matches[2]) { $portHit = $true }
+      }
+      if (-not $portHit) { continue }
+      foreach ($ra in $rule.Addr) {
+        $ra = [string]$ra
+        if ($ra -eq 'Any') { $covered = $true }
+        elseif ($ra -match '^([\d.]+)-([\d.]+)$') { if ($n -ge (ConvertTo-UInt32 $Matches[1]) -and $n -le (ConvertTo-UInt32 $Matches[2])) { $covered = $true } }
+        elseif ($ra -match '^[\d.]+(/\d+)?$') { $g = Get-Range $ra; if ($n -ge $g[0] -and $n -le $g[1]) { $covered = $true } }
+        if ($covered) { break }
+      }
       if ($covered) { break }
     }
     if ($blocked.Count -and -not $covered) {
