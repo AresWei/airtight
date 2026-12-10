@@ -326,7 +326,9 @@ mapfile -t PAUSE_PIDS < <(pgrep -f '[a]irtight.sh pause 2')
 kill_tree "$PAUSE_PID" "${PAUSE_PIDS[@]}"; wait "$PAUSE_PID" 2>/dev/null || true
 check "  … the pause is gone without cleaning up" ok bash -c "! pgrep -f '[a]irtight.sh pause 2' >/dev/null && [[ -e '$AIRTIGHT_STATE_DIR/paused' ]]"
 check "a pause that is killed still ends: guard re-arms when its time runs out" ok rearmed_within 5
-check "  … guard says why" ok bash -c "grep -q 'pause ran out' '$AIRTIGHT_STATE_DIR/guard.json'"
+# guard writes its status just after the rules are back, and its next pass may already say "intact":
+# its log keeps every pass, so wait for the line there
+check "  … guard says why" ok bash -c "for i in \$(seq 30); do grep -q 'pause ran out' '$W/guard.log' && exit 0; sleep 0.1; done; exit 1"
 check "  … and TCP is blocked" blocked c_get http://11.0.0.20/
 kill "$GUARD_PID" 2>/dev/null || true; wait "$GUARD_PID" 2>/dev/null || true
 

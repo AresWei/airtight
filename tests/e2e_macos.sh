@@ -552,7 +552,7 @@ check "--trusted-lan saves both rule sets, root-only" ok \
   test "$(stat -f '%Su %Lp' "$STATE/rules-lan.pf") $(stat -f '%Su %Lp' "$STATE/rules-nolan.pf")" = "root 600 root 600"
 check "  … one opens the LAN, the other does not" ok bash -c \
   "sudo grep -q '^pass out quick to <airtight_lan>' '$STATE/rules-lan.pf' && ! sudo grep -q '^pass out quick to <airtight_lan>' '$STATE/rules-nolan.pf'"
-check "  … each with its checksum" ok test "$(sudo shasum -a 256 < "$STATE/rules-lan.pf" | cut -d' ' -f1) $(sudo shasum -a 256 < "$STATE/rules-nolan.pf" | cut -d' ' -f1)" = \
+check "  … each with its checksum" ok test "$(sudo shasum -a 256 "$STATE/rules-lan.pf" | cut -d' ' -f1) $(sudo shasum -a 256 "$STATE/rules-nolan.pf" | cut -d' ' -f1)" = \
   "$(awk '$1 == "lan" { a = $2 } $1 == "nolan" { b = $2 } END { print a, b }' "$STATE/variants.sha256")"
 check "  … and the profile says nolan" ok grep -qx nolan "$STATE/profile"
 lan_is closed "--trusted-lan: on a network nobody marked, the LAN is closed"
