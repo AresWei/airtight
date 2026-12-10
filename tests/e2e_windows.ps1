@@ -267,7 +267,12 @@ $ipIf = @(Get-NetIPInterface -ErrorAction SilentlyContinue | ForEach-Object Inte
 Get-NetAdapter -Physical | ForEach-Object { Write-Host "physical card: $($_.Name) · $($_.Status) · IP interface $($ipIf -contains $_.Name)" }
 
 Set-NetFirewallProfile -All -Enabled True
+function Selftest([string[]]$T) { & $ks Selftest -To $T *> $null; $LASTEXITCODE }
+$first = "$(@($tcpSites)[0]):443"
 try {
+  Check 'selftest refuses while the switch is off (an attempt would show your address)' ok { (Selftest $first) -eq 2 }
+  Check '  … made to run anyway, it sees the way out around the TUN is open' ok {
+    $env:AIRTIGHT_SELFTEST_FORCE = '1'; try { (Selftest $first) -eq 1 } finally { Remove-Item Env:AIRTIGHT_SELFTEST_FORCE } }
   Start-Core
   Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns
   Start-Sleep 1
@@ -279,6 +284,8 @@ try {
   Check 'DoT to 8.8.8.8:853 blocked' blocked { P tcp 8.8.8.8 853 }
   if ($dotOk) { Check 'DoT is blocked even to a node' blocked { P tcp $node 853 } }
   Check 'the node is reachable' ok { P tcp $node 443 }
+  Check 'selftest: nothing gets out around the TUN' ok { (Selftest @(@($tcpSites) | ForEach-Object { "${_}:443" })) -eq 0 }
+  Check '  … and it leaves a proxy node alone (let out on purpose)' ok { (Selftest "${node}:443") -eq 2 }
 
   Write-Host '2. The core (SYSTEM) keeps working through the switch'
   Check 'core reaches a DIRECT site' ok { ViaCore 'https://1.1.1.1/' }

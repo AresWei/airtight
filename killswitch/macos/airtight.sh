@@ -10,6 +10,7 @@
 # Usage:
 #   sudo ./airtight.sh detect                  find the running core, its config and utun
 #   sudo ./airtight.sh doctor                  check this Mac for system-level leak paths
+#   sudo ./airtight.sh selftest [--to IP:PORT] with the switch on, try to leave around the TUN and count what gets out
 #   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
 #   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
 #        [--any-tun] [--tun NAME|CIDR] [--allow-vpn HOST] [--trusted-lan]
@@ -107,6 +108,7 @@ Airtight kill switch · macOS（pf）
 用法：
   sudo ./airtight.sh detect                  识别运行中的客户端/内核、配置文件、utun
   sudo ./airtight.sh doctor                  检查本机的系统级泄漏隐患
+  sudo ./airtight.sh selftest [--to IP:端口]  开启后绕开 TUN 实际试着往外连，数一数漏出去几次（不改任何东西）
   sudo ./airtight.sh up --config auto        自动从运行中的内核读取配置（推荐）
   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
         选项：--any-tun          接受任意 utun（默认只放行配置里内核自己的 TUN，按它的地址识别）
@@ -150,6 +152,7 @@ also cover Internet Sharing and VM NAT. Rules load as anchor com.apple/250.Airti
 Usage:
   sudo ./airtight.sh detect                  find the running core, its config and utun
   sudo ./airtight.sh doctor                  check this Mac for system-level leak paths
+  sudo ./airtight.sh selftest [--to IP:PORT] with the switch on, try to leave around the TUN and count what gets out
   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
   sudo ./airtight.sh up --config FILE [--nodes nodes.txt] [--no-lan] [--allow-lan-dns] [--no-core-direct]
         options: --any-tun          accept any utun (default: only the core's own TUN, told by its address in the config)
@@ -1021,6 +1024,58 @@ cmd_doctor() {
   echo "== $(L "Result: $ok OK, $warn to look at" "结果：$ok 项正常，$warn 项需要注意")"
 }
 
+# selftest [--to IP:PORT ...]: with the kill switch on, leave the way a leaking app would (a TCP connection as a normal
+# user, bound to the network card, around the TUN) and count what gets out. Changes nothing. Refuses while the switch
+# is off, when an attempt would show your real address (AIRTIGHT_SELFTEST_FORCE=1 lets the drills check that the
+# attempt itself works). Exit 0: every attempt blocked; 1: something got out; 2: nothing could be tested.
+SELFTEST_TO="1.1.1.1:80 1.0.0.1:80"
+cmd_selftest() {
+  local to=""
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      --to) [[ ${2:-} =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]] || die "$(L "--to needs IPv4:PORT" "--to 需要 IPv4:端口")"
+            to="$to $2"; shift 2 ;;
+      *) die "$(L "Unknown option: $1" "未知选项：$1")" ;;
+    esac
+  done
+  [[ -n $to ]] || to=$SELFTEST_TO
+  if [[ ! -e $STATE_DIR/active && ${AIRTIGHT_SELFTEST_FORCE:-} != 1 ]]; then
+    info "$(L "The kill switch is off: nothing to test (an attempt now would show your real address). Turn it on first" "kill switch 未开启：没有可测的（现在去试会暴露你的真实地址）。请先开启")"
+    exit 2
+  fi
+  # the card the default route leaves by; when a VPN has taken the default route, the physical card's own
+  local gw="" dev=""
+  read -r gw dev < <(route -n get default 2>/dev/null | awk '/^ *gateway:/ { g = $2 } /^ *interface:/ { d = $2 } END { print g, d }') || true
+  if [[ -z $dev || $dev == utun* || $dev == ipsec* || $dev == ppp* ]]; then
+    dev=""
+    read -r gw dev < <(netstat -rn -f inet 2>/dev/null | awk '$1 == "default" {
+        n = ""; for (i = NF; i > 2; i--) if ($i ~ /^[a-z]+[0-9]+$/) { n = $i; break }
+        if (n != "" && n !~ /^(utun|ipsec|ppp|lo)/) { print $2, n; exit } }') || true
+  fi
+  [[ -n $dev ]] || { info "$(L "No IPv4 default route on a network card: nothing to test" "网卡上没有 IPv4 默认路由：没有可测的")"; exit 2; }
+  # what pf lets out on purpose: the anchor's rules and every address in its tables
+  local allowed tb
+  allowed=$(pfctl -a "$ANCHOR" -sr 2>/dev/null || true)
+  for tb in $TABLES; do allowed="$allowed
+$(pfctl -a "$ANCHOR" -t "$tb" -T show 2>/dev/null || true)"; done
+  echo "== $(L "Leak self-test: TCP as a normal user, straight out of ${dev}, around the TUN" "防泄漏实测：以普通用户身份，TCP 绕开 TUN，直接从 ${dev} 出去")"
+  local t out=0 shut=0
+  for t in $to; do
+    if grep -qwF "${t%:*}" <<<"$allowed"; then
+      echo "  [SKIP] $t $(L "is let out on purpose (a proxy node or bootstrap DNS); give another with --to" "是有意放行的地址（代理节点或引导 DNS），请用 --to 换一个")"; continue
+    fi
+    if sudo -n -u nobody /usr/bin/nc -z -G 3 -w 4 -b "$dev" "${t%:*}" "${t##*:}" >/dev/null 2>&1; then
+      echo "  [LEAK] $t $(L "answered: this way out is open" "有回应：这条路是通的")"; out=$((out+1))
+    else
+      echo "  [OK]   $t $(L "blocked" "已拦截")"; shut=$((shut+1))
+    fi
+  done
+  echo "== $(L "Result: $shut blocked, $out got out" "结果：${shut} 次被拦截，${out} 次出去了")"
+  [[ $out -eq 0 && $shut -gt 0 ]] && return 0
+  [[ $out -gt 0 ]] && exit 1
+  exit 2
+}
+
 cmd_install() {
   need_root
   [[ -r $NODES_CACHE ]] || die "$(L "Run up once first" "请先执行一次 up")"
@@ -1394,6 +1449,7 @@ case ${1:-} in
   status)    cmd_status ;;
   detect)    cmd_detect ;;
   doctor)    cmd_doctor ;;
+  selftest)  shift; cmd_selftest "$@" ;;
   install)   cmd_install ;;
   uninstall) cmd_uninstall ;;
   guard)     shift; cmd_guard "$@" ;;

@@ -238,6 +238,11 @@ if [[ -e $STATE/policy || -L $STATE/policy ]]; then
 else POL_STATE=none; fi
 sudo rm -f "$STATE/policy"
 
+selftest() { sudo AIRTIGHT_LANG=en bash "$KS" selftest "$@"; }
+exit_is() { local want=$1; shift; "$@" >/dev/null 2>&1; [[ $? -eq $want ]]; }
+check "selftest refuses while the switch is off (an attempt would show your address)" ok exit_is 2 selftest --to "$FIRST:443"
+check "  … made to run anyway, it sees the way out around the TUN is open" ok exit_is 1 sudo AIRTIGHT_SELFTEST_FORCE=1 AIRTIGHT_LANG=en bash "$KS" selftest --to "$FIRST:443"
+
 start_core
 ks up --nodes "$W/nodes.txt" --allow-lan-dns
 sleep 1
@@ -248,6 +253,9 @@ for s in $DNS_SITES; do check "UDP DNS to $s blocked" blocked p dns "$s"; done
 [[ $STUN_OK == yes ]] && check "STUN (WebRTC) blocked" blocked p stun "$STUN_HOST" 19302
 check "DoT to 8.8.8.8:853 blocked" blocked p tcp 8.8.8.8 853
 check "the node is reachable" ok p tcp $NODE 443
+st_to=(); for s in $TCP_SITES; do st_to+=(--to "$s:443"); done
+check "selftest: nothing gets out around the TUN" ok exit_is 0 selftest "${st_to[@]}"
+check "  … and it leaves a proxy node alone (let out on purpose)" ok exit_is 2 selftest --to "$NODE:443"
 
 echo "2. The core (root) keeps working through the switch, and loopback stays open"
 check "an app reaches the local proxy port" ok p tcp 127.0.0.1 7890

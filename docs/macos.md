@@ -38,6 +38,8 @@ Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never 
 <p align="center"><img src="images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
 
+**Test it on your own machine.** With the switch on, `sudo ./killswitch/macos/airtight.sh selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `--to IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
+
 ## What the kill switch lets out
 
 <p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>

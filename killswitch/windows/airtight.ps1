@@ -17,6 +17,7 @@
   # Run in an administrator PowerShell
   .\airtight.ps1 Detect                      # find the running core, its config and the TUN
   .\airtight.ps1 Doctor                      # check this PC for system-level leak paths
+  .\airtight.ps1 Selftest [-To IP:PORT,...]  # with the switch on, try to leave around the TUN and count what gets out
   .\airtight.ps1 Up -Config auto             # read the config from the running core (recommended)
   .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns] [-NoCoreDirect]
   .\airtight.ps1 Up -Config auto -AllowVpn vpn.example.com[,203.0.113.7]
@@ -46,6 +47,7 @@
 .NOTES
   中文说明（以管理员身份运行 PowerShell）：
   Detect / Doctor                 识别运行中的内核、配置与 TUN / 检查系统级泄漏途径
+  Selftest [-To IP:端口,...]      开启后绕开 TUN 实际试着往外连，数一数漏出去几次（不改任何东西）
   Up -Config auto                 启用（推荐从运行中的内核读取配置）；Refresh 按上次参数重建；Status 查看；Down 关闭
   Up ... -AllowVpn 主机[,主机]     同时放行另一个 VPN 的服务器（主机名或 IPv4，网段 /16 到 /32）；Up 与 Refresh 时解析，
                                   落地节点不会因此放行
@@ -71,7 +73,7 @@ param(
   [Parameter(Position = 0)]
   [ValidateSet('Up', 'Refresh', 'Down', 'Status', 'Detect', 'Doctor', 'Nodes', 'Pause',
                'Guard', 'InstallGuard', 'UninstallGuard', 'InstallHelper', 'UninstallHelper',
-               'Trust', 'Untrust', 'Networks', 'Policy')]
+               'Trust', 'Untrust', 'Networks', 'Policy', 'Selftest')]
   [string]$Action = 'Status',
   [string[]]$Config = @(),
   [string]$NodesFile,
@@ -90,6 +92,7 @@ param(
   [string[]]$Value = @(),
   [switch]$Reset,
   [switch]$Apply,
+  [string[]]$To = @(),
   [string[]]$Bootstrap = @('223.5.5.5', '223.6.6.6', '1.12.12.12', '120.53.53.53', '119.29.29.29')
 )
 
@@ -983,6 +986,75 @@ function Invoke-Detect {
   Write-Host '  .\airtight.ps1 Up -Config auto'
 }
 
+# Selftest: with the kill switch on, leave the way a leaking app would (a TCP connection from this process, which is
+# not SYSTEM, sent by the network card with IP_UNICAST_IF, around the TUN) and count what gets out. Changes nothing.
+# Refuses while the switch is off, when an attempt would show your real address (AIRTIGHT_SELFTEST_FORCE=1 lets the
+# drills check that the attempt itself works). Exit 0: every attempt blocked; 1: something got out; 2: nothing tested.
+function Test-CardTcp([int]$IfIndex, [string]$Ip, [int]$Port) {
+  $s = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::InterNetwork,
+    [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Tcp)
+  try {
+    # IP_UNICAST_IF (31): send by this card whatever the routes say; the index in network byte order
+    $s.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::IP, [System.Net.Sockets.SocketOptionName]31,
+      [System.Net.IPAddress]::HostToNetworkOrder([int]$IfIndex))
+    $ar = $s.BeginConnect([System.Net.IPAddress]::Parse($Ip), $Port, $null, $null)
+    if (-not $ar.AsyncWaitHandle.WaitOne(3000)) { return $false }
+    $s.EndConnect($ar)
+    return $s.Connected
+  } catch { return $false } finally { $s.Close() }
+}
+
+function Invoke-Selftest {
+  $targets = @(if ($To.Count) { $To } else { '1.1.1.1:80', '1.0.0.1:80' })
+  foreach ($t in $targets) {
+    if ($t -notmatch '^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$') { throw (L "-To needs IPv4:PORT: $t" "-To 需要 IPv4:端口：$t") }
+  }
+  if (-not (Test-Path -LiteralPath $ActiveFile) -and $env:AIRTIGHT_SELFTEST_FORCE -ne '1') {
+    Write-Host (L 'airtight: the kill switch is off: nothing to test (an attempt now would show your real address). Turn it on first' 'airtight: kill switch 未开启：没有可测的（现在去试会暴露你的真实地址）。请先开启')
+    exit 2
+  }
+  # the physical card with the lowest-metric IPv4 default route
+  $phys = @{}
+  foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -notmatch "$TunRe|TAP|WireGuard" })) {
+    $phys[[int]$a.ifIndex] = $a.Name
+  }
+  $best = $null; [int64]$bestMetric = [int64]::MaxValue
+  foreach ($r in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+    if (-not $phys.ContainsKey([int]$r.InterfaceIndex)) { continue }
+    [int64]$m = $r.RouteMetric
+    $ipIf = Get-NetIPInterface -InterfaceIndex ([int]$r.InterfaceIndex) -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ipIf) { $m += [int64]$ipIf.InterfaceMetric }
+    if ($m -lt $bestMetric) { $best = $r; $bestMetric = $m }
+  }
+  if (-not $best) { Write-Host (L 'airtight: no IPv4 default route on a network card: nothing to test' 'airtight: 网卡上没有 IPv4 默认路由：没有可测的'); exit 2 }
+  $idx = [int]$best.InterfaceIndex; $card = $phys[$idx]
+  # an address no Block rule covers is let out on purpose (a proxy node, bootstrap DNS)
+  $blocked = @(Get-NetFirewallRule -Group $Group -Action Block -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter |
+      ForEach-Object { @($_.RemoteAddress) })
+  Write-Host ('== ' + (L "Leak self-test: TCP straight out of $card, around the TUN" "防泄漏实测：TCP 绕开 TUN，直接从 $card 出去"))
+  $out = 0; $shut = 0
+  foreach ($t in $targets) {
+    $ip, $port = $t -split ':'
+    $n = ConvertTo-UInt32 $ip
+    $covered = $false
+    foreach ($ra in $blocked) {
+      $ra = [string]$ra
+      if ($ra -eq 'Any') { $covered = $true }
+      elseif ($ra -match '^([\d.]+)-([\d.]+)$') { if ($n -ge (ConvertTo-UInt32 $Matches[1]) -and $n -le (ConvertTo-UInt32 $Matches[2])) { $covered = $true } }
+      elseif ($ra -match '^[\d.]+(/\d+)?$') { $g = Get-Range $ra; if ($n -ge $g[0] -and $n -le $g[1]) { $covered = $true } }
+      if ($covered) { break }
+    }
+    if ($blocked.Count -and -not $covered) {
+      Write-Host "  [SKIP] $t $(L 'is let out on purpose (a proxy node or bootstrap DNS); give another with -To' '是有意放行的地址（代理节点或引导 DNS），请用 -To 换一个')"; continue
+    }
+    if (Test-CardTcp $idx $ip ([int]$port)) { Write-Host "  [LEAK] $t $(L 'answered: this way out is open' '有回应：这条路是通的')"; $out++ }
+    else { Write-Host "  [OK]   $t $(L 'blocked' '已拦截')"; $shut++ }
+  }
+  Write-Host ('== ' + (L "Result: $shut blocked, $out got out" "结果：$shut 次被拦截，$out 次出去了"))
+  if ($out -gt 0) { exit 1 }
+  if ($shut -eq 0) { exit 2 }
+}
+
 function Invoke-Doctor {
   $script:ok = 0; $script:warn = 0
   function Pass($m) { Write-Host "  [OK]   $m"; $script:ok++ }
@@ -1466,6 +1538,7 @@ switch ($Action) {
   }
   'Detect'  { Invoke-Detect }
   'Doctor'  { Invoke-Doctor }
+  'Selftest' { Invoke-Selftest }
   'Nodes'   { Get-FirstHopNodes }
   'Pause'   { Invoke-Pause }
   'Guard'   {

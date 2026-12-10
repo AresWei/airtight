@@ -172,6 +172,10 @@ check "only the landing can reach the landing-only site" blocked c_get http://11
 check "a lookup goes to your ISP's DNS" ok c_resolve leak.airtight-e2e.com
 check "  … and the ISP's DNS sees it from your address" ok from_client dns
 check "STUN (what WebRTC uses) sees your own address" ok stun_is 11.0.0.20 "$CLIENT_IP"
+selftest() { in_c bash killswitch/linux/airtight.sh selftest "$@"; }
+exit_is() { local want=$1; shift; "$@" >/dev/null 2>&1; [[ $? -eq $want ]]; }
+check "selftest refuses while the switch is off (an attempt would show your address)" ok exit_is 2 selftest --to 11.0.0.20:80
+check "  … made to run anyway, it sees the way out around the TUN is open" ok exit_is 1 env AIRTIGHT_SELFTEST_FORCE=1 ip netns exec at-client bash killswitch/linux/airtight.sh selftest --to 11.0.0.20:80
 start_core
 kill_core
 check "with no kill switch, killing the core sends traffic out from your address" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
@@ -187,6 +191,8 @@ check "a socket bound to the network card is blocked" blocked c_get http://11.0.
 check "a core-marked socket on the card may go direct" ok c_conn 11.0.0.20 80 at-c0 6666
 check "a core-marked socket may not reach the landing directly" blocked c_conn 11.0.0.30 1080 at-c0 6666
 check "an app may not reach the landing directly" blocked c_conn 11.0.0.30 1080 at-c0
+check "selftest: nothing gets out around the TUN" ok exit_is 0 selftest --to 11.0.0.20:80 --to 11.0.0.40:80
+check "  … and it leaves a proxy node alone (let out on purpose)" ok exit_is 2 selftest --to 11.0.0.10:1080
 clear_log
 check "sites open by name (the name is resolved at the far end)" ok peer_is http://site.airtight-e2e.com/ "not:$CLIENT_IP"
 check "a lookup with the system resolver is answered by the core" ok c_resolve lookup.airtight-e2e.com
