@@ -652,6 +652,7 @@ ks up --nodes "$W/nodes.txt" --allow-lan-dns
 check "a policy that anyone may write is ignored: no trusted-LAN rule sets after up" ok \
   gone "$STATE/rules-lan.pf" "$STATE/rules-nolan.pf" "$STATE/variants.sha256" "$STATE/profile"
 check "  … and up says it ignored it" ok grep -qF "Ignoring $STATE/policy" "$W/ks.log"
+grep -qF "Ignoring $STATE/policy" "$W/ks.log" || { echo "--- what up printed:"; sed 's/^/    /' "$W/ks.log"; ls -le "$STATE/policy" 2>&1 | sed 's/^/    /'; }
 sudo chmod 644 "$STATE/policy"
 ks policy reset
 check "policy reset removes it" ok test ! -e "$STATE/policy"
