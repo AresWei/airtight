@@ -54,7 +54,13 @@ async function open(browser, scene, lang, width) {
     const answer = (cmd, args) => {
       window.__calls.push([cmd, args || {}]);
       if (cmd === "ks_status") return status;
-      if (cmd === "ks_policy" || cmd === "ks_run") return { ok: true, cancelled: false, helper: false, output: "" };
+      if (cmd === "ks_policy") {
+        // like the script: an empty value or "off" removes the key; the page reads the state back
+        status.policy = { ...(status.policy || {}) };
+        if (!args.value || args.value === "off") delete status.policy[args.key]; else status.policy[args.key] = args.value;
+        return { ok: true, cancelled: false, helper: false, output: "" };
+      }
+      if (cmd === "ks_run") return { ok: true, cancelled: false, helper: false, output: "" };
       if (cmd === "check_update") return null;
       return null;
     };
@@ -89,6 +95,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   for (const lang of ["en", "zh"]) {
     for (const width of [380, 1000]) {
       const tag = `${name}-${lang}-${width}`;
+      try {
 
       // Windows, off
       let { ctx, page, errors } = await open(browser, "windows_off", lang, width);
@@ -103,6 +110,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
         JSON.stringify({ key: "trusted-lan", value: "on", lang }));
       await page.waitForFunction(() => !document.querySelector("#pol-lan").disabled);
       check(`[${tag}]   … and says it saved`, (await page.textContent("#pol-busy")).length > 0 && await visible(page, "#pol-busy"));
+      check(`[${tag}]   … and, read back, the box stays ticked and the network box opens`, (await page.isChecked("#pol-lan")) && await visible(page, "#net-box"));
       await page.fill("#pol-vpn", "  vpn.example.com  ");
       await page.press("#pol-vpn", "Enter");
       await page.waitForFunction(() => window.__calls.filter((c) => c[0] === "ks_policy").length >= 2);
@@ -132,6 +140,8 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       await page.waitForFunction(() => !document.querySelector("#pol-anytun").disabled);
       await page.uncheck("#pol-anytun");
       await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_policy"));
+      await page.waitForFunction(() => !document.querySelector("#pol-anytun").disabled);
+      check(`[${tag}]   … and, read back, it stays unticked`, !(await page.isChecked("#pol-anytun")));
       check(`[${tag}] unticking any TUN sends any-tun off`, (await calls(page, "ks_policy"))[0].key === "any-tun" && (await calls(page, "ks_policy"))[0].value === "off");
       check(`[${tag}] Linux on: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
@@ -148,6 +158,10 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] no policy keys: the card is hidden`, !(await visible(page, "#pol-card")));
       check(`[${tag}] no policy keys: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
+      } catch (e) {
+        // a step that could not run counts as a failure; carry on with the next width or language
+        check(`[${tag}] every step ran`, false, String(e).split("\n")[0]);
+      }
     }
   }
   await browser.close();
