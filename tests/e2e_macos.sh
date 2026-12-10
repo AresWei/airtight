@@ -17,6 +17,10 @@
 #      LaunchDaemon puts the same rules back within 30 s, no looser, and does nothing after down.
 #   8. Helper: one standard user may run exactly the allowed commands as root without a password;
 #      another user, other arguments and other commands are refused.
+#   9. Only the core's own TUN is let out on utun (pinned by its address, from the config), another VPN's
+#      server is let through with --allow-vpn (landings stay blocked), and with --trusted-lan the LAN is open
+#      only on a network marked trusted. A network change is made by editing the trusted list (a fake MAC
+#      for this gateway), never by touching the runner's gateway, ARP table, routes or interfaces.
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
@@ -55,6 +59,7 @@ GUARD_PLIST=/Library/LaunchDaemons/dev.airtight.guard.plist
 COPY="$STATE/bin/airtight.sh"
 SUDOERS=/etc/sudoers.d/airtight
 GUARD_ON=no; HELPER_ON=no; U1=""; U2=""
+TN_STATE=""                  # the trusted-network list before section 10: "" untouched, none, or saved
 
 cp "$MIHOMO" "$W/mihomo"; chmod 755 "$W/mihomo"
 cat > "$W/config.yaml" <<'YAML'
@@ -115,7 +120,7 @@ quiet() { "$@" >/dev/null 2>&1; }
 # The anchor's rules and table contents, as one hash: equal means not one address more or less
 anchor_fp() {
   { sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null
-    for t in airtight_nodes airtight_boot airtight_lan airtight_land; do
+    for t in airtight_nodes airtight_boot airtight_lan airtight_land airtight_vpn; do
       echo "<$t>"; sudo pfctl -a com.apple/250.Airtight -t "$t" -T show 2>/dev/null | sed 's/^ *//' | sort
     done; } | shasum -a 256 | cut -d' ' -f1
 }
@@ -170,7 +175,16 @@ allowed() {
   limit 60 sudo env COLUMNS=4096 sudo -l -U "$1" 2>/dev/null | sed 's/\\ / /g' | tr '\n\t' '  ' | tr -s ' ' |
     awk -v p="$COPY" '{ n = split($0, a, p); for (i = 2; i <= n; i++) { s = a[i]; sub(/,.*/, "", s); sub(/ +$/, "", s); print p s } }' | sort
 }
+# Put the trusted-network list back as it was before section 10 (a developer's Mac may have one)
+restore_trust() {
+  case $TN_STATE in
+    none) sudo rm -f "$STATE/trusted-networks" ;;
+    saved) sudo cp "$W/trusted-networks.saved" "$STATE/trusted-networks"; sudo chmod 644 "$STATE/trusted-networks" ;;
+  esac
+  TN_STATE=""
+}
 cleanup() {
+  restore_trust
   if [[ $GUARD_ON == yes ]]; then
     sudo AIRTIGHT_LANG=en bash "$KS" guard-uninstall >/dev/null 2>&1
     sudo launchctl bootout system/dev.airtight.guard >/dev/null 2>&1; sudo rm -f "$GUARD_PLIST"
@@ -406,7 +420,188 @@ else
   U1=""; U2=""
 fi
 
-echo "10. Down leaves the network as it was"
+echo "10. Only the core's own TUN; another VPN alongside; the LAN only on trusted networks"
+pf_rules() { sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null; }
+has_rule() { pf_rules | grep -qF -- "$1"; }
+gone() { local f; for f in "$@"; do [[ ! -e $f ]] || return 1; done; }
+# Configs that up reads (the core itself runs without TUN, so no utun is made and no route changes)
+cat > "$W/tun.yaml" <<YAML
+proxies:
+  - name: drill-node
+    type: socks5
+    server: $NODE
+    port: 443
+tun:
+  enable: true
+  stack: system
+YAML
+cat > "$W/tun6.yaml" <<'YAML'
+ipv6: true
+tun:
+  enable: true
+  device: utun9
+  inet4-address:
+    - 198.19.0.1/30
+  inet6-address: [fdfe:dcba:9877::1/126]
+YAML
+ks up --config "$W/tun.yaml" --nodes "$W/nodes.txt" --allow-lan-dns
+check "a config with TUN on: utun is let out only from the core's TUN address (198.18.0.0/30)" ok \
+  has_rule "pass out quick on utun inet from 198.18.0.0/30 to any"
+check "  … not every utun" ok not has_rule "pass out quick on utun all"
+check "  … no IPv6 TUN address (the config leaves ipv6 off)" ok not has_rule "inet6 from"
+check "  … the choice is saved for boot and guard" ok grep -qxF "net 198.18.0.0/30" "$STATE/tun.allowed"
+check "  … the node is reachable" ok p tcp $NODE 443
+check "  … TCP to $FIRST is still blocked" blocked p tcp "$FIRST" 443
+ks boot
+check "boot rebuilds the pinned rule from the saved choice (no config read)" ok \
+  has_rule "pass out quick on utun inet from 198.18.0.0/30 to any"
+ks up --config "$W/tun6.yaml" --nodes "$W/nodes.txt" --allow-lan-dns
+check "the config's own TUN address: utun from 198.19.0.0/30" ok has_rule "pass out quick on utun inet from 198.19.0.0/30 to any"
+check "  … with ipv6 on, from fdfe:dcba:9877::/126 too" ok has_rule "pass out quick on utun inet6 from fdfe:dcba:9877::/126 to any"
+check "  … and the card the config names (utun9)" ok has_rule "pass out quick on utun9 all"
+check "  … still not every utun" ok not has_rule "pass out quick on utun all"
+ks up --config "$W/tun.yaml" --nodes "$W/nodes.txt" --allow-lan-dns --any-tun
+check "--any-tun lets every utun out again (the old rule)" ok has_rule "pass out quick on utun all"
+check "  … and pins nothing" ok not has_rule "inet from 198.18.0.0/30"
+ks up --config "$W/tun.yaml" --nodes "$W/nodes.txt" --allow-lan-dns --tun utun7 --tun 10.66.0.9/24
+check "--tun NAME lets that card out too" ok has_rule "pass out quick on utun7 all"
+check "--tun CIDR lets utun traffic from that network out (as its network, 10.66.0.0/24)" ok \
+  has_rule "pass out quick on utun inet from 10.66.0.0/24 to any"
+check "  … next to the core's own TUN" ok has_rule "pass out quick on utun inet from 198.18.0.0/30 to any"
+check "  … TCP to $FIRST is still blocked" blocked p tcp "$FIRST" 443
+check "--tun refuses a value that is neither a card name nor a CIDR" ok not quiet bash "$KS" render --tun 'utun7;pass'
+check "  … and an address out of range" ok not quiet bash "$KS" render --tun 300.1.1.1/24
+echo "    (TUN pinning is checked on the loaded rules: the drill makes no second utun to send through)"
+
+# Another VPN: its server is the first ordinary site, which is blocked without --allow-vpn
+OTHER=""; for s in $TCP_SITES; do [[ $s == "$FIRST" ]] || OTHER=$s; done
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+check "without --allow-vpn, TCP to $FIRST is blocked" blocked p tcp "$FIRST" 443
+ks up --nodes "$W/nodes.txt" --allow-lan-dns --allow-vpn "$FIRST"
+check "--allow-vpn $FIRST: another VPN reaches its server" ok p tcp "$FIRST" 443
+check "  … the address is saved for boot and guard" ok grep -qxF "$FIRST" "$STATE/vpn.resolved"
+[[ -n $OTHER ]] && check "  … TCP to $OTHER is still blocked" blocked p tcp "$OTHER" 443
+for s in $DNS_SITES; do [[ $s == "$FIRST" ]] || check "  … UDP DNS to $s is still blocked" blocked p dns "$s"; done
+ks boot
+check "boot keeps the other VPN's server from the saved list" ok p tcp "$FIRST" 443
+ks guard
+check "  … and guard finds those rules intact" ok guard_says '"detail":"intact"'
+cat > "$W/land.yaml" <<YAML
+proxies:
+  - name: drill-front
+    type: socks5
+    server: $NODE
+    port: 443
+  - name: drill-landing
+    type: socks5
+    server: $FIRST
+    port: 443
+    dialer-proxy: drill-front
+YAML
+ks up --config "$W/land.yaml" --nodes "$W/nodes.txt" --allow-lan-dns --allow-vpn "$FIRST"
+check "a landing stays blocked even when --allow-vpn names it" blocked p tcp "$FIRST" 443
+check "  … the node is still reachable" ok p tcp $NODE 443
+
+# Trusted networks. The LAN probe is one UDP datagram from this user: pf's block makes sendto fail at once
+# (no route to host), while a datagram the rules let out is sent whether or not anything answers.
+lan_send() {
+  python3 -I -c '
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+try:
+    for _ in range(3):
+        s.sendto(b"airtight drill", (sys.argv[1], int(sys.argv[2])))
+except OSError:
+    sys.exit(1)
+' "$1" "$2" >/dev/null 2>&1
+}
+LAN_T=""
+lan_ok() { [[ -n $LAN_T ]] && lan_send "${LAN_T%:*}" "${LAN_T##*:}"; }
+# pfctl -sr prints the rule with its source: "pass out quick from any to <airtight_lan> flags S/SA keep state"
+lan_rule() { pf_rules | grep -qE '^pass out quick (from any )?to <airtight_lan>'; }
+# lan_is open|closed DESCRIPTION: on the loaded rules, and by a datagram when this runner has a LAN probe
+lan_is() {
+  if [[ $1 == open ]]; then check "$2 (rules)" ok lan_rule; else check "$2 (rules)" ok not lan_rule; fi
+  [[ -n $LAN_T ]] || return 0
+  if [[ $1 == open ]]; then check "$2 (a datagram to $LAN_T)" ok lan_ok; else check "$2 (a datagram to $LAN_T)" blocked lan_ok; fi
+}
+# The gateway's MAC address as the drill reads it, two digits a byte (arp drops leading zeros)
+gw_mac() {
+  local m x out=""; local -a o=()
+  m=$(arp -n "$GW" 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "at") { print tolower($(i + 1)); exit } }')
+  IFS=: read -r -a o <<< "$m"
+  [[ ${#o[@]} -eq 6 ]] || return 0
+  for x in "${o[@]}"; do out="$out${out:+:}$(printf '%02x' "0x$x")"; done
+  echo "$out"
+}
+# Pick a LAN destination that shows the LAN rule here: sent with the LAN open, refused with --no-lan
+cands="224.0.0.251:5353"
+if [[ $GW =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.) ]] && ! grep -qxF "$GW" "$W/nodes.txt"; then cands="$cands $GW:9"; fi
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+open_ok=""; for c in $cands; do lan_send "${c%:*}" "${c##*:}" && open_ok="$open_ok $c"; done
+ks up --nodes "$W/nodes.txt" --allow-lan-dns --no-lan
+for c in $open_ok; do if ! lan_send "${c%:*}" "${c##*:}"; then LAN_T=$c; break; fi; done
+if [[ -n $LAN_T ]]; then echo "    LAN probe: a UDP datagram to $LAN_T"
+else echo "  SKIP  no LAN destination here shows pf's LAN rule by a send (tried:$cands); the trusted-LAN steps are checked on the loaded rules only"; fi
+NETMAC=$(sudo AIRTIGHT_LANG=en bash "$KS" networks 2>/dev/null | sed -n 's/^airtight: This network: \([0-9a-f:]\{17\}\).*/\1/p')
+if [[ -e $STATE/trusted-networks ]]; then sudo cp "$STATE/trusted-networks" "$W/trusted-networks.saved"; TN_STATE=saved; else TN_STATE=none; fi
+sudo rm -f "$STATE/trusted-networks"   # start from an empty list
+ks up --nodes "$W/nodes.txt" --allow-lan-dns --trusted-lan
+check "--trusted-lan saves both rule sets, root-only" ok \
+  test "$(stat -f '%Su %Lp' "$STATE/rules-lan.pf") $(stat -f '%Su %Lp' "$STATE/rules-nolan.pf")" = "root 600 root 600"
+check "  … one opens the LAN, the other does not" ok bash -c \
+  "sudo grep -q '^pass out quick to <airtight_lan>' '$STATE/rules-lan.pf' && ! sudo grep -q '^pass out quick to <airtight_lan>' '$STATE/rules-nolan.pf'"
+check "  … each with its checksum" ok test "$(sudo shasum -a 256 < "$STATE/rules-lan.pf" | cut -d' ' -f1) $(sudo shasum -a 256 < "$STATE/rules-nolan.pf" | cut -d' ' -f1)" = \
+  "$(awk '$1 == "lan" { a = $2 } $1 == "nolan" { b = $2 } END { print a, b }' "$STATE/variants.sha256")"
+check "  … and the profile says nolan" ok grep -qx nolan "$STATE/profile"
+lan_is closed "--trusted-lan: on a network nobody marked, the LAN is closed"
+check "  … the internet is still blocked" blocked p tcp "$FIRST" 443
+if [[ -z $NETMAC ]]; then
+  echo "  SKIP  this runner's network cannot be told (no default gateway with a MAC address): trust, the network change and untrust are not run"
+else
+  check "the network is told by the default gateway's MAC address ($NETMAC)" ok test "$NETMAC" = "$(gw_mac)"
+  ks trust drill
+  lan_is open "trust opens the LAN at once"
+  check "  … the internet still only through the proxy" blocked p tcp "$FIRST" 443
+  check "  … the list names this network" ok grep -qxF "$NETMAC drill" "$STATE/trusted-networks"
+  ks guard
+  check "  … guard finds the rules intact" ok guard_says '"detail":"intact"'
+  # "Another network": the list now trusts only another gateway. The runner's network itself is left alone.
+  echo "02:00:00:00:00:99 drill" | sudo tee "$STATE/trusted-networks" >/dev/null
+  ks guard
+  lan_is closed "on another network, guard closes the LAN"
+  check "  … and says why" ok guard_says '"ok":true' '"action":"switched"' 'network changed: LAN off'
+  ks guard
+  check "  … the next pass finds the switched rules intact (fingerprint saved)" ok guard_says '"detail":"intact"'
+  echo "$NETMAC drill" | sudo tee "$STATE/trusted-networks" >/dev/null
+  ks guard
+  lan_is open "back on the trusted network, guard opens it again"
+  check "  … and says why" ok guard_says '"action":"switched"' 'network changed: LAN on (trusted network)'
+  sudo pfctl -a com.apple/250.Airtight -F rules >/dev/null 2>&1
+  ks guard
+  lan_is open "flushed rules come back as the trusted network's rules"
+  check "  … still blocking the internet" blocked p tcp "$FIRST" 443
+  ks untrust
+  lan_is closed "untrust closes the LAN at once"
+  echo 'pass out quick all' | sudo tee -a "$STATE/rules-lan.pf" >/dev/null
+  ks trust drill
+  lan_is closed "a tampered LAN rule set is never loaded"
+  check "  … and the internet stays blocked" blocked p tcp "$FIRST" 443
+  sudo AIRTIGHT_LANG=en bash "$KS" guard >/dev/null 2>&1
+  check "guard will not load it either, and says so" ok guard_says '"ok":false' 'could not be loaded'
+  lan_is closed "  … the LAN stays closed"
+  check "  … and the internet stays blocked" blocked p tcp "$FIRST" 443
+  ks untrust --all
+fi
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+check "plain up again: the trusted-LAN rule sets are gone" ok \
+  gone "$STATE/rules-lan.pf" "$STATE/rules-nolan.pf" "$STATE/variants.sha256" "$STATE/profile"
+lan_is open "  … and the LAN is open as before"
+restore_trust
+[[ -e $GUARD_PLIST ]] || sudo rm -f "$STATE/guard.json"   # written by the guard passes above
+
+echo "11. Down leaves the network as it was"
 ks down
 check "no Airtight rules left" ok test -z "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
 check "TCP to $FIRST works again" ok p tcp "$FIRST" 443

@@ -94,6 +94,19 @@ Messages are in English. For Chinese, use a `zh_*` locale or run `sudo AIRTIGHT_
 | Status and drop counters | `sudo ./airtight.sh status` |
 | See blocked connections | `journalctl -k \| grep airtight-` |
 
+## Only your core's TUN, other VPNs, trusted networks
+
+**Only the core's own TUN is let out.** When your config turns TUN on, `up` reads it and lets out only that one TUN (by its name), so another VPN or a stray TUN card can't carry traffic around your proxy. If the config has no `tun:` section, any TUN name is accepted, as before, and `up` says so. `--tun NAME` adds a card, `--any-tun` goes back to the old behaviour.
+
+**Another VPN alongside.** `--allow-vpn HOST` (repeat for more) lets that VPN reach its server; add `--tun NAME` for its own card. Everything else stays blocked, and a landing node stays blocked even if you name it.
+
+**The LAN only at home.** With `--trusted-lan` the LAN (printers, NAS, the router's page) is open only on networks you marked; a network is told by its router's MAC address. Elsewhere, in a café or a hotel, the LAN is closed too. Guard switches between the two when you change networks, using only the two rule sets saved at Up.
+
+```bash
+sudo ./airtight.sh up --config auto --trusted-lan
+sudo ./airtight.sh trust home          # mark this network; untrust removes it, networks lists them
+```
+
 ## Guard and helper (optional)
 
 **Guard: the rules are put back if something changes them.** systemd service `airtight-guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `/etc/airtight/guard.json`, which the desktop app shows.

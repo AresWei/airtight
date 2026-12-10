@@ -330,6 +330,70 @@ check "  … guard says why" ok bash -c "grep -q 'pause ran out' '$AIRTIGHT_STAT
 check "  … and TCP is blocked" blocked c_get http://11.0.0.20/
 kill "$GUARD_PID" 2>/dev/null || true; wait "$GUARD_PID" 2>/dev/null || true
 
+echo "3g. Only the core's own TUN; another VPN alongside; the LAN only on trusted networks"
+# A stray card named like a TUN (tun9) with a route to the DIRECT site through it
+ip -n at-client link add tun9 type veth peer name at-t9 netns at-wan
+in_c ip addr add 10.9.0.2/30 dev tun9; in_w ip addr add 10.9.0.1/30 dev at-t9
+in_c ip link set tun9 up; in_w ip link set at-t9 up
+in_c ip route add 11.0.0.40/32 via 10.9.0.1 dev tun9
+check "up pinned the rules to the core's own TUN (the config turns TUN on with mihomo's default name)" ok \
+  bash -c "[[ \$(cat '$AIRTIGHT_STATE_DIR/tun.names') == 'Meta*' ]]"
+check "a stray tun* card is not let out" blocked c_get http://11.0.0.40/
+ks up --config "$W/client/config.yaml" --any-tun
+check "--any-tun lets any tun* card out (the old behaviour)" ok peer_is http://11.0.0.40/ 10.9.0.2
+ks up --config "$W/client/config.yaml" --tun tun9
+check "--tun NAME lets that one card out too" ok peer_is http://11.0.0.40/ 10.9.0.2
+check "  … and the network card itself is still blocked" blocked c_get http://11.0.0.20/
+in_c ip route del 11.0.0.40/32; in_c ip link del tun9
+
+# Another VPN: a UDP tunnel (VXLAN, port 4789) to its server 11.0.0.60, carrying 11.0.0.70
+for a in 60 70; do in_w ip addr add "11.0.0.$a/32" dev lo; done
+in_c ip link add at-vpn type vxlan id 42 local "$CLIENT_IP" remote 11.0.0.60 dstport 4789
+in_w ip link add at-vpns type vxlan id 42 local 11.0.0.60 remote "$CLIENT_IP" dstport 4789
+in_c ip addr add 10.8.0.2/30 dev at-vpn; in_w ip addr add 10.8.0.1/30 dev at-vpns
+in_c ip link set at-vpn up; in_w ip link set at-vpns up
+in_c ip route add 11.0.0.70/32 dev at-vpn
+ks up --config "$W/client/config.yaml" --tun at-vpn
+check "the other VPN's own card alone is not enough: its server is not let through" blocked c_get http://11.0.0.70/
+ks up --config "$W/client/config.yaml" --tun at-vpn --allow-vpn 11.0.0.60
+check "--allow-vpn lets the other VPN reach its server, and its traffic flows" ok peer_is http://11.0.0.70/ 10.8.0.2
+check "  … other direct traffic is still blocked" blocked c_get http://11.0.0.20/
+check "  … and UDP too" blocked c_udp 11.0.0.20 7
+in_c ip route del 11.0.0.70/32; in_c ip link del at-vpn; in_w ip link del at-vpns
+
+# Trusted networks: a LAN host, and the network told by the gateway's MAC address
+GWMAC=$(in_w cat /sys/class/net/at-w0/address)
+in_c ip neigh replace 198.51.100.1 lladdr "$GWMAC" dev at-c0 nud permanent
+in_w ip addr add 192.168.77.1/24 dev at-w0; in_c ip addr add 192.168.77.2/24 dev at-c0
+ks up --config "$W/client/config.yaml" --trusted-lan
+check "--trusted-lan: on a network nobody marked, the LAN is closed" blocked c_get http://192.168.77.1/
+ks trust home
+check "trust opens the LAN at once" ok c_get http://192.168.77.1/
+check "  … the internet still only through the proxy" blocked c_get http://11.0.0.20/
+check "  … the list names this network" ok bash -c "grep -q '^$GWMAC home\$' '$AIRTIGHT_STATE_DIR/trusted-networks'"
+in_c ip neigh replace 198.51.100.1 lladdr 02:00:00:00:00:99 dev at-c0 nud permanent
+ks guard
+check "on another network, guard closes the LAN" blocked c_get http://192.168.77.1/
+check "  … and says why" ok bash -c "grep -q 'network changed: LAN off' '$AIRTIGHT_STATE_DIR/guard.json'"
+check "  … the rules match the saved fingerprint" ok fp_ok
+in_c ip neigh replace 198.51.100.1 lladdr "$GWMAC" dev at-c0 nud permanent
+ks guard
+check "back on the trusted network, guard opens it again" ok c_get http://192.168.77.1/
+in_c nft delete table inet airtight
+ks guard
+check "a deleted table comes back as the trusted network's rules" ok c_get http://192.168.77.1/
+check "  … still blocking the internet" blocked c_get http://11.0.0.20/
+ks untrust
+check "untrust closes the LAN at once" blocked c_get http://192.168.77.1/
+echo '    ip daddr 0.0.0.0/0 accept' >> "$AIRTIGHT_STATE_DIR/rules-lan.nft"
+ks trust home || true
+check "a tampered rule set is never loaded" blocked c_get http://192.168.77.1/
+check "  … and the internet stays blocked" blocked c_get http://11.0.0.20/
+ks untrust --all
+in_c ip addr del 192.168.77.2/24 dev at-c0; in_w ip addr del 192.168.77.1/24 dev at-w0
+ks up --config "$W/client/config.yaml"
+check "plain up again: the trusted-LAN rule sets are gone" denied test -e "$AIRTIGHT_STATE_DIR/rules-lan.nft"
+
 check "the on/off marker for the desktop app says on" ok test -s "$AIRTIGHT_STATE_DIR/active"
 echo "4. Kill switch off: the network is back"
 ks down

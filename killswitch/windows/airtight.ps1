@@ -19,6 +19,12 @@
   .\airtight.ps1 Doctor                      # check this PC for system-level leak paths
   .\airtight.ps1 Up -Config auto             # read the config from the running core (recommended)
   .\airtight.ps1 Up -Config "C:\path\profile.yaml" [-NodesFile nodes.txt] [-NoLan] [-AllowLanDns] [-NoCoreDirect]
+  .\airtight.ps1 Up -Config auto -AllowVpn vpn.example.com[,203.0.113.7]
+                                             # let another VPN's servers through too (host names or IPv4, /16 to /32);
+                                             # resolved at Up and Refresh, never a landing node
+  .\airtight.ps1 Up -Config auto -TrustedLan # open the LAN only on networks marked with Trust
+  .\airtight.ps1 Trust [-Label home] | Untrust [-Mac aa:bb:cc:dd:ee:ff | -All] | Networks
+                                             # mark this network (its gateway's MAC address) as trusted, unmark it, list them
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
   # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
   .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
@@ -36,6 +42,11 @@
   中文说明（以管理员身份运行 PowerShell）：
   Detect / Doctor                 识别运行中的内核、配置与 TUN / 检查系统级泄漏途径
   Up -Config auto                 启用（推荐从运行中的内核读取配置）；Refresh 按上次参数重建；Status 查看；Down 关闭
+  Up ... -AllowVpn 主机[,主机]     同时放行另一个 VPN 的服务器（主机名或 IPv4，网段 /16 到 /32）；Up 与 Refresh 时解析，
+                                  落地节点不会因此放行
+  Up ... -TrustedLan              只在用 Trust 标记过的网络上放行局域网
+  Trust [-Label 备注] | Untrust [-Mac MAC | -All] | Networks
+                                  把当前网络（按网关的 MAC 地址）标为可信 / 取消 / 列出
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
   Guard [-Loop]                   守护：规则被删除或改动、或出现新网卡时，只按已保存的规则集恢复（不重新解析 DNS、
                                   不新增放行地址，只会恢复或收紧）；kill switch 关闭时什么也不做，绝不自行开启
@@ -50,13 +61,19 @@
 param(
   [Parameter(Position = 0)]
   [ValidateSet('Up', 'Refresh', 'Down', 'Status', 'Detect', 'Doctor', 'Nodes', 'Pause',
-               'Guard', 'InstallGuard', 'UninstallGuard', 'InstallHelper', 'UninstallHelper')]
+               'Guard', 'InstallGuard', 'UninstallGuard', 'InstallHelper', 'UninstallHelper',
+               'Trust', 'Untrust', 'Networks')]
   [string]$Action = 'Status',
   [string[]]$Config = @(),
   [string]$NodesFile,
   [switch]$NoLan,
   [switch]$AllowLanDns,
   [switch]$NoCoreDirect,
+  [string[]]$AllowVpn = @(),
+  [switch]$TrustedLan,
+  [string]$Label,
+  [string]$Mac,
+  [switch]$All,
   [int]$Seconds = 120,
   [switch]$Loop,
   [string]$User,
@@ -82,6 +99,14 @@ $RulesFile  = Join-Path $PrivDir 'rules.json'    # the rule set last applied, wh
 $FpFile     = Join-Path $PrivDir 'rules.fp'      # SHA-256 of that rule set as Windows reports it
 $LockFile   = Join-Path $PrivDir 'rules.lock'    # one command at a time changes the rules
 $GuardFile  = Join-Path $StateDir 'guard.json'
+$VpnCache   = Join-Path $PrivDir 'vpn.resolved'  # the addresses -AllowVpn resolved to at Up (the rule sets hold them too)
+# Trusted networks (-TrustedLan): the LAN is open only on a network whose gateway is in this list ("mac label" lines).
+# Up writes both rule sets with their checksums; the guard only ever swaps between those two, never anything else.
+$NetTrustFile = Join-Path $StateDir 'trusted-networks'
+$VariantLan   = Join-Path $PrivDir 'rules-lan.json'
+$VariantNoLan = Join-Path $PrivDir 'rules-nolan.json'
+$VariantSum   = Join-Path $PrivDir 'variants.sha256'
+$ProfileFile  = Join-Path $PrivDir 'profile'     # which of the two is up now: lan or nolan
 $HelperFile = Join-Path $StateDir 'helper.json'
 $InstallDir      = Join-Path $env:ProgramFiles 'Airtight'
 $InstalledScript = Join-Path $InstallDir 'airtight.ps1'
@@ -105,6 +130,9 @@ $Lan4    = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', 
 $LanDns4 = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
 $CoreRe  = '^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)(\.exe)?$'
 $TunRe   = 'Wintun|Meta|Mihomo|Clash|sing-box|FlClash'
+# No TUN pin here, unlike Linux: the rules sit on the physical cards only and never on a TUN, TAP or WireGuard card, so
+# another VPN's own card is not blocked either way. What that VPN sends to its server leaves on the physical card,
+# though, and is blocked unless -AllowVpn lets that server through.
 
 # ------------------------------------------------------------------ node parsing
 # Parse the proxies list, telling first hops from landings (nodes with dialer-proxy)
@@ -310,6 +338,115 @@ function Get-FirstHopNodes {
   $nodes
 }
 
+# ------------------------------------------------------------------ another VPN, trusted networks
+# -AllowVpn: a host name, or an IPv4 address or network (/16 to /32). Nothing else, so a typo cannot open the card.
+# IPv6 is left out: the rules block all of it on the physical cards.
+function Test-VpnHost([string]$Value) {
+  if (-not $Value -or $Value.Length -gt 253) { return $false }
+  $oct = '(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  if ($Value -match "^$oct\.$oct\.$oct\.$oct(/([0-9]{1,2}))?$") {
+    $first = [int]$Matches[1]; $len = $Matches[6]
+    if ($first -eq 0 -or $first -eq 127 -or $first -ge 224) { return $false }
+    if ($len -and ([int]$len -lt 16 -or [int]$len -gt 32)) { return $false }
+    return $true
+  }
+  # a host name: letters, digits and hyphens in dot-separated labels, not all digits
+  if ($Value -match '^[0-9.]+$') { return $false }
+  return ($Value -match '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$')
+}
+
+# The IPv4 addresses -AllowVpn names, resolved now (Up and Refresh only; the guard uses the saved rule sets).
+# Never a landing: those stay out of the allowed list and keep their own Block rule.
+function Resolve-AllowVpn {
+  $hosts = @($AllowVpn | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() })
+  if (-not $hosts.Count) { return @() }
+  $out = New-Object System.Collections.Generic.List[string]
+  foreach ($h in $hosts) {
+    foreach ($a in @(Resolve-Node $h)) {
+      $s = [string]$a
+      if ($s -match ':') { Write-Warning (L "IPv6 address $s of $h left out: IPv6 is blocked on the physical cards" "$h 的 IPv6 地址 $s 未放行：物理网卡上的 IPv6 一律封锁"); continue }
+      if (($s -split '/')[0] -match '^[0-9.]+$' -and (Test-VpnHost $s)) { $out.Add($s) }
+      else { Write-Warning (L "Address $s of $h left out" "$h 的地址 $s 未放行") }
+    }
+  }
+  $addrs = @($out | Sort-Object -Unique)
+  if (-not $addrs.Count) { throw (L "No address resolved for -AllowVpn $($hosts -join ', ')" "-AllowVpn $($hosts -join ', ') 没有解析到地址") }
+  $land = @($script:LandAddrs)
+  $hit = @($addrs | Where-Object { $land -contains $_ })
+  if ($hit.Count) {
+    Write-Warning (L "These -AllowVpn addresses are landing nodes, so they stay blocked: $($hit -join ', ')" "以下 -AllowVpn 地址是落地节点，仍然封锁：$($hit -join ', ')")
+    $addrs = @($addrs | Where-Object { $land -notcontains $_ })
+  }
+  $addrs
+}
+
+# A MAC address as aa:bb:cc:dd:ee:ff, or $null when it is not one (Windows writes AA-BB-CC-DD-EE-FF)
+function ConvertTo-MacAddress([string]$Text) {
+  if (-not $Text) { return $null }
+  $m = $Text.Trim().ToLowerInvariant().Replace('-', ':')
+  if ($m -notmatch '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') { return $null }
+  if ($m -eq '00:00:00:00:00:00' -or $m -eq 'ff:ff:ff:ff:ff:ff') { return $null }
+  return $m
+}
+
+# This network, told by its gateway's MAC address: the IPv4 default route with the lowest metric on a physical card,
+# its next hop, and that address in the neighbour table. $null when it cannot be told.
+function Get-CurrentNet {
+  try {
+    $phys = @{}
+    foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -notmatch "$TunRe|TAP|WireGuard" })) {
+      $phys[[int]$a.ifIndex] = $true
+    }
+    $best = $null; [int64]$bestMetric = [int64]::MaxValue
+    foreach ($r in @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+      $idx = [int]$r.InterfaceIndex
+      $hop = [string]$r.NextHop
+      if (-not $phys.ContainsKey($idx) -or -not $hop -or $hop -eq '0.0.0.0') { continue }
+      [int64]$metric = $r.RouteMetric
+      $ipIf = Get-NetIPInterface -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($ipIf) { $metric += [int64]$ipIf.InterfaceMetric }
+      if ($metric -lt $bestMetric) { $best = $r; $bestMetric = $metric }
+    }
+    if (-not $best) { return $null }
+    $n = Get-NetNeighbor -IPAddress ([string]$best.NextHop) -InterfaceIndex ([int]$best.InterfaceIndex) -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if (-not $n -or [string]$n.State -eq 'Unreachable' -or [string]$n.State -eq 'Incomplete') { return $null }
+    return (ConvertTo-MacAddress ([string]$n.LinkLayerAddress))
+  } catch { return $null }
+}
+
+# The trusted networks: one object (Mac, Label) per valid line; lines that are not "mac [label]" are skipped
+function Get-TrustedNetworks {
+  if (-not (Test-Path -LiteralPath $NetTrustFile)) { return }
+  if (-not (Test-TrustedOwner $NetTrustFile)) { return }   # only a list that SYSTEM or an administrator wrote
+  foreach ($line in @(Get-Content -LiteralPath $NetTrustFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+    $t = ([string]$line).Trim()
+    if (-not $t -or $t.StartsWith('#')) { continue }
+    $parts = @($t -split '\s+', 2)
+    $m = ConvertTo-MacAddress $parts[0]
+    if (-not $m) { continue }
+    $lab = ''
+    if ($parts.Count -gt 1) { $lab = $parts[1] }
+    [pscustomobject]@{ Mac = $m; Label = $lab }
+  }
+}
+
+function Test-NetTrusted([string]$NetMac) {
+  if (-not $NetMac) { return $false }
+  return [bool](@(Get-TrustedNetworks | Where-Object { $_.Mac -eq $NetMac }).Count)
+}
+
+# The rule set this network calls for in trusted-LAN mode
+function Get-WantProfile { if (Test-NetTrusted (Get-CurrentNet)) { 'lan' } else { 'nolan' } }
+
+# A label for the list: one line, no control characters, at most 40 characters
+function ConvertTo-NetLabel([string]$Text) {
+  $t = ([string]$Text) -replace '[\x00-\x1f\x7f]', ' '
+  $t = $t.Trim()
+  if ($t.Length -gt 40) { $t = $t.Substring(0, 40).Trim() }
+  $t
+}
+
 # ------------------------------------------------------------------ state, rule sets, locks
 # Run a native program without Windows PowerShell 5.1 turning its stderr into a terminating error
 function Invoke-Native([string]$FilePath, [string[]]$ArgumentList) {
@@ -461,8 +598,116 @@ function Get-RuleState {
   }
 }
 
+function Get-FileSha256([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try { return (-join ($sha.ComputeHash([System.IO.File]::ReadAllBytes($Path)) | ForEach-Object { $_.ToString('x2') })) }
+  finally { $sha.Dispose() }
+}
+
+function ConvertTo-RuleSetJson([object[]]$Rules) {
+  ConvertTo-Json -InputObject ([pscustomobject]@{ Version = 1; Rules = $Rules }) -Depth 6
+}
+
+# The rule set for one allowed list. $LanDns: also block DNS to the LAN (when the LAN itself is allowed).
+# The proxy core's own connections (to nodes, and DIRECT rules such as your own country's sites) leave on the
+# physical card too. A core running as SYSTEM (client service mode) is skipped by the egress rule, so those keep
+# working; every other process is still blocked. -NoCoreDirect blocks SYSTEM as well.
+function New-RuleSpecSet([string[]]$Allowed, [bool]$LanDns) {
+  $spec = New-Object System.Collections.Generic.List[object]
+  $egressUser = if ($NoCoreDirect) { '' } else { $SkipSystemSddl }
+  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block non-TUN egress (IPv4)' -RemoteAddress (Get-BlockRanges $Allowed) -LocalUser $egressUser -Bound $true))
+  # Landings are only ever reached through the front, so nothing, not even the core, may connect to them directly
+  if ($script:LandAddrs) {
+    $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block direct to landing nodes' -RemoteAddress $script:LandAddrs -Bound $true))
+  }
+  # IPv6: nodes are almost always IPv4, so block all global unicast IPv6 on physical cards
+  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block IPv6 on physical cards' -RemoteAddress @('2000::/3') -Bound $true))
+  # Stop queries that skip the TUN and go to the router or LAN DNS (Windows smart multi-homed resolution does this)
+  if ($LanDns) {
+    foreach ($proto in 'UDP', 'TCP') {
+      $spec.Add((New-RuleSpec -DisplayName "Airtight · Block LAN DNS ($proto)" -RemoteAddress $LanDns4 -Protocol $proto -RemotePort @('53', '853') -Bound $true))
+    }
+  }
+  # DoT (853): keep the system and browsers from getting around the TUN's DNS hijack (on every interface)
+  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block DoT 853' -Protocol 'TCP' -RemotePort @('853') -Bound $false))
+  $spec.ToArray()
+}
+
+function Test-LanVariants {
+  (Test-Path -LiteralPath $VariantSum) -and (Test-Path -LiteralPath $VariantLan) -and (Test-Path -LiteralPath $VariantNoLan)
+}
+
+function Remove-LanVariants {
+  foreach ($f in $VariantLan, $VariantNoLan, $VariantSum, $ProfileFile) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+
+function Get-SavedProfile {
+  if (-not (Test-Path -LiteralPath $ProfileFile)) { return '' }
+  try { return ([string](Get-Content -LiteralPath $ProfileFile -Raw -Encoding UTF8)).Trim() } catch { return '' }
+}
+
+# One of the two rule sets Up wrote ('lan' or 'nolan'), as text, only when it matches the checksum Up saved for it.
+# The bytes checked are the bytes returned, so nothing can change in between.
+function Read-LanVariant([string]$Which) {
+  $file = if ($Which -eq 'lan') { $VariantLan } else { $VariantNoLan }
+  $want = $null
+  foreach ($line in @(Get-Content -LiteralPath $VariantSum -Encoding UTF8 -ErrorAction Stop)) {
+    $f = @(([string]$line).Trim() -split '\s+')
+    if ($f.Count -eq 2 -and $f[0] -eq $Which -and $f[1] -match '^[0-9a-f]{64}$') { $want = $f[1] }
+  }
+  if (-not $want) { throw "no checksum saved for the $Which rule set" }
+  if (([int](Get-Item -LiteralPath $file -Force -ErrorAction Stop).Attributes -band 0x400) -ne 0) { throw "the $Which rule set is a link" }   # reparse point
+  $bytes = [System.IO.File]::ReadAllBytes($file)
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try { $got = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) } finally { $sha.Dispose() }
+  if ($got -ne $want) { throw "the saved $Which rule set does not match its checksum" }
+  [System.Text.Encoding]::UTF8.GetString($bytes)
+}
+
+# Trusted-LAN mode: put up the saved rule set this network calls for, when it is not the one up now. Only one of the
+# two sets Up wrote, and only when its checksum holds. Caller holds the lock. Returns the new profile ('lan' or 'nolan')
+# when it switched and $null when there was nothing to do; throws when it should have switched but could not, and
+# then the previous rules stay.
+function Switch-LanProfile([string[]]$Cards) {
+  if (-not (Test-Path -LiteralPath $ActiveFile) -or -not (Test-LanVariants)) { return $null }
+  $want = Get-WantProfile
+  if ($want -eq (Get-SavedProfile)) { return $null }
+  if (-not @($Cards).Count) { return $null }       # no physical card, so nothing leaves either way
+  $text = Read-LanVariant $want
+  $set = @(($text | ConvertFrom-Json).Rules)
+  if (-not $set.Count) { throw "the saved $want rule set is empty" }
+  New-AirtightRules $set $Cards
+  Write-AtomicFile $RulesFile $text
+  Write-AtomicFile $FpFile (Get-RuleState).Fingerprint
+  Write-AtomicFile $ProfileFile $want
+  return $want
+}
+
+# Trust / Untrust: with protection on in trusted-LAN mode, put up the rule set the list now calls for. Caller holds the lock.
+function Update-LanForTrust {
+  if (-not (Test-Path -LiteralPath $ActiveFile) -or -not (Test-LanVariants)) { return }
+  if (Get-PausedUntil) {
+    Write-Host (L 'airtight: protection is paused; the LAN follows the list when the pause ends' 'airtight: 防护已暂停；暂停结束后局域网按列表生效')
+    return
+  }
+  try {
+    $sw = Switch-LanProfile @(Get-PhysicalAliases 3>$null)
+    if ($sw -eq 'lan') { Write-Host (L 'airtight: LAN open on this network (trusted)' 'airtight: 本网络的局域网已放行（可信）') }
+    elseif ($sw) { Write-Host (L 'airtight: LAN closed on this network (not trusted)' 'airtight: 本网络的局域网已封锁（非可信）') }
+  } catch {
+    Write-Warning (L "The rules for this network could not be loaded ($($_.Exception.Message)); the previous rules stay" "当前网络对应的规则无法加载（$($_.Exception.Message)），保留原规则")
+  }
+}
+
 # ------------------------------------------------------------------ commands
 function Invoke-Up {
+  # -AllowVpn is checked before anything is looked up
+  foreach ($h in @($AllowVpn | Where-Object { $_ })) {
+    if (-not (Test-VpnHost (([string]$h).Trim()))) { throw (L "-AllowVpn: not a host name or an IPv4 address or network (/16 to /32): $h" "-AllowVpn：不是主机名或 IPv4 地址/网段（/16 到 /32）：$h") }
+  }
+  $trusted = [bool]$TrustedLan -and -not $NoLan
+  if ($TrustedLan -and $NoLan) { Write-Warning (L '-TrustedLan does nothing with -NoLan: the LAN stays blocked on every network' '-TrustedLan 与 -NoLan 同用时无效：局域网在任何网络上都封锁') }
+
   $nodes = @(Get-FirstHopNodes)
   if (-not $nodes) { throw (L 'No IPv4 first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)' '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）') }
 
@@ -474,47 +719,52 @@ function Invoke-Up {
       Write-Host (L "airtight: bootstrap DNS from the config: $($boot -join ', ')" "airtight: 使用配置中的引导 DNS：$($boot -join ', ')")
     }
   }
-  $allowed = @($nodes) + $Bootstrap
-  if (-not $NoLan) { $allowed += $Lan4 }
-  $block4 = Get-BlockRanges $allowed
+  # Another VPN's servers: its own card is not blocked (it is not a physical card), but its traffic to them leaves here
+  $vpn = @(Resolve-AllowVpn)
+  if ($vpn.Count) { Write-Host (L "airtight: another VPN's servers allowed: $($vpn -join ', ')" "airtight: 放行另一个 VPN 的服务器：$($vpn -join ', ')") }
+  $base = @($nodes) + @($Bootstrap) + $vpn
 
   $aliases = @(Get-PhysicalAliases)
   if (-not $aliases) { throw (L 'No physical network card found' '未找到物理网卡') }
 
   # The rule set, kept in rules.json so the guard can put back exactly this set without resolving anything.
-  # The proxy core's own connections (to nodes, and DIRECT rules such as your own country's sites) leave on the
-  # physical card too. A core running as SYSTEM (client service mode) is skipped by the egress rule, so those keep
-  # working; every other process is still blocked. -NoCoreDirect blocks SYSTEM as well.
-  $spec = New-Object System.Collections.Generic.List[object]
-  $egressUser = if ($NoCoreDirect) { '' } else { $SkipSystemSddl }
-  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block non-TUN egress (IPv4)' -RemoteAddress $block4 -LocalUser $egressUser -Bound $true))
-  # Landings are only ever reached through the front, so nothing, not even the core, may connect to them directly
-  if ($script:LandAddrs) {
-    $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block direct to landing nodes' -RemoteAddress $script:LandAddrs -Bound $true))
+  # Trusted-LAN mode: both sets now, from the same addresses, one with the LAN and one without; the guard only ever
+  # swaps between these two. The one without keeps the limited broadcast (255.255.255.255, never routed) so DHCP
+  # still works on a network that is not trusted.
+  $profileNow = $null; $lanText = $null; $noLanText = $null
+  if ($trusted) {
+    $specLan = @(New-RuleSpecSet (@($base) + $Lan4) (-not $AllowLanDns))
+    $specNoLan = @(New-RuleSpecSet (@($base) + '255.255.255.255/32') $false)
+    $lanText = ConvertTo-RuleSetJson $specLan
+    $noLanText = ConvertTo-RuleSetJson $specNoLan
+    $profileNow = Get-WantProfile
+    if ($profileNow -eq 'lan') { $spec = $specLan; $rulesText = $lanText } else { $spec = $specNoLan; $rulesText = $noLanText }
+  } else {
+    if ($NoLan) { $spec = @(New-RuleSpecSet $base $false) }
+    else { $spec = @(New-RuleSpecSet (@($base) + $Lan4) (-not $AllowLanDns)) }
+    $rulesText = ConvertTo-RuleSetJson $spec
   }
-  # IPv6: nodes are almost always IPv4, so block all global unicast IPv6 on physical cards
-  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block IPv6 on physical cards' -RemoteAddress @('2000::/3') -Bound $true))
-  # Stop queries that skip the TUN and go to the router or LAN DNS (Windows smart multi-homed resolution does this)
-  if (-not $NoLan -and -not $AllowLanDns) {
-    foreach ($proto in 'UDP', 'TCP') {
-      $spec.Add((New-RuleSpec -DisplayName "Airtight · Block LAN DNS ($proto)" -RemoteAddress $LanDns4 -Protocol $proto -RemotePort @('53', '853') -Bound $true))
-    }
-  }
-  # DoT (853): keep the system and browsers from getting around the TUN's DNS hijack (on every interface)
-  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block DoT 853' -Protocol 'TCP' -RemotePort @('853') -Bound $false))
 
   $lock = Enter-RuleLock 60
   try {
-    Write-AtomicFile $RulesFile (ConvertTo-Json -InputObject ([pscustomobject]@{ Version = 1; Rules = $spec.ToArray() }) -Depth 6)
+    if ($trusted) {
+      Write-AtomicFile $VariantLan $lanText
+      Write-AtomicFile $VariantNoLan $noLanText
+      Write-AtomicFile $VariantSum ("lan $(Get-FileSha256 $VariantLan)`nnolan $(Get-FileSha256 $VariantNoLan)`n")
+    } else { Remove-LanVariants }
+    Write-AtomicFile $RulesFile $rulesText
     # Refresh replaces the rules without a gap: the new set is created next to the old one, then the old one is
     # removed by name. Removing first would leave a moment with no rules at all, when traffic leaks around the TUN.
-    New-AirtightRules $spec.ToArray() $aliases
+    New-AirtightRules $spec $aliases
     try { Write-AtomicFile $FpFile (Get-RuleState).Fingerprint }
     catch {
       Remove-Item -LiteralPath $FpFile -Force -ErrorAction SilentlyContinue
       Write-Warning (L "Could not record the rule set for the guard ($($_.Exception.Message)); run Refresh" "无法为守护记录规则集（$($_.Exception.Message)），请执行 Refresh")
     }
-    @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect } |
+    if ($profileNow) { Write-AtomicFile $ProfileFile $profileNow }
+    Write-AtomicFile $VpnCache $(if ($vpn.Count) { ($vpn -join "`n") + "`n" } else { '' })
+    @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect
+       AllowVpn = @($AllowVpn | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() }); TrustedLan = [bool]$TrustedLan } |
       ConvertTo-Json | Set-Content $ArgsFile
     Remove-Item -LiteralPath $PausedFile -Force -ErrorAction SilentlyContinue
     # read by the desktop app to show on/off without administrator rights
@@ -524,6 +774,10 @@ function Invoke-Up {
   $off = Get-NetFirewallProfile | Where-Object { -not $_.Enabled }
   if ($off) { Write-Warning (L "Windows Firewall is off for these profiles, so the rules have no effect: $($off.Name -join ', ')" "防火墙在以下配置文件中被禁用，规则不会生效：$($off.Name -join ', ')") }
 
+  if ($trusted) {
+    if ($profileNow -eq 'lan') { Write-Host (L 'airtight: LAN on this network: open (trusted)' 'airtight: 本网络的局域网：放行（可信）') }
+    else { Write-Host (L 'airtight: LAN on this network: closed (not trusted; run Trust to mark it)' 'airtight: 本网络的局域网：封锁（未标为可信，可执行 Trust）') }
+  }
   Write-Host (L "airtight: on · cards [$($aliases -join ', ')] · $($nodes.Count) first-hop addresses allowed · LAN DNS $(if ($AllowLanDns) { 'allowed' } else { 'blocked' })" "airtight: 已启用 · 网卡 [$($aliases -join ', ')] · 放行 $($nodes.Count) 个第一跳地址 · 局域网 DNS $(if ($AllowLanDns) { '放行' } else { '封锁' })")
   Write-Host (L 'airtight: the rules persist across reboots. Run Refresh after adding a network card (USB tethering, a dock) or when your provider changes node IPs.' 'airtight: 规则持久化，重启后仍然有效。新增网卡（USB 共享、扩展坞）或机场换 IP 后请执行 Refresh。')
 }
@@ -610,6 +864,11 @@ function Invoke-Pause {
     try {
       Enable-NetFirewallRule -Group $Group
       Remove-Item -LiteralPath $PausedFile -Force -ErrorAction SilentlyContinue
+      # trusted-LAN mode: the network may have changed during the pause
+      if ($lock) {
+        try { $null = Switch-LanProfile @(Get-PhysicalAliases 3>$null) }
+        catch { Write-Warning (L "The rules for this network could not be loaded ($($_.Exception.Message)); the previous rules stay" "当前网络对应的规则无法加载（$($_.Exception.Message)），保留原规则") }
+      }
     } finally { if ($lock) { $lock.Dispose() } }
     Write-Host (L 'airtight: protection restored' 'airtight: 已恢复防护')
   }
@@ -630,6 +889,60 @@ function Invoke-Down {
   if ((Test-AirtightTask 'Guard') -or (Test-HelperInstalled)) {
     Write-Host (L 'airtight: the guard and the helper stay installed (the guard never turns the switch on by itself); UninstallGuard / UninstallHelper remove them' 'airtight: 守护与助手仍保持安装（守护不会自行开启 kill switch）；用 UninstallGuard / UninstallHelper 卸载')
   }
+}
+
+# ------------------------------------------------------------------ trusted networks
+# A network is its gateway's MAC address. Only -TrustedLan reads this list; with protection on in that mode a change
+# to it takes effect at once.
+function Write-TrustedNetworks([object[]]$Nets) {
+  $text = (@($Nets | ForEach-Object { if ($_.Label) { "$($_.Mac) $($_.Label)" } else { [string]$_.Mac } }) -join "`n")
+  if ($text) { $text += "`n" }
+  Write-AtomicFile $NetTrustFile $text
+}
+
+function Invoke-Trust {
+  $netMac = Get-CurrentNet
+  if (-not $netMac) { throw (L 'Cannot tell this network (no default gateway on a physical card with a known MAC address)' '无法识别当前网络（物理网卡上没有默认网关，或网关的 MAC 地址未知）') }
+  $lab = ConvertTo-NetLabel $Label
+  $lock = Enter-RuleLock 30
+  try {
+    $nets = @(Get-TrustedNetworks | Where-Object { $_.Mac -ne $netMac }) + @([pscustomobject]@{ Mac = $netMac; Label = $lab })
+    Write-TrustedNetworks $nets
+    Update-LanForTrust
+  } finally { $lock.Dispose() }
+  if ($lab) { Write-Host (L "airtight: trusted: $netMac ($lab)" "airtight: 已标为可信：$netMac（$lab）") }
+  else { Write-Host (L "airtight: trusted: $netMac" "airtight: 已标为可信：$netMac") }
+}
+
+function Invoke-Untrust {
+  if (-not (Test-Path -LiteralPath $NetTrustFile)) { Write-Host (L 'airtight: no trusted networks' 'airtight: 没有可信网络'); return }
+  $drop = $null
+  if (-not $All) {
+    if ($Mac) { $drop = ConvertTo-MacAddress $Mac } else { $drop = Get-CurrentNet }
+    if (-not $drop) { throw (L 'Give a MAC address (-Mac aa:bb:cc:dd:ee:ff), or -All' '请提供 MAC 地址（-Mac aa:bb:cc:dd:ee:ff），或 -All') }
+  }
+  $lock = Enter-RuleLock 30
+  try {
+    if ($All) { Write-TrustedNetworks @() }
+    else { Write-TrustedNetworks @(Get-TrustedNetworks | Where-Object { $_.Mac -ne $drop }) }
+    Update-LanForTrust
+  } finally { $lock.Dispose() }
+  if ($All) { Write-Host (L 'airtight: removed every trusted network' 'airtight: 已移除全部可信网络') }
+  else { Write-Host (L "airtight: removed $drop" "airtight: 已移除 $drop") }
+}
+
+function Invoke-Networks {
+  $netMac = Get-CurrentNet
+  if (-not $netMac) { Write-Host (L 'airtight: this network: unknown' 'airtight: 当前网络：未知') }
+  elseif (Test-NetTrusted $netMac) { Write-Host (L "airtight: this network: $netMac (trusted)" "airtight: 当前网络：$netMac（可信）") }
+  else { Write-Host (L "airtight: this network: $netMac" "airtight: 当前网络：$netMac") }
+  $nets = @(Get-TrustedNetworks)
+  if ($nets.Count) { $nets | ForEach-Object { Write-Host "  $($_.Mac)  $($_.Label)" } }
+  else { Write-Host (L 'airtight: no trusted networks' 'airtight: 没有可信网络') }
+  if ((Test-Path -LiteralPath $ActiveFile) -and (Test-LanVariants)) {
+    if ((Get-SavedProfile) -eq 'lan') { Write-Host (L 'airtight: LAN now: open' 'airtight: 局域网当前：放行') }
+    else { Write-Host (L 'airtight: LAN now: closed' 'airtight: 局域网当前：封锁') }
+  } else { Write-Host (L 'airtight: trusted-LAN mode is off (Up -TrustedLan turns it on)' 'airtight: 未启用可信局域网模式（Up -TrustedLan 开启）') }
 }
 
 # ------------------------------------------------------------------ guard
@@ -680,7 +993,11 @@ function Invoke-GuardPass {
     }
     $want = (Get-Content -LiteralPath $FpFile -Raw -Encoding UTF8).Trim()
     $found = @(Get-RuleProblems $want)
-    if (-not $found.Count) { return (Write-GuardStatus $true 'none' 'intact') }
+    if (-not $found.Count) {
+      $ns = Invoke-GuardNetSwitch @(Get-PhysicalAliases 3>$null)
+      if ($ns) { return $ns }
+      return (Write-GuardStatus $true 'none' 'intact')
+    }
     $cards = @(Get-PhysicalAliases 3>$null)
     if (-not $cards.Count) { return (Write-GuardStatus $false 'failed' (($found -join '; ') + '; no physical card to bind the rules to')) }
     # UTF-8 said out loud: Windows PowerShell 5.1 would read a file without a BOM as ANSI and mangle the rule names
@@ -690,6 +1007,8 @@ function Invoke-GuardPass {
     New-AirtightRules $set $cards
     $left = @(Get-RuleProblems $want)
     if ($left.Count) { return (Write-GuardStatus $false 'failed' (($found -join '; ') + ' -> still: ' + ($left -join '; '))) }
+    $ns = Invoke-GuardNetSwitch $cards
+    if ($ns) { return $ns }
     return (Write-GuardStatus $true 'rearmed' ($found -join '; '))
   } catch {
     return (Write-GuardStatus $false 'failed' ('error: ' + $_.Exception.Message))
@@ -698,13 +1017,30 @@ function Invoke-GuardPass {
   }
 }
 
+# Trusted-LAN mode, in a guard pass that holds the lock: swap to the other saved rule set when the network changed.
+# The guard status it wrote, or $null when there was nothing to do.
+function Invoke-GuardNetSwitch([string[]]$Cards) {
+  $sw = $null
+  try { $sw = Switch-LanProfile $Cards }
+  catch { return (Write-GuardStatus $false 'failed' ("network changed: the rules for it could not be loaded ($($_.Exception.Message)); the previous rules stay")) }
+  if (-not $sw) { return $null }
+  if ($sw -eq 'lan') { return (Write-GuardStatus $true 'switched' 'network changed: LAN on (trusted network)') }
+  return (Write-GuardStatus $true 'switched' 'network changed: LAN off')
+}
+
 # What changes when the rules or the cards change, cheap enough to read every 5 s
 function Get-GuardTick {
   $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
   $on = @($rules | Where-Object { [string]$_.Enabled -eq 'True' }).Count
   $cards = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)=$($_.Status)" } | Sort-Object)
   $ip = @(Get-PhysicalAliases 3>$null)
-  '{0}|{1}|{2}|{3}|{4}|{5}' -f (Test-Path -LiteralPath $ActiveFile), (Test-Path -LiteralPath $PausedFile), $rules.Count, $on, ($cards -join ','), ($ip -join ',')
+  # trusted-LAN mode: this network and the list, so a new network (or a changed list) gets a pass at once
+  $net = ''
+  if (Test-LanVariants) {
+    $net = [string](Get-CurrentNet)
+    try { if (Test-Path -LiteralPath $NetTrustFile) { $net += '/' + (Get-FileSha256 $NetTrustFile) } } catch { $net += '/?' }
+  }
+  '{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f (Test-Path -LiteralPath $ActiveFile), (Test-Path -LiteralPath $PausedFile), $rules.Count, $on, ($cards -join ','), ($ip -join ','), $net
 }
 
 function Invoke-GuardLoop {
@@ -919,6 +1255,8 @@ switch ($Action) {
     $Config = @($saved.Config | Where-Object { $_ }); $NodesFile = $saved.NodesFile
     $NoLan = [switch][bool]$saved.NoLan; $AllowLanDns = [switch][bool]$saved.AllowLanDns
     $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
+    $AllowVpn = @($saved.AllowVpn | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $TrustedLan = [switch][bool]$saved.TrustedLan
     Invoke-Up
   }
   'Down'    { Invoke-Down }
@@ -926,6 +1264,14 @@ switch ($Action) {
     $rules = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
     if ($rules) { Write-Host (L 'airtight: status: on' 'airtight: 状态：已启用'); $rules | Format-Table DisplayName, Enabled, Action -AutoSize }
     else        { Write-Host (L 'airtight: status: off' 'airtight: 状态：未启用') }
+    if ($rules -and (Test-Path -LiteralPath $VpnCache)) {
+      $v = @(Get-Content -LiteralPath $VpnCache -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ })
+      if ($v.Count) { Write-Host (L "airtight: another VPN's servers allowed: $($v -join ', ')" "airtight: 放行另一个 VPN 的服务器：$($v -join ', ')") }
+    }
+    if ($rules -and (Test-LanVariants)) {
+      if ((Get-SavedProfile) -eq 'lan') { Write-Host (L 'airtight: trusted-LAN mode: LAN open (trusted network)' 'airtight: 可信局域网模式：局域网放行（可信网络）') }
+      else { Write-Host (L 'airtight: trusted-LAN mode: LAN closed (not a trusted network)' 'airtight: 可信局域网模式：局域网封锁（非可信网络）') }
+    }
   }
   'Detect'  { Invoke-Detect }
   'Doctor'  { Invoke-Doctor }
@@ -943,4 +1289,7 @@ switch ($Action) {
   'UninstallGuard'  { Invoke-UninstallGuard }
   'InstallHelper'   { Invoke-InstallHelper }
   'UninstallHelper' { Invoke-UninstallHelper }
+  'Trust'           { Invoke-Trust }
+  'Untrust'         { Invoke-Untrust }
+  'Networks'        { Invoke-Networks }
 }

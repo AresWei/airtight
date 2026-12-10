@@ -94,6 +94,17 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 | Turn it off for now | `.\airtight.ps1 Down` |
 | Status | `.\airtight.ps1 Status` |
 
+## Other VPNs and trusted networks
+
+**Another VPN alongside.** TUN, TAP and WireGuard cards are never blocked, but another VPN's traffic to its own server leaves over your network card, so it is blocked. `-AllowVpn HOST` (several allowed) lets it reach that server; everything else stays blocked, and a landing node stays blocked even if you name it.
+
+**The LAN only at home.** With `-TrustedLan` the LAN (printers, NAS, the router's page) is open only on networks you marked; a network is told by its router's MAC address. Elsewhere the LAN is closed too. Guard switches between the two when you change networks, using only the two rule sets saved at Up.
+
+```powershell
+.\airtight.ps1 Up -Config auto -TrustedLan
+.\airtight.ps1 Trust -Label home       # mark this network; Untrust removes it, Networks lists them
+```
+
 ## Guard and helper (optional)
 
 **Guard: the rules are put back if something changes them.** SYSTEM scheduled task `\Airtight\Guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `%ProgramData%\Airtight\guard.json`, which the desktop app shows.

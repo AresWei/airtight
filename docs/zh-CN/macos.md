@@ -81,6 +81,19 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 | 暂时关闭 | `sudo ./airtight.sh down` |
 | 查看状态 | `sudo ./airtight.sh status` |
 
+## 只放行内核自己的 TUN、其他 VPN、可信网络
+
+**只放行内核自己的 TUN。** 配置里开启了 TUN 时，`up` 会读出它，只放行这一个 TUN（按 mihomo 给它的地址，因为 utun 编号会变），其他 VPN 或来路不明的 TUN 网卡无法绕过代理。配置里没有 `tun:` 段时，和以前一样接受任意 TUN 名称，`up` 会提示。`--tun 名称` 额外放行一张网卡，`--any-tun` 恢复旧行为。
+
+**和其他 VPN 共存。** `--allow-vpn 主机`（可重复）让那个 VPN 连上它的服务器；它自己的网卡用 `--tun 名称` 放行。其余流量仍被拦截，落地节点即使写进去也照样拦截。
+
+**只在家里放行局域网。** 加 `--trusted-lan` 后，局域网（打印机、NAS、路由器管理页）只在你标记过的网络上放行；网络按路由器的 MAC 地址识别。在咖啡馆、酒店等其他网络上，局域网也会被封锁。换网络时，守护只在 Up 时保存的两套规则之间切换。
+
+```bash
+sudo ./airtight.sh up --config auto --trusted-lan
+sudo ./airtight.sh trust 家里          # 标记当前网络；untrust 取消，networks 列出
+```
+
 ## 守护与助手（可选）
 
 **守护：规则被改动时自动恢复。** LaunchDaemon `dev.airtight.guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `/Library/Application Support/Airtight/guard.json`，桌面应用会显示。

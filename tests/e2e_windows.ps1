@@ -16,7 +16,11 @@
 #   7. -NoCoreDirect: the core may only reach the nodes.
 #   8. Guard: the rules are deleted behind the switch's back; the guard (a SYSTEM task from startup) puts back the
 #      very same rule set within 30 s, and once the switch is off it never turns the rules back on.
-#   9. Helper: one named standard user may start the fixed SYSTEM tasks and another may not (the task's security
+#   9. Another VPN alongside: -AllowVpn makes one otherwise blocked host reachable, and only that host (never a landing).
+#      Trusted networks: with -TrustedLan the LAN is open only on a network marked with Trust; a network change (the
+#      trusted list edited to name a fake gateway MAC, so the runner's real network is never touched) and a guard pass
+#      close it, the way back opens it, Untrust closes it, and a tampered saved rule set is never loaded.
+#  10. Helper: one named standard user may start the fixed SYSTEM tasks and another may not (the task's security
 #      descriptor, and a real start as each user where the runner allows a process under another account).
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
@@ -116,6 +120,28 @@ function Get-RuleSnapshot {
   [string[]]$sorted = @($lines)
   [Array]::Sort($sorted, [StringComparer]::Ordinal)
   $sorted -join "`n"
+}
+# The ranges the egress rule blocks, as Windows itself reports them, and whether an address falls in one: the allowed
+# list as the firewall holds it, worked out apart from the script. No egress rule means nothing is blocked.
+function ConvertTo-IpNum([string]$Ip) { $b = ([Net.IPAddress]::Parse($Ip)).GetAddressBytes(); [Array]::Reverse($b); [uint64][BitConverter]::ToUInt32($b, 0) }
+function Test-RuleBlocks([string]$Ip) {
+  $n = ConvertTo-IpNum $Ip
+  $rule = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*egress*' -and [string]$_.Enabled -eq 'True' })
+  if ($rule.Count -ne 1) { return $false }
+  foreach ($e in @(($rule[0] | Get-NetFirewallAddressFilter).RemoteAddress)) {
+    $t = [string]$e; $lo = $null; $hi = $null
+    if ($t -match '^([0-9.]+)-([0-9.]+)$') { $x = $Matches[1]; $y = $Matches[2]; $lo = ConvertTo-IpNum $x; $hi = ConvertTo-IpNum $y }
+    elseif ($t -match '^([0-9.]+)/([0-9.]+)$') {
+      $x = $Matches[1]; $y = $Matches[2]; $len = 0
+      if ($y -match '^[0-9]+$') { $len = [int]$y }
+      else { $mask = ConvertTo-IpNum $y; while ($len -lt 32 -and ($mask -band ([uint64]1 -shl (31 - $len)))) { $len++ } }
+      $size = [uint64][math]::Pow(2, 32 - $len); $base = ConvertTo-IpNum $x
+      $lo = $base - ($base % $size); $hi = $lo + $size - 1
+    }
+    elseif ($t -match '^[0-9.]+$') { $lo = ConvertTo-IpNum $t; $hi = $lo }
+    if ($null -ne $lo -and $n -ge $lo -and $n -le $hi) { return $true }
+  }
+  $false
 }
 function Read-GuardStatus { try { Get-Content -LiteralPath $guardJson -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null } }
 function Get-StatusTime($st) {
@@ -361,7 +387,138 @@ try {
   Check 'no guard process is left running' ok { -not @(Get-GuardProcs).Count }
   Check 'UninstallGuard removes the installed copy' ok { -not (Test-Path $copy) }
 
-  Write-Host '9. Helper: one named standard user may start the fixed tasks, nobody else'
+  Write-Host '9. Another VPN alongside (-AllowVpn); the LAN only on trusted networks (-TrustedLan)'
+  $nodesTxt = Join-Path $W 'nodes.txt'
+  $priv = Join-Path $adir 'private'
+  $trustFile = Join-Path $adir 'trusted-networks'
+  $vpnSite = $tcpSites[0]
+  $landSite = @($sites | Where-Object { $_ -ne $vpnSite })[0]
+  # A LAN host that answers, for checks with real traffic (protection is off here). Hosted runners often have none,
+  # so every LAN check is also made on the firewall rule itself, with an address no runner needs.
+  $lanTest = '192.168.77.1'
+  $lanHost = $null; $lanPort = 0
+  foreach ($c in @(@([string]$gwRoute.NextHop, 53), @([string]$gwRoute.NextHop, 443), @([string]$gwRoute.NextHop, 80), @('169.254.169.254', 80))) {
+    if (-not $c[0] -or $c[0] -eq '0.0.0.0' -or $c[0] -in $keep) { continue }
+    if (P tcp $c[0] $c[1] 2) { $lanHost = $c[0]; $lanPort = $c[1]; break }
+  }
+  if ($lanHost) { Write-Host "    LAN host for real traffic: ${lanHost}:$lanPort" }
+  else { Write-Host '    no LAN host answers on this runner: the LAN checks are made on the firewall rule only' }
+
+  Ks Up -NodesFile $nodesTxt -AllowLanDns -AllowVpn $vpnSite
+  Start-Sleep 1
+  Check "-AllowVpn ${vpnSite}: the other VPN's server is reachable" ok { P tcp $vpnSite 443 }
+  foreach ($s in @($tcpSites | Where-Object { $_ -ne $vpnSite })) { Check "  ... only that host: TCP to $s still blocked" blocked { P tcp $s 443 } }
+  foreach ($s in @($dnsSites | Where-Object { $_ -ne $vpnSite })) { Check "  ... UDP DNS to $s still blocked" blocked { P dns $s } }
+  Check '  ... it is in the cache (vpn.resolved) and in the allowed list on the egress rule' ok { (@(Get-Content (Join-Path $priv 'vpn.resolved')) -contains $vpnSite) -and -not (Test-RuleBlocks $vpnSite) }
+  Remove-NetFirewallRule -Group Airtight
+  Ks Guard
+  Check '  ... rules removed and put back by a guard pass (saved set, no lookup): still reachable' ok { P tcp $vpnSite 443 }
+  foreach ($s in @($tcpSites | Where-Object { $_ -ne $vpnSite })) { Check "  ... and TCP to $s still blocked" blocked { P tcp $s 443 } }
+
+  $snap = Get-RuleSnapshot
+  foreach ($badHost in '0.0.0.0/0', '10.0.0.0/8', 'bad host;x') {
+    $refused = $false
+    try { Ks Up -NodesFile $nodesTxt -AllowLanDns -AllowVpn $badHost } catch { $refused = $true }
+    Check "-AllowVpn '$badHost' is refused" ok { $refused }
+  }
+  Check '  ... and the rules stay as they were' ok { (Get-RuleSnapshot) -eq $snap }
+
+  if ('8.8.8.8' -in $tcpSites -and '1.1.1.1' -in $tcpSites) {
+    $named = $true
+    try { Ks Up -NodesFile $nodesTxt -AllowLanDns -AllowVpn 'dns.google' } catch { $named = $false }
+    if ($named) {
+      Check '-AllowVpn dns.google (a host name, resolved at Up): 8.8.8.8 reachable' ok { P tcp 8.8.8.8 443 }
+      Check '  ... 1.1.1.1 still blocked' blocked { P tcp 1.1.1.1 443 }
+    } else { Write-Host '  SKIP  -AllowVpn dns.google: it did not resolve on this runner' }
+  }
+
+  # A config whose chain lands on $landSite: -AllowVpn naming that landing does not open it
+  $landCfg = Join-Path $W 'land.yaml'
+  @"
+proxies:
+  - { name: front, type: socks5, server: $node, port: 1080 }
+  - { name: land, type: socks5, server: $landSite, port: 1080, dialer-proxy: front }
+"@ | Set-Content $landCfg -Encoding ascii
+  Ks Up -Config $landCfg -NodesFile $nodesTxt -AllowLanDns -AllowVpn $vpnSite, $landSite
+  Start-Sleep 1
+  Check "-AllowVpn naming a landing node ($landSite): it stays blocked on the egress rule" ok { Test-RuleBlocks $landSite }
+  Check '  ... and its own Block rule is there' ok { @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*landing*' }).Count -eq 1 }
+  if ($landSite -in $tcpSites) { Check "  ... TCP to $landSite blocked" blocked { P tcp $landSite 443 } }
+  Check "  ... the other -AllowVpn host ($vpnSite) is reachable" ok { P tcp $vpnSite 443 }
+
+  # Trusted networks. The runner's gateway, neighbour table, routes and adapters are never touched: a network change
+  # is the trusted list edited to name a fake gateway MAC instead of the real one, then one guard pass.
+  Remove-Item -LiteralPath $trustFile -Force -ErrorAction SilentlyContinue    # left over from a run that was cut short
+  Ks Up -NodesFile $nodesTxt -AllowLanDns -TrustedLan
+  Start-Sleep 1
+  Check '-TrustedLan: on a network nobody marked, the LAN is closed (egress rule)' ok { Test-RuleBlocks $lanTest }
+  if ($lanHost) { Check "  ... and TCP to $lanHost is blocked" blocked { P tcp $lanHost $lanPort } }
+  Check '  ... both rule sets and their checksums are saved' ok { (Test-Path (Join-Path $priv 'rules-lan.json')) -and (Test-Path (Join-Path $priv 'rules-nolan.json')) -and (Test-Path (Join-Path $priv 'variants.sha256')) }
+  foreach ($s in $tcpSites) { Check "  ... TCP to $s blocked" blocked { P tcp $s 443 } }
+  $trusted = $true
+  try { Ks Trust -Label e2e } catch { $trusted = $false }
+  if (-not $trusted) {
+    Write-Host '  SKIP  Trust: the script cannot tell this runner''s network (no gateway MAC address); the LAN stays closed'
+    Check '  ... and the LAN is still closed' ok { Test-RuleBlocks $lanTest }
+  } else {
+    $realMac = (([string]@(Get-Content -LiteralPath $trustFile)[0]).Trim() -split '\s+')[0]
+    Write-Host "    this network: $realMac"
+    Check 'Trust opens the LAN at once (egress rule)' ok { -not (Test-RuleBlocks $lanTest) }
+    if ($lanHost) { Check "  ... and TCP to $lanHost gets through" ok { P tcp $lanHost $lanPort } }
+    foreach ($s in $tcpSites) { Check "  ... the internet still only through the proxy: TCP to $s blocked" blocked { P tcp $s 443 } }
+    Check '  ... the list names this network as "mac label"' ok { $realMac -match '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' -and @(Get-Content -LiteralPath $trustFile) -contains "$realMac e2e" }
+    $nb = Get-NetNeighbor -IPAddress $gwRoute.NextHop -InterfaceIndex $gwRoute.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($nb) { Check '  ... by the MAC address of the default gateway' ok { ([string]$nb.LinkLayerAddress).ToLowerInvariant().Replace('-', ':') -eq $realMac } }
+
+    [IO.File]::WriteAllText($trustFile, "02:00:00:00:00:99 e2e`n")
+    Ks Guard
+    $st = Read-GuardStatus
+    Write-Host "    guard.json: $(Show-GuardStatus $st)"
+    Check 'on another network, a guard pass closes the LAN (egress rule)' ok { Test-RuleBlocks $lanTest }
+    if ($lanHost) { Check "  ... and TCP to $lanHost is blocked" blocked { P tcp $lanHost $lanPort } }
+    Check '  ... guard.json says why' ok { $st -and $st.ok -and $st.action -eq 'switched' -and $st.detail -eq 'network changed: LAN off' }
+    Ks Guard
+    $st = Read-GuardStatus
+    Check '  ... the rules match the saved fingerprint (the next pass finds them intact)' ok { $st -and $st.ok -and $st.action -eq 'none' -and $st.detail -eq 'intact' }
+
+    [IO.File]::WriteAllText($trustFile, "$realMac e2e`n")
+    Ks Guard
+    $st = Read-GuardStatus
+    Write-Host "    guard.json: $(Show-GuardStatus $st)"
+    Check 'back on the trusted network, a guard pass opens it again' ok { -not (Test-RuleBlocks $lanTest) }
+    if ($lanHost) { Check "  ... and TCP to $lanHost gets through" ok { P tcp $lanHost $lanPort } }
+    Check '  ... guard.json says so' ok { $st -and $st.ok -and $st.action -eq 'switched' -and $st.detail -eq 'network changed: LAN on (trusted network)' }
+    Remove-NetFirewallRule -Group Airtight
+    Ks Guard
+    Check 'rules removed: a guard pass puts back the trusted network''s rule set' ok { (Test-RuleBlocks $tcpSites[0]) -and -not (Test-RuleBlocks $lanTest) }
+    foreach ($s in $tcpSites) { Check "  ... still blocking TCP to $s" blocked { P tcp $s 443 } }
+
+    Ks Untrust
+    Check 'Untrust closes the LAN at once' ok { Test-RuleBlocks $lanTest }
+    if ($lanHost) { Check "  ... and TCP to $lanHost is blocked" blocked { P tcp $lanHost $lanPort } }
+
+    # A tampered rule set: the LAN one with its egress rule taken out, which would open everything if it were loaded
+    $lanVar = Join-Path $priv 'rules-lan.json'
+    $j = Get-Content -LiteralPath $lanVar -Raw | ConvertFrom-Json
+    $j.Rules = @($j.Rules | Where-Object { $_.DisplayName -notlike '*egress*' })
+    [IO.File]::WriteAllText($lanVar, (ConvertTo-Json -InputObject $j -Depth 6))
+    Ks Trust -Label e2e
+    Check 'a tampered rule set is never loaded: Trust leaves the LAN closed' ok { (Test-RuleBlocks $lanTest) -and (Test-RuleBlocks $tcpSites[0]) }
+    foreach ($s in $tcpSites) { Check "  ... and TCP to $s stays blocked" blocked { P tcp $s 443 } }
+    Ks Guard
+    $st = Read-GuardStatus
+    Write-Host "    guard.json: $(Show-GuardStatus $st)"
+    Check '  ... a guard pass refuses it too and says so (ok=false, action failed)' ok { $st -and -not $st.ok -and $st.action -eq 'failed' -and $st.detail -like 'network changed:*' }
+    Check '  ... and the previous rules stay' ok { (Test-RuleBlocks $lanTest) -and (Test-RuleBlocks $tcpSites[0]) }
+    Ks Untrust -All
+  }
+  Ks Up -NodesFile $nodesTxt -AllowLanDns
+  Check 'plain Up again: the trusted-LAN rule sets are gone' ok { -not (Test-Path (Join-Path $priv 'rules-lan.json')) -and -not (Test-Path (Join-Path $priv 'rules-nolan.json')) -and -not (Test-Path (Join-Path $priv 'variants.sha256')) }
+  Check '  ... and the LAN is open again as before (no -TrustedLan)' ok { -not (Test-RuleBlocks $lanTest) }
+  Remove-Item -LiteralPath $trustFile -Force -ErrorAction SilentlyContinue
+  Ks Down
+
+  Write-Host '10. Helper: one named standard user may start the fixed tasks, nobody else'
   $u1 = 'at-e2e-u1'; $u2 = 'at-e2e-u2'
   foreach ($u in $u1, $u2) { Remove-TestUser $u }    # left over from a run that was cut short
   $pw1 = New-TestPassword; $pw2 = New-TestPassword
@@ -434,7 +591,7 @@ try {
   if (-not $hadState) { Remove-Item (Join-Path $env:ProgramData 'Airtight') -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host '10. Down leaves the network as it was'
+Write-Host '11. Down leaves the network as it was'
 Check 'no Airtight rules left' ok { -not (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) }
 Check "TCP to $($tcpSites[0]) works again" ok { P tcp $tcpSites[0] 443 }
 

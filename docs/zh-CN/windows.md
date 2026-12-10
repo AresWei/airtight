@@ -94,6 +94,17 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 | 暂时完全关闭 | `.\airtight.ps1 Down` |
 | 查看状态 | `.\airtight.ps1 Status` |
 
+## 其他 VPN 与可信网络
+
+**和其他 VPN 共存。** TUN、TAP、WireGuard 网卡本来就不拦截，但其他 VPN 连自己服务器的流量走的是物理网卡，所以会被拦。`-AllowVpn 主机`（可多个）让它连上那台服务器；其余流量仍被拦截，落地节点即使写进去也照样拦截。
+
+**只在家里放行局域网。** 加 `-TrustedLan` 后，局域网（打印机、NAS、路由器管理页）只在你标记过的网络上放行；网络按路由器的 MAC 地址识别。其他网络上局域网也会被封锁。换网络时，守护只在 Up 时保存的两套规则之间切换。
+
+```powershell
+.\airtight.ps1 Up -Config auto -TrustedLan
+.\airtight.ps1 Trust -Label 家里       # 标记当前网络；Untrust 取消，Networks 列出
+```
+
 ## 守护与助手（可选）
 
 **守护：规则被改动时自动恢复。** SYSTEM 计划任务 `\Airtight\Guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `%ProgramData%\Airtight\guard.json`，桌面应用会显示。

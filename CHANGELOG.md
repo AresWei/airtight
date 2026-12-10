@@ -4,6 +4,7 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+- **Kill switch: only your core's own TUN, other VPNs, trusted networks.** On Linux and macOS, `up` now lets out only the TUN your config turns on (by name on Linux, by its address on macOS), not every TUN-like card; `--any-tun` keeps the old behaviour. `--allow-vpn HOST` (`-AllowVpn` on Windows) lets another VPN reach its server and nothing else. `--trusted-lan` (`-TrustedLan`) opens the LAN only on networks marked with `trust`, told by the router's MAC address; guard switches between the two saved rule sets when the network changes, and never loads a set whose checksum is off. Drills on all three systems.
 - **Windows kill switch: no gap on Refresh.** Refresh used to remove the old firewall rules before creating the new ones, which left a short moment with no protection. It now creates the new rules first and removes the old ones after.
 - **Linux kill switch: no gap on Refresh either.** Refresh deleted the nftables table and then loaded the new one, two separate steps. The swap is now one transaction.
 - **Windows kill switch: a turned-off network card no longer stops Up.** A card that was off or had no IP made Up fail with "The specified interface was not found". Such cards are now left out with a warning, and Refresh adds them once they are on.
@@ -39,6 +40,7 @@ Release notes are taken from this file: the section for a version becomes its Gi
 - **桌面应用启用严格的 CSP**：脚本只能来自应用自带的文件（禁用 `eval`），只能连接应用自身和泄漏检测所用的测试服务，不能加载插件或被外部页面嵌入。
 - **发布附带 SBOM**（`airtight-sbom.cdx.json`，CycloneDX 格式），列出应用所含的 Rust crate 和 npm 包，同样有构建来源证明和 `SHA256SUMS`。
 - **新增 OpenSSF Scorecard**：每周及每次推送到 main 时为仓库的供应链做法打分。
+- **kill switch：只放行内核自己的 TUN、与其他 VPN 共存、可信网络**：Linux 和 macOS 上，`up` 只放行配置里开启的那个 TUN（Linux 按名称，macOS 按地址），不再放行所有像 TUN 的网卡；`--any-tun` 保留旧行为。`--allow-vpn 主机`（Windows 为 `-AllowVpn`）只让另一个 VPN 连上它的服务器。`--trusted-lan`（`-TrustedLan`）只在用 `trust` 标记过的网络上放行局域网，网络按路由器 MAC 地址识别；换网络时守护在两套保存的规则之间切换，校验和不符的规则绝不加载。三个系统都有演练。
 - **守护：kill switch 被改动后自动恢复**：`guard-install`（Windows 为 `InstallGuard`）安装一个系统服务，每 5 秒检查一次规则；规则消失或被改动时，用你上次开启的那套规则重新加固，只用保存下来的内容（不做 DNS 查询、不加新地址，只会恢复或收紧）。它不会自行开启防护；Pause 的进程即使被结束，也会按时恢复。三个系统的演练都会在它背后删除、清空、放宽规则，并检查没有流量漏出。
 - **助手：开启、关闭、暂停不再输入密码**（默认关闭）：`helper-install --user 用户名`（Windows 为 `InstallHelper -User 用户名`）只允许一个用户以 root 执行七个固定命令（macOS、Linux 用 sudoers，Windows 用 SYSTEM 计划任务），不接受参数，不开网络端口。应用只在已安装的副本与自身脚本逐字节一致时才使用它。演练检查这个用户只能执行这些命令，其他用户什么都不能执行。
 - **应用内签名更新**（为发布配置好更新密钥后生效）：应用从 GitHub Releases 检查新版本，只有 minisign 签名与应用内置的公钥一致时才会安装；被改过的文件、用其他密钥签名的文件、下载不完整的文件都会被拒绝（有测试）。没有配置密钥时，应用的构建与以前完全相同。

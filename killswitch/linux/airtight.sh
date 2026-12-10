@@ -39,6 +39,17 @@ BOOT_CACHE="$STATE_DIR/boot.resolved"
 MARKS_CACHE="$STATE_DIR/marks"
 LAND_CACHE="$STATE_DIR/landings.resolved"
 LAND_ADDRS=()
+# The TUN names the rules accept (pinned to the core's own TUN at up), another VPN's servers (--allow-vpn)
+TUN_CACHE="$STATE_DIR/tun.names"
+VPN_CACHE="$STATE_DIR/vpn.resolved"
+VPN_ADDRS=()
+# Trusted networks (--trusted-lan): the LAN is open only on a network whose gateway is in this list.
+# Up renders both rule sets; guard swaps between them when the network changes, never anything else.
+NET_TRUST="$STATE_DIR/trusted-networks"
+VARIANT_LAN="$STATE_DIR/rules-lan.nft"
+VARIANT_NOLAN="$STATE_DIR/rules-nolan.nft"
+VARIANT_SUM="$STATE_DIR/variants.sha256"
+PROFILE_FILE="$STATE_DIR/profile"
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 # The last rule set that was applied, kept for guard: the file, its checksum and the fingerprint of the loaded table
 RULES_FILE="$STATE_DIR/rules.nft"
@@ -56,13 +67,18 @@ HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "paus
 
 # Chinese DoH used to resolve node domains (matches proxy-server-nameserver in the generated configs)
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
-TUN_NAMES=("Meta" "Mihomo" "mihomo" "tun*" "utun*" "clash*" "sing-box*")
+# Any TUN a mihomo-family client may name. Used only when the core's own TUN cannot be told (--any-tun, or no
+# tun section in the config); otherwise up pins the rules to that one interface, so another VPN's or a stray
+# tun* card is not let out.
+TUN_ANY=("Meta" "Mihomo" "mihomo" "tun*" "utun*" "clash*" "sing-box*")
+TUN_NAMES=("${TUN_ANY[@]}")
+TUN_EXTRA=() VPN_HOSTS=()
 LAN_V4=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255/32)
 LAN_V6=(fe80::/10 fc00::/7 ff00::/8)
 # Common mihomo-family core process names (Clash Verge Rev / Clash Party / FlClash / plain mihomo …)
 CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|FlClashCor)$'
 
-OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes OPT_CORE=yes
+OPT_LAN=yes OPT_LAN_DNS=no OPT_FORWARD=yes OPT_CORE=yes OPT_ANY_TUN=no OPT_TRUSTED_LAN=no
 # Marks on the proxy core's own sockets (mihomo routing-mark; 0x2024 is sing-tun's auto-redirect output mark).
 # Only privileged processes can set a mark, so ordinary apps cannot use it to get around the kill switch.
 CORE_MARKS=(6666 0x2024)
@@ -85,6 +101,11 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
   sudo ./airtight.sh up --config auto        自动从运行中的内核读取配置（推荐）
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
        选项：--tun NAME  --no-lan  --allow-lan-dns  --no-forward  --no-core-direct
+             --any-tun          接受任意 TUN 名称（默认只放行配置里内核自己的 TUN）
+             --allow-vpn 主机   同时放行另一个 VPN 的服务器（可重复）；它的网卡用 --tun 名称 放行
+             --trusted-lan      只在用 trust 标记过的网络上放行局域网
+  sudo ./airtight.sh trust [备注] | untrust [MAC|--all] | networks
+                                             把当前网络（按网关）标为可信 / 取消 / 列出
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
   sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行 120 秒（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
@@ -114,6 +135,11 @@ Usage:
   sudo ./airtight.sh up --config auto        read the config from the running core (recommended)
   sudo ./airtight.sh up --config FILE [--config FILE ...] [--nodes nodes.txt]
        options: --tun NAME  --no-lan  --allow-lan-dns  --no-forward  --no-core-direct
+                --any-tun          accept any TUN name (default: only the core's own TUN, read from the config)
+                --allow-vpn HOST   let another VPN's server through too (repeat for more); add --tun NAME for its card
+                --trusted-lan      open the LAN only on networks marked with "trust"
+  sudo ./airtight.sh trust [LABEL] | untrust [MAC|--all] | networks
+                                             mark this network (its gateway) as trusted, unmark it, list them
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -342,6 +368,55 @@ collect_nodes() {
   fi
 }
 
+# The config's tun section: "enable<TAB>device" per file (block or inline form)
+extract_tun() {
+  awk '
+    function out() { if (intun) print en "\t" d; intun = 0 }
+    /^tun:[ \t]*\{/ { s = $0; en = (s ~ /enable:[ \t]*true/) ? 1 : 0; d = ""
+      if (match(s, /device:[ \t]*["\x27]?[A-Za-z0-9_.-]+/)) { d = substr(s, RSTART, RLENGTH); sub(/^device:[ \t]*["\x27]?/, "", d) }
+      print en "\t" d; next }
+    /^[^ \t#]/ { out(); intun = ($0 ~ /^tun:[ \t]*(#.*)?$/); en = 0; d = ""; next }
+    intun && /^[ \t]+enable:[ \t]*true/ { en = 1 }
+    intun && /^[ \t]+device:/ { d = $0; sub(/^[ \t]+device:[ \t]*["\x27]?/, "", d); sub(/["\x27]?[ \t]*(#.*)?$/, "", d) }
+    END { out() }
+  ' "$@"
+}
+
+# The core's own TUN, from the configs: its device name when set, else the card that holds mihomo's TUN
+# address (198.18.0.1), else mihomo's default name. Nothing when no config turns TUN on.
+core_tun() {
+  local -a files=(); local f en d names="" live
+  while IFS= read -r f; do [[ -n $f && -r $f ]] && files+=("$f"); done < <(config_files "$@")
+  [[ ${#files[@]} -gt 0 ]] || return 0
+  while IFS=$'\t' read -r en d; do
+    [[ $en == 1 ]] || continue
+    if [[ -n $d ]]; then [[ $d =~ ^[A-Za-z0-9_.-]{1,15}$ ]] && names="$names $d"
+    else names="$names -"; fi
+  done < <(extract_tun "${files[@]}")
+  [[ -n $names ]] || return 0
+  for d in $names; do
+    if [[ $d == - ]]; then
+      live=$(ip -o -4 addr show 2>/dev/null | awk '$4 ~ /^198\.18\.0\.1\// { print $2; exit }')
+      if [[ -n $live && $live =~ ^[A-Za-z0-9_.-]{1,15}$ ]]; then echo "$live"; else echo "Meta*"; fi
+    else echo "$d"; fi
+  done | sort -u
+}
+
+# This network, told by its gateway's MAC address (lower case); nothing when it cannot be told
+current_net() {
+  local gw dev mac
+  read -r gw dev < <(ip -4 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { if ($i == "via") g = $(i+1); if ($i == "dev") d = $(i+1) } print g, d; exit }') || true
+  [[ -n ${gw:-} && -n ${dev:-} ]] || return 0
+  mac=$(ip neigh show "$gw" dev "$dev" 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "lladdr") { print tolower($(i+1)); exit } }')
+  [[ $mac =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] && echo "$mac"
+  return 0
+}
+net_trusted() {
+  local mac; mac=$(current_net)
+  [[ -n $mac && -r $NET_TRUST ]] && awk -v m="$mac" '$1 == m { f = 1 } END { exit !f }' "$NET_TRUST"
+}
+want_profile() { if net_trusted; then echo lan; else echo nolan; fi; }
+
 # ------------------------------------------------------------------ rules
 join_by() { local IFS=","; echo "$*"; }
 
@@ -363,6 +438,13 @@ render_ruleset() {
   [[ ${#l6[@]} -gt 0 ]] && f6=" elements = { $(join_by "${l6[@]}") };"
   echo "  set land4 { type ipv4_addr; flags interval; auto-merge;$f4 }"
   echo "  set land6 { type ipv6_addr; flags interval; auto-merge;$f6 }"
+  local p4=() p6=() va
+  for va in ${VPN_ADDRS[@]+"${VPN_ADDRS[@]}"}; do if is_ipv6 "$va"; then p6+=("$va"); else p4+=("$va"); fi; done
+  local g4="" g6=""
+  [[ ${#p4[@]} -gt 0 ]] && g4=" elements = { $(join_by "${p4[@]}") };"
+  [[ ${#p6[@]} -gt 0 ]] && g6=" elements = { $(join_by "${p6[@]}") };"
+  echo "  set vpn4 { type ipv4_addr; flags interval; auto-merge;$g4 }"
+  echo "  set vpn6 { type ipv6_addr; flags interval; auto-merge;$g6 }"
   echo "  set lan4 { type ipv4_addr; flags interval; elements = { $(join_by "${LAN_V4[@]}") }; }"
   echo "  set lan6 { type ipv6_addr; flags interval; elements = { $(join_by "${LAN_V6[@]}") }; }"
 
@@ -388,6 +470,8 @@ render_ruleset() {
     [[ $chain == output ]] && echo "    udp sport 68 udp dport 67 accept      # DHCP"
     echo "    ip daddr @nodes4 accept"
     echo "    ip6 daddr @nodes6 accept"
+    [[ $chain == output ]] && echo "    ip daddr @vpn4 accept                 # another VPN's servers (--allow-vpn)" \
+      && echo "    ip6 daddr @vpn6 accept"
     echo "    ip daddr @boot4 tcp dport { 53, 443 } accept"
     echo "    ip daddr @boot4 udp dport 53 accept"
     echo "    limit rate 10/minute log prefix \"airtight-$chain-drop: \" level info"
@@ -423,8 +507,24 @@ load_rules_file() {
 }
 
 apply_ruleset() {
-  local tmp; tmp=$(mktemp)
-  render_ruleset "$@" > "$tmp"
+  local tmp lan_was=$OPT_LAN profile=""; tmp=$(mktemp)
+  if [[ $OPT_TRUSTED_LAN == yes && $OPT_LAN == yes ]]; then
+    # Both rule sets now, from the same addresses; guard only ever swaps between these two
+    mkdir -p "$STATE_DIR"
+    OPT_LAN=yes; render_ruleset "$@" > "$VARIANT_LAN.new"
+    OPT_LAN=no;  render_ruleset "$@" > "$VARIANT_NOLAN.new"
+    OPT_LAN=$lan_was
+    nft -c -f "$VARIANT_LAN.new" && nft -c -f "$VARIANT_NOLAN.new" ||
+      { rm -f "$tmp" "$VARIANT_LAN.new" "$VARIANT_NOLAN.new"; die "$(L "Rule check failed" "规则校验失败")"; }
+    chmod 600 "$VARIANT_LAN.new" "$VARIANT_NOLAN.new"
+    mv -f "$VARIANT_LAN.new" "$VARIANT_LAN"; mv -f "$VARIANT_NOLAN.new" "$VARIANT_NOLAN"
+    { echo "lan $(sha256_of "$VARIANT_LAN")"; echo "nolan $(sha256_of "$VARIANT_NOLAN")"; } > "$VARIANT_SUM"
+    profile=$(want_profile)
+    if [[ $profile == lan ]]; then cp "$VARIANT_LAN" "$tmp"; else cp "$VARIANT_NOLAN" "$tmp"; fi
+  else
+    rm -f "$VARIANT_LAN" "$VARIANT_NOLAN" "$VARIANT_SUM" "$PROFILE_FILE"
+    render_ruleset "$@" > "$tmp"
+  fi
   nft -c -f "$tmp" || { rm -f "$tmp"; die "$(L "Rule check failed" "规则校验失败")"; }
   lock_take 30 || { rm -f "$tmp"; die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"; }
   load_rules_file "$tmp" || { rm -f "$tmp"; lock_drop; die "$(L "Could not load the rules" "规则加载失败")"; }
@@ -434,19 +534,45 @@ apply_ruleset() {
   sha256_of "$RULES_FILE" > "$RULES_SUM"
   rules_fp > "$FP_FILE"
   chmod 644 "$RULES_SUM" "$FP_FILE"
+  if [[ -n $profile ]]; then echo "$profile" > "$PROFILE_FILE"; chmod 644 "$PROFILE_FILE"; fi
   rm -f "$tmp" "$PAUSED_FILE"
   lock_drop
+}
+
+# Trusted-LAN mode: load the rule set this network calls for, when it is not the one loaded.
+# Only one of the two sets Up rendered, and only when its checksum holds. Caller holds the lock.
+# Prints the new profile when it switched; returns 1 when it should have switched but could not.
+switch_profile() {
+  [[ -s $VARIANT_SUM && -s $VARIANT_LAN && -s $VARIANT_NOLAN ]] || return 0
+  local want have file sum
+  want=$(want_profile); have=$(cat "$PROFILE_FILE" 2>/dev/null || true)
+  [[ $want != "$have" ]] || return 0
+  if [[ $want == lan ]]; then file=$VARIANT_LAN; else file=$VARIANT_NOLAN; fi
+  sum=$(awk -v k="$want" '$1 == k { print $2 }' "$VARIANT_SUM")
+  [[ ! -L $file && -n $sum && $(sha256_of "$file") == "$sum" ]] || return 1
+  nft -c -f "$file" >/dev/null 2>&1 && load_rules_file "$file" || return 1
+  cp "$file" "$RULES_FILE.new" && chmod 600 "$RULES_FILE.new" && mv -f "$RULES_FILE.new" "$RULES_FILE"
+  sha256_of "$RULES_FILE" > "$RULES_SUM"; rules_fp > "$FP_FILE"; chmod 644 "$RULES_SUM" "$FP_FILE"
+  echo "$want" > "$PROFILE_FILE"; chmod 644 "$PROFILE_FILE"
+  echo "$want"
 }
 
 # Parse flags (--config/--nodes are collected as-is into the PASS array)
 PASS=()
 need_val() { [[ $# -ge 2 ]] || die "$(L "$1 needs a value" "$1 需要一个参数")"; }
 parse_flags() {
-  PASS=()
+  PASS=(); TUN_EXTRA=(); VPN_HOSTS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
       --config|--nodes) need_val "$@"; PASS+=("$1" "$2"); shift 2 ;;
-      --tun) need_val "$@"; TUN_NAMES+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+      --tun) need_val "$@"
+        [[ $2 =~ ^[A-Za-z0-9_.*-]{1,16}$ ]] || die "$(L "Not an interface name: $2" "不是网卡名称：$2")"
+        TUN_EXTRA+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+      --any-tun) OPT_ANY_TUN=yes; PASS+=("$1"); shift ;;
+      --allow-vpn) need_val "$@"
+        [[ $2 =~ ^[A-Za-z0-9.:_/-]{1,253}$ ]] || die "$(L "Not a host or address: $2" "不是主机名或地址：$2")"
+        VPN_HOSTS+=("$2"); PASS+=("$1" "$2"); shift 2 ;;
+      --trusted-lan) OPT_TRUSTED_LAN=yes; PASS+=("$1"); shift ;;
       --no-lan) OPT_LAN=no; PASS+=("$1"); shift ;;
       --allow-lan-dns) OPT_LAN_DNS=yes; PASS+=("$1"); shift ;;
       --no-forward) OPT_FORWARD=no; PASS+=("$1"); shift ;;
@@ -460,6 +586,14 @@ load_saved_flags() {
   [[ -r $ARGS_FILE ]] || return 0
   local -a saved; eval "saved=($(cat "$ARGS_FILE"))"
   parse_flags "${saved[@]}"
+  load_caches_extra
+}
+# The pinned TUN names and the other VPN's addresses saved at up (no lookups)
+load_caches_extra() {
+  if [[ -s $TUN_CACHE ]]; then mapfile -t TUN_NAMES < "$TUN_CACHE"
+  else TUN_NAMES=("${TUN_ANY[@]}" ${TUN_EXTRA[@]+"${TUN_EXTRA[@]}"}); fi
+  VPN_ADDRS=(); [[ -s $VPN_CACHE ]] && mapfile -t VPN_ADDRS < "$VPN_CACHE"
+  return 0
 }
 
 # ------------------------------------------------------------------ commands
@@ -481,8 +615,27 @@ cmd_up() {
   printf '%s\n' "${CORE_MARKS[@]}" > "$MARKS_CACHE"
   mapfile -t LAND_ADDRS < <(landing_addrs "${pass[@]}")
   printf '%s\n' ${LAND_ADDRS[@]+"${LAND_ADDRS[@]}"} > "$LAND_CACHE"
+  local -a pinned=()
+  [[ $OPT_ANY_TUN == yes ]] || mapfile -t pinned < <(core_tun "${pass[@]}")
+  if [[ ${#pinned[@]} -gt 0 ]]; then
+    TUN_NAMES=("${pinned[@]}")
+    note "$(L "TUN pinned to the core's own: ${pinned[*]}" "TUN 已限定为内核自己的：${pinned[*]}")"
+  else
+    TUN_NAMES=("${TUN_ANY[@]}")
+    [[ $OPT_ANY_TUN == yes ]] || note "$(L "No tun section in the config, so any TUN name is accepted (${TUN_ANY[*]}); pass --tun NAME to pin it" "配置中没有 tun 段，接受任意 TUN 名称（${TUN_ANY[*]}）；可用 --tun 名称 限定")"
+  fi
+  local x; for x in ${TUN_EXTRA[@]+"${TUN_EXTRA[@]}"}; do [[ " ${TUN_NAMES[*]} " == *" $x "* ]] || TUN_NAMES+=("$x"); done
+  printf '%s\n' "${TUN_NAMES[@]}" > "$TUN_CACHE"
+  VPN_ADDRS=()
+  if [[ ${#VPN_HOSTS[@]} -gt 0 ]]; then
+    mapfile -t VPN_ADDRS < <(for x in "${VPN_HOSTS[@]}"; do resolve_host "$x"; done | sort -u)
+    [[ ${#VPN_ADDRS[@]} -gt 0 ]] || die "$(L "No address resolved for --allow-vpn ${VPN_HOSTS[*]}" "--allow-vpn ${VPN_HOSTS[*]} 没有解析到地址")"
+    note "$(L "Another VPN's servers allowed: ${VPN_ADDRS[*]}" "放行另一个 VPN 的服务器：${VPN_ADDRS[*]}")"
+  fi
+  printf '%s\n' ${VPN_ADDRS[@]+"${VPN_ADDRS[@]}"} > "$VPN_CACHE"
   apply_ruleset "${addrs[@]}"
   mark_active
+  [[ $OPT_TRUSTED_LAN == yes ]] && info "$(L "LAN on this network: $([[ $(cat "$PROFILE_FILE" 2>/dev/null) == lan ]] && echo "open (trusted)" || echo "closed (not trusted; run trust to mark it)")" "本网络的局域网：$([[ $(cat "$PROFILE_FILE" 2>/dev/null) == lan ]] && echo "放行（可信）" || echo "封锁（未标为可信，可执行 trust）")")"
   info "$(L "On: ${#addrs[@]} first-hop addresses allowed; LAN DNS $([[ $OPT_LAN_DNS == yes ]] && echo allowed || echo blocked); forwarded traffic $([[ $OPT_FORWARD == yes ]] && echo covered || echo not covered)" "已启用：放行 ${#addrs[@]} 个第一跳地址；局域网 DNS $([[ $OPT_LAN_DNS == yes ]] && echo 放行 || echo 封锁)；转发流量 $([[ $OPT_FORWARD == yes ]] && echo 受控 || echo 不管)")"
 }
 
@@ -674,6 +827,7 @@ rearm_saved() {
     [[ -s $MARKS_CACHE ]] && mapfile -t CORE_MARKS < "$MARKS_CACHE"
     [[ -s $LAND_CACHE ]] && mapfile -t LAND_ADDRS < "$LAND_CACHE"
     local -a addrs; mapfile -t addrs < "$NODES_CACHE"
+    [[ $OPT_TRUSTED_LAN == yes && $(want_profile) == nolan ]] && OPT_LAN=no
     tmp=$(mktemp) || return 1
     render_ruleset "${addrs[@]}" > "$tmp"
     if ! nft -c -f "$tmp" >/dev/null 2>&1 || ! load_rules_file "$tmp"; then rm -f "$tmp"; return 1; fi
@@ -712,7 +866,10 @@ guard_pass() {
   elif [[ -z $saved ]]; then reasons="${reasons}no saved fingerprint; "
   elif [[ $live != "$saved" ]]; then reasons="${reasons}rules changed; "; fi
   reasons=${reasons%; }
+  local nrc=0
   if [[ -z $reasons ]]; then
+    net_switch || nrc=$?
+    [[ $nrc -eq 1 ]] || { lock_drop; return $((nrc / 2)); }
     lock_drop; guard_status true none intact; info "$(L "Guard: rules intact" "守护：规则完好")"; return 0
   fi
   if ! rearm_saved; then
@@ -721,6 +878,10 @@ guard_pass() {
     live=$(rules_fp)
     if [[ -z $saved ]]; then saved=$live; printf '%s\n' "$saved" > "$FP_FILE"; chmod 644 "$FP_FILE"; fi
     [[ $live == "$saved" ]] || why="rules still differ after the reload"
+  fi
+  if [[ -z $why ]]; then
+    net_switch || nrc=$?
+    [[ $nrc -eq 1 ]] || { lock_drop; return $((nrc / 2)); }
   fi
   lock_drop
   if [[ -z $why ]]; then
@@ -733,11 +894,34 @@ guard_pass() {
   return 1
 }
 
+# Trusted-LAN mode, in a guard pass that holds the lock: swap to the other rule set when the network changed.
+# 0 when it swapped (and said so), 1 when there was nothing to do, 2 when it should have but could not.
+net_switch() {
+  local sw rc=0
+  [[ -s $VARIANT_SUM ]] || return 1
+  sw=$(switch_profile) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    guard_status false failed "network changed: the rules for it could not be loaded"
+    note "$(L "Guard: the network changed, but its rules could not be loaded; the previous rules stay" "守护：网络已变化，但对应规则无法加载，保留原规则")"
+    return 2
+  fi
+  [[ -n $sw ]] || return 1
+  if [[ $sw == lan ]]; then
+    guard_status true switched "network changed: LAN on (trusted network)"
+    info "$(L "Guard: network changed, LAN open (trusted network)" "守护：网络已变化，局域网放行（可信网络）")"
+  else
+    guard_status true switched "network changed: LAN off"
+    info "$(L "Guard: network changed, LAN closed (not a trusted network)" "守护：网络已变化，局域网封锁（非可信网络）")"
+  fi
+  return 0
+}
+
 # A cheap look at what guard checks
 quick_fp() {
   {
     nft -s list table inet "$TABLE" 2>/dev/null || echo missing
     [[ -e $STATE_DIR/active ]] && echo active
+    [[ -s $VARIANT_SUM ]] && { current_net; cat "$NET_TRUST" 2>/dev/null; }
     cat "$PAUSED_FILE" "$FP_FILE" 2>/dev/null || true
   } | sha256sum | awk '{print $1}'
 }
@@ -888,10 +1072,55 @@ cmd_helper_uninstall() {
   info "$(L "Helper removed" "已卸载辅助程序")"
 }
 
+# Trusted networks: a network is its gateway's MAC address. Only --trusted-lan reads this list.
+cmd_trust() {
+  need_root
+  local mac label="${*:-}"
+  mac=$(current_net)
+  [[ -n $mac ]] || die "$(L "Cannot tell this network (no default gateway with a known MAC address)" "无法识别当前网络（没有默认网关或其 MAC 地址）")"
+  label=${label//[$'\t\r\n']/ }; label=${label:0:40}
+  mkdir -p "$STATE_DIR"
+  lock_take 30 || die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"
+  { [[ -r $NET_TRUST ]] && awk -v m="$mac" '$1 != m' "$NET_TRUST"; echo "$mac${label:+ $label}"; } > "$NET_TRUST.new"
+  chmod 644 "$NET_TRUST.new"; mv -f "$NET_TRUST.new" "$NET_TRUST"
+  trust_apply
+  info "$(L "Trusted: $mac${label:+ ($label)}" "已标为可信：$mac${label:+（$label）}")"
+}
+cmd_untrust() {
+  need_root
+  local mac=${1:-}
+  [[ -r $NET_TRUST ]] || { info "$(L "No trusted networks" "没有可信网络")"; return 0; }
+  lock_take 30 || die "$(L "Another Airtight command is changing the rules; try again" "另一个 Airtight 命令正在修改规则，请稍后再试")"
+  if [[ $mac == --all ]]; then : > "$NET_TRUST"
+  else
+    [[ -n $mac ]] || mac=$(current_net)
+    mac=${mac,,}
+    [[ $mac =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || die "$(L "Give a MAC address, or --all" "请提供 MAC 地址，或 --all")"
+    awk -v m="$mac" '$1 != m' "$NET_TRUST" > "$NET_TRUST.new"; chmod 644 "$NET_TRUST.new"; mv -f "$NET_TRUST.new" "$NET_TRUST"
+  fi
+  trust_apply
+  info "$(L "Removed" "已移除")"
+}
+# With protection on in trusted-LAN mode, load the rule set the list now calls for. Caller holds the lock.
+trust_apply() {
+  if [[ -e $STATE_DIR/active && -s $VARIANT_SUM ]] && command -v nft >/dev/null; then
+    switch_profile >/dev/null || note "$(L "The rules for this network could not be loaded; the previous rules stay" "当前网络对应的规则无法加载，保留原规则")"
+  fi
+  lock_drop
+}
+cmd_networks() {
+  local mac; mac=$(current_net)
+  info "$(L "This network: ${mac:-unknown}$(net_trusted && echo " (trusted)")" "当前网络：${mac:-未知}$(net_trusted && echo "（可信）")")"
+  if [[ -s $NET_TRUST ]]; then cat "$NET_TRUST"; else info "$(L "No trusted networks" "没有可信网络")"; fi
+  [[ -s $PROFILE_FILE ]] && info "$(L "LAN now: " "局域网当前：")$(cat "$PROFILE_FILE")"
+  return 0
+}
+
 cmd_render() {
   local -a flags=() addrs=(); local a
   for a in "$@"; do if [[ $a == --* ]]; then flags+=("$a"); else addrs+=("$a"); fi; done
   parse_flags ${flags[@]+"${flags[@]}"}
+  TUN_NAMES=("${TUN_ANY[@]}")
   render_ruleset ${addrs[@]+"${addrs[@]}"}
 }
 
@@ -912,6 +1141,10 @@ case ${1:-} in
   guard-uninstall)  cmd_guard_uninstall ;;
   helper-install)   shift; cmd_helper_install "$@" ;;
   helper-uninstall) cmd_helper_uninstall ;;
+  trust)     shift; cmd_trust "$@" ;;
+  untrust)   shift; cmd_untrust "${1:-}" ;;
+  networks)  cmd_networks ;;
+  core-tun)  shift; core_tun "$@" ;;                             # preview: the TUN that up will pin to
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;
   nodes)     shift; collect_nodes "$@" ;;                    # preview: first-hop addresses that will be allowed
