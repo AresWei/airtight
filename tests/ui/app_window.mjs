@@ -38,7 +38,10 @@ const waitFor = async (script, what, ms = 15000) => {
   for (;;) {
     let v; try { v = await run(script); } catch { v = false; }
     if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) {
+      let at = "?"; try { at = await run("return location.href"); } catch {}
+      throw new Error(`timed out waiting for ${what} (the window shows ${at})`);
+    }
     await sleep(250);
   }
 };
@@ -48,12 +51,12 @@ try {
   await waitFor("return document.readyState === 'complete' && !!document.body", "the start page");
   const start = await run("return { url: location.href, title: document.title }");
   console.log(`  start page: ${start.url}`);
-  check("the app window opens its start page", /index\.html$|\/$/.test(new URL(start.url).pathname), start.url);
+  check("the app window opens its start page", /\/index\.html$|\/$/.test(new URL(start.url).pathname), start.url);
   await shot("app-window-start.png");
 
   for (const lang of ["en", "zh"]) {
     // collect script errors and CSP refusals from the moment the page starts
-    await run(`location.href = new URL("protect/index.html?lang=${lang}", location.href.replace(/[^/]*([?#].*)?$/, "")).href`);
+    await run(`location.href = new URL("/protect/index.html?lang=${lang}", location.href).href`);
     await waitFor("return location.pathname.endsWith('/protect/index.html') && document.readyState === 'complete'", "the Protect page");
     await run(`window.__errs = []; addEventListener("error", (e) => __errs.push(String(e.message || e)));
                document.addEventListener("securitypolicyviolation", (e) => __errs.push("CSP " + e.violatedDirective + " " + e.blockedURI));`);
