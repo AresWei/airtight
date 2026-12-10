@@ -214,8 +214,6 @@ jobs:
         with: {node-version: "22"}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {workspaces: app/src-tauri}
-      - name: tauri-driver (pinned)
-        run: cargo install tauri-driver --version 2.2.0 --locked
       - name: build the app (debug, the pages built in, no installers)
         working-directory: app
         run: npm ci && node build-ui.mjs && npx tauri build --debug --no-bundle
@@ -234,17 +232,28 @@ jobs:
           }
           "driver: $drv ($(& $drv --version))"
           "EDGE_DRIVER=$drv" >> $env:GITHUB_ENV
+      - name: the app starts on its own and opens its window
+        shell: pwsh
+        run: |
+          $p = Start-Process app\src-tauri\target\debug\airtight.exe -PassThru -RedirectStandardOutput app.out -RedirectStandardError app.err
+          Start-Sleep 15; $p.Refresh()
+          "running: $(-not $p.HasExited)  window: '$($p.MainWindowTitle)'"
+          Get-Content app.out, app.err -ErrorAction SilentlyContinue
+          if ($p.HasExited) { throw "the app exited ($($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force; Start-Sleep 2
       - name: the app's window
         shell: pwsh
         run: |
-          $d = Start-Process tauri-driver -ArgumentList '--native-driver', $env:EDGE_DRIVER -PassThru -NoNewWindow -RedirectStandardOutput tauri-driver.log -RedirectStandardError tauri-driver.err
+          $d = Start-Process $env:EDGE_DRIVER -ArgumentList '--port=4444', '--verbose', "--log-path=$PWD\edgedriver.log" -PassThru -NoNewWindow
           try { node tests/ui/app_window.mjs app/src-tauri/target/debug/airtight.exe ui-shots; $rc = $LASTEXITCODE }
-          finally { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue; Get-Process airtight, msedgedriver -ErrorAction SilentlyContinue | Stop-Process -Force }
+          finally { Stop-Process -Id $d.Id -Force -ErrorAction SilentlyContinue; Get-Process airtight -ErrorAction SilentlyContinue | Stop-Process -Force }
           exit $rc
-      - name: tauri-driver's log
+      - name: the driver's log
         if: failure()
         shell: pwsh
-        run: Get-Content tauri-driver.log, tauri-driver.err -ErrorAction SilentlyContinue
+        run: |
+          Get-Content edgedriver.log -Tail 200 -ErrorAction SilentlyContinue
+          Get-ChildItem $env:LOCALAPPDATA, $env:TEMP -Recurse -Filter DevToolsActivePort -ErrorAction SilentlyContinue | ForEach-Object FullName
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: {name: app-window-windows-shots, path: ui-shots, retention-days: 14}

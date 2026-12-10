@@ -4,7 +4,7 @@
 // Policy and talks to the app's real commands. Only reads and moves between pages; it never presses a button
 // that would ask for a password or change the system.
 //
-//   tauri-driver &   then   node tests/ui/app_window.mjs path/to/airtight [screenshot folder]
+//   tauri-driver &   (Windows: msedgedriver --port=4444)   then   node tests/ui/app_window.mjs path/to/airtight [shots]
 // No packages needed: WebDriver is plain HTTP.
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +32,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; ; i++) {
   try { await fetch(WD + "/status"); break; } catch { if (i > 50) throw new Error("tauri-driver is not listening"); await sleep(200); }
 }
-const session = await wd("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: app } } } });
+// Linux: tauri-driver in front of WebKit's driver. Windows: Microsoft's Edge WebDriver straight, which drives
+// the app's WebView2 (the same capabilities tauri-driver would send, and the driver's own log to read)
+const caps = win
+  ? { browserName: "webview2", "ms:edgeOptions": { binary: app, args: [], webviewOptions: {} } }
+  : { "tauri:options": { application: app } };
+const session = await wd("POST", "/session", { capabilities: { alwaysMatch: caps } });
 const id = session.sessionId;
 const run = (script, args = []) => wd("POST", `/session/${id}/execute/sync`, { script, args });
 const waitFor = async (script, what, ms = 15000) => {
