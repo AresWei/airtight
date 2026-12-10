@@ -315,11 +315,16 @@ sleep 3
 check "guard leaves it off after down (it never turns protection on)" denied in_c nft list table inet airtight
 check "  … and the network is back" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
 ks up --config "$W/client/config.yaml"
+# kill -9 the whole pause (ip, bash and the sleep it waits in), so it can never put the rules back itself:
+# only the guard can.
 ip netns exec at-client bash killswitch/linux/airtight.sh pause 2 > /dev/null 2>&1 &
 PAUSE_PID=$!
 sleep 0.7
 check "pause takes the rules down" denied in_c nft list table inet airtight
-kill -9 "$PAUSE_PID" 2>/dev/null || true; wait "$PAUSE_PID" 2>/dev/null || true
+kill_tree() { local p k; for p in "$@"; do k=$(pgrep -P "$p" | tr '\n' ' '); kill -9 "$p" 2>/dev/null || true; [[ -z $k ]] || kill_tree $k; done; }
+mapfile -t PAUSE_PIDS < <(pgrep -f '[a]irtight.sh pause 2')
+kill_tree "$PAUSE_PID" "${PAUSE_PIDS[@]}"; wait "$PAUSE_PID" 2>/dev/null || true
+check "  … the pause is gone without cleaning up" ok bash -c "! pgrep -f '[a]irtight.sh pause 2' >/dev/null && [[ -e '$AIRTIGHT_STATE_DIR/paused' ]]"
 check "a pause that is killed still ends: guard re-arms when its time runs out" ok rearmed_within 5
 check "  … guard says why" ok bash -c "grep -q 'pause ran out' '$AIRTIGHT_STATE_DIR/guard.json'"
 check "  … and TCP is blocked" blocked c_get http://11.0.0.20/
