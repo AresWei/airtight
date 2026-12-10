@@ -321,7 +321,7 @@ ip netns exec at-client bash killswitch/linux/airtight.sh pause 2 > /dev/null 2>
 PAUSE_PID=$!
 sleep 0.7
 check "pause takes the rules down" denied in_c nft list table inet airtight
-kill_tree() { local p k; for p in "$@"; do k=$(pgrep -P "$p" | tr '\n' ' '); kill -9 "$p" 2>/dev/null || true; [[ -z $k ]] || kill_tree $k; done; }
+kill_tree() { local p k; for p in "$@"; do k=$(pgrep -P "$p" | tr '\n' ' ' || true); kill -9 "$p" 2>/dev/null || true; [[ -z $k ]] || kill_tree $k; done; }
 mapfile -t PAUSE_PIDS < <(pgrep -f '[a]irtight.sh pause 2')
 kill_tree "$PAUSE_PID" "${PAUSE_PIDS[@]}"; wait "$PAUSE_PID" 2>/dev/null || true
 check "  … the pause is gone without cleaning up" ok bash -c "! pgrep -f '[a]irtight.sh pause 2' >/dev/null && [[ -e '$AIRTIGHT_STATE_DIR/paused' ]]"
