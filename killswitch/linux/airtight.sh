@@ -616,7 +616,7 @@ policy_ok() {
 policy_flags() {
   [[ -e $POLICY_FILE ]] || return 0
   if ! policy_ok; then
-    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")" >&2
+    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 ${POLICY_FILE}：它必须属于 root 且只有 root 可写")" >&2
     return 0
   fi
   local line k v x; local -a items
@@ -807,7 +807,7 @@ cmd_doctor() {
     [[ $s =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.) ]] && lan_dns+="$s "
   done
   if [[ -n $lan_dns ]]; then
-    warn_ "$(L "System DNS points at the LAN ($lan_dns): those queries skip the TUN, which is a leak. Airtight blocks them, so lookups will fail. Set system DNS to a public address (such as 1.1.1.1); the TUN hijacks it and hands it to the core" "系统 DNS 指向局域网（$lan_dns）：这类查询走局域网路由、绕过 TUN，本身就是泄漏。Airtight 会封锁它们（解析将失败）——请把系统 DNS 改为公网地址（如 223.5.5.5），它会被 TUN 劫持交给内核")"
+    warn_ "$(L "System DNS points at the LAN ($lan_dns): those queries skip the TUN, which is a leak. Airtight blocks them, so lookups will fail. Set system DNS to a public address (such as 1.1.1.1); the TUN hijacks it and hands it to the core" "系统 DNS 指向局域网（${lan_dns}）：这类查询走局域网路由、绕过 TUN，本身就是泄漏。Airtight 会封锁它们（解析将失败）——请把系统 DNS 改为公网地址（如 223.5.5.5），它会被 TUN 劫持交给内核")"
   else pass_ "$(L "System DNS does not point at the LAN" "系统 DNS 不指向局域网")"; fi
   if command -v resolvectl >/dev/null && systemctl is-active -q systemd-resolved 2>/dev/null; then
     if resolvectl status 2>/dev/null | grep -qiE 'DNSOverTLS.*yes|\+DNSOverTLS'; then
@@ -951,11 +951,11 @@ guard_pass() {
   lock_drop
   if [[ -z $why ]]; then
     guard_status true rearmed "$reasons"
-    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（$reasons）")"
+    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（${reasons}）")"
     return 0
   fi
   guard_status false failed "$reasons: $why"
-  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（$reasons：$why）")"
+  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（${reasons}：${why}）")"
   return 1
 }
 
@@ -1034,7 +1034,7 @@ root_path_ok() {
 install_copy() {
   local src want tmp
   src=$(readlink -f "$0")
-  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（$src），无法安装")"
+  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（${src}），无法安装")"
   want=$(sha256_of "$src")
   mkdir -p "$(dirname "$COPY")"
   if [[ $src != "$COPY" ]] && { [[ -L $COPY || ! -f $COPY ]] || [[ $(sha256_of "$COPY") != "$want" ]]; }; then
@@ -1125,7 +1125,7 @@ cmd_helper_install() {
   printf '{"user":"%s","uid":%s,"copy":"%s","sha256":"%s","sudoers":"%s","time":"%s"}\n' \
     "$user" "$uid" "$COPY" "$(sha256_of "$COPY")" "$SUDOERS_FILE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"
   chmod 644 "$tmp"; mv -f "$tmp" "$HELPER_JSON"
-  info "$(L "Helper on: $user may run, without a password, sudo $COPY with exactly one of:" "辅助程序已开启：$user 可免密码执行 sudo $COPY，参数只能是以下之一：")"
+  info "$(L "Helper on: $user may run, without a password, sudo $COPY with exactly one of:" "辅助程序已开启：$user 可免密码执行 sudo ${COPY}，参数只能是以下之一：")"
   for a in "${HELPER_CMDS[@]}"; do echo "    $a"; done
 }
 
@@ -1149,7 +1149,7 @@ cmd_trust() {
   { [[ -r $NET_TRUST ]] && awk -v m="$mac" '$1 != m' "$NET_TRUST"; echo "$mac${label:+ $label}"; } > "$NET_TRUST.new"
   chmod 644 "$NET_TRUST.new"; mv -f "$NET_TRUST.new" "$NET_TRUST"
   trust_apply
-  info "$(L "Trusted: $mac${label:+ ($label)}" "已标为可信：$mac${label:+（$label）}")"
+  info "$(L "Trusted: $mac${label:+ ($label)}" "已标为可信：$mac${label:+（${label}）}")"
 }
 cmd_untrust() {
   need_root

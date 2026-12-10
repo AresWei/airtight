@@ -516,15 +516,15 @@ core_tun() {
     [[ $en == 1 ]] || continue
     if [[ $d != - ]]; then
       if [[ $d =~ $UTUN_RE ]]; then out="${out}dev $d"$'\n'
-      else note "$(L "The config's TUN device \"$d\" is not a macOS utun name; going by the TUN's address alone" "配置中的 TUN 设备名「$d」不是 macOS 的 utun 名称，只按 TUN 地址识别")"; fi
+      else note "$(L "The config's TUN device \"$d\" is not a macOS utun name; going by the TUN's address alone" "配置中的 TUN 设备名「${d}」不是 macOS 的 utun 名称，只按 TUN 地址识别")"; fi
     fi
     [[ $v4 != - ]] || v4=$TUN_DEF4
     if c=$(cidr_net "$v4"); then out="${out}net $c"$'\n'
-    else out="${out}any"$'\n'; note "$(L "Cannot read the config's TUN address \"$v4\", so every utun is let out" "无法识别配置中的 TUN 地址「$v4」，放行所有 utun")"; fi
+    else out="${out}any"$'\n'; note "$(L "Cannot read the config's TUN address \"$v4\", so every utun is let out" "无法识别配置中的 TUN 地址「${v4}」，放行所有 utun")"; fi
     if [[ $ip6 == 1 ]]; then
       [[ $v6 != - ]] || v6=$TUN_DEF6
       if c=$(cidr_net "$v6"); then out="${out}net $c"$'\n'
-      else out="${out}any"$'\n'; note "$(L "Cannot read the config's TUN address \"$v6\", so every utun is let out" "无法识别配置中的 TUN 地址「$v6」，放行所有 utun")"; fi
+      else out="${out}any"$'\n'; note "$(L "Cannot read the config's TUN address \"$v6\", so every utun is let out" "无法识别配置中的 TUN 地址「${v6}」，放行所有 utun")"; fi
     fi
   done < <(extract_tun "${files[@]}")
   printf '%s' "$out" | sort -u
@@ -765,7 +765,7 @@ policy_ok() {
 policy_flags() {
   [[ -e $POLICY_FILE || -L $POLICY_FILE ]] || return 0
   if ! policy_ok; then
-    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")" >&2
+    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 ${POLICY_FILE}：它必须属于 root 且只有 root 可写")" >&2
     return 0
   fi
   local line k v x; local -a items
@@ -805,7 +805,7 @@ cmd_policy() {
       [[ ! -L $STATE_DIR ]] || die "$(L "$STATE_DIR is a symlink; not writing the policy" "$STATE_DIR 是符号链接，不写入策略")"
       # Only a policy this script would read is carried over: lines from an ignored file are not kept
       if [[ -e $POLICY_FILE || -L $POLICY_FILE ]] && ! policy_ok; then
-        note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")"
+        note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 ${POLICY_FILE}：它必须属于 root 且只有 root 可写")"
       fi
       tmp=$(mktemp "$STATE_DIR/.policy.XXXXXX")
       { if policy_ok; then grep -v "^$key=" "$POLICY_FILE"; fi; [[ -z $val || $val == off ]] || echo "$key=$val"; } > "$tmp" || true
@@ -989,14 +989,14 @@ cmd_doctor() {
     [[ $s =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]] && lan_dns+="$s "
   done
   if [[ -n $lan_dns ]]; then
-    warn_ "$(L "System DNS points at the LAN ($lan_dns): those queries skip the TUN. Airtight blocks them, so lookups will fail. Set a public address (such as 1.1.1.1) in System Settings → Network → Details → DNS, or turn on your client's option to set DNS automatically with TUN" "系统 DNS 指向局域网（$lan_dns）：这类查询绕过 TUN。Airtight 会封锁它们（解析将失败）——请在「系统设置 → 网络 → 详细信息 → DNS」改为公网地址（如 223.5.5.5），或开启客户端的「TUN 时自动设置 DNS」")"
+    warn_ "$(L "System DNS points at the LAN ($lan_dns): those queries skip the TUN. Airtight blocks them, so lookups will fail. Set a public address (such as 1.1.1.1) in System Settings → Network → Details → DNS, or turn on your client's option to set DNS automatically with TUN" "系统 DNS 指向局域网（${lan_dns}）：这类查询绕过 TUN。Airtight 会封锁它们（解析将失败）——请在「系统设置 → 网络 → 详细信息 → DNS」改为公网地址（如 223.5.5.5），或开启客户端的「TUN 时自动设置 DNS」")"
   else pass_ "$(L "System DNS does not point at the LAN" "系统 DNS 不指向局域网")"; fi
   local v6=""
   while read -r svc; do
     networksetup -getinfo "$svc" 2>/dev/null | grep -q '^IPv6: Automatic' && v6+="$svc "
   done < <(networksetup -listallnetworkservices 2>/dev/null | tail -n +2)
   if [[ -n $v6 ]]; then
-    warn_ "$(L "IPv6 is set to Automatic on: $v6. Before the kill switch is on, IPv6 may go direct (with it on, it is blocked). You can set IPv6 to Link-local only in Network settings" "这些网络服务开启了 IPv6 自动配置：$v6。kill switch 启用前 IPv6 可能直连（启用后会被拦截）；可在网络设置中将 IPv6 设为「仅本地链接」")"
+    warn_ "$(L "IPv6 is set to Automatic on: $v6. Before the kill switch is on, IPv6 may go direct (with it on, it is blocked). You can set IPv6 to Link-local only in Network settings" "这些网络服务开启了 IPv6 自动配置：${v6}。kill switch 启用前 IPv6 可能直连（启用后会被拦截）；可在网络设置中将 IPv6 设为「仅本地链接」")"
   else pass_ "$(L "IPv6 automatic configuration is off" "IPv6 自动配置已关闭")"; fi
   echo "  [INFO] $(L "Check by hand that iCloud Private Relay is off: it sends Safari traffic out through Apple relays, so the exit differs from your proxy" "请手动确认已关闭 iCloud 专用代理（Private Relay）：它会让 Safari 流量从 Apple 中继出网，出口与代理不一致")"
   local cpid cname cuid
@@ -1120,12 +1120,12 @@ guard_pass() {
     [[ $nrc -eq 1 ]] || { lock_drop; return $((nrc / 2)); }
     lock_drop
     guard_status true rearmed "$reasons"
-    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（$reasons）")"
+    info "$(L "Guard: re-armed from the saved rules ($reasons)" "守护：已用保存的规则重新加固（${reasons}）")"
     return 0
   fi
   lock_drop
   guard_status false failed "$reasons: $why"
-  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（$reasons：$why）")"
+  note "$(L "Guard: could not re-arm ($reasons: $why)" "守护：重新加固失败（${reasons}：${why}）")"
   return 1
 }
 
@@ -1207,7 +1207,7 @@ root_path_ok() {
 # The copy that guard and the helper run: root:wheel 755, byte for byte this script
 install_copy() {
   local src=$0 want tmp
-  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（$src），无法安装")"
+  [[ -f $src && -r $src ]] || die "$(L "Cannot read this script ($src) to install it" "无法读取本脚本（${src}），无法安装")"
   want=$(sha256_of "$src")
   mkdir -p "$COPY_DIR"
   [[ ! -L $STATE_DIR && ! -L $COPY_DIR ]] || die "$(L "$COPY_DIR or the folder above it is a symlink; not installing" "$COPY_DIR 或其上级是符号链接，不安装")"
@@ -1324,7 +1324,7 @@ cmd_trust() {
   { if [[ -r $NET_TRUST ]]; then awk -v m="$mac" '$1 != m' "$NET_TRUST"; fi; echo "$mac${label:+ $label}"; } > "$NET_TRUST.new"
   chmod 644 "$NET_TRUST.new"; mv -f "$NET_TRUST.new" "$NET_TRUST"
   trust_apply
-  info "$(L "Trusted: $mac${label:+ ($label)}" "已标为可信：$mac${label:+（$label）}")"
+  info "$(L "Trusted: $mac${label:+ ($label)}" "已标为可信：$mac${label:+（${label}）}")"
 }
 cmd_untrust() {
   need_root
