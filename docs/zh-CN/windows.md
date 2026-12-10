@@ -105,7 +105,7 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 .\airtight.ps1 Trust -Label 家里       # 标记当前网络；Untrust 取消，Networks 列出
 ```
 
-**每次 Up 都会用的设置：策略文件。** `Policy -Key 键 -Value 值` 把设置存进 `%ProgramData%\Airtight\policy`（只有 SYSTEM 和管理员能改，所有人可读），之后每次 `Up` 和 `Refresh` 都会把它加到你输入的参数上。键：`trusted-lan on|off` 和 `allow-vpn "主机 主机"`；值为 `off` 或空表示删除该键，`Policy` 查看，`Policy -Reset` 删除整个文件。其他人能改的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。
+**每次 Up 都会用的设置：策略文件。** `Policy -Key 键 -Value 值` 把设置存进 `%ProgramData%\Airtight\policy`（只有 SYSTEM 和管理员能改，所有人可读），之后每次 `Up` 和 `Refresh` 都会把它加到你输入的参数上。键：`trusted-lan on|off` 和 `allow-vpn "主机 主机"`；值为 `off` 或空表示删除该键，`Policy` 查看，`Policy -Reset` 删除整个文件。其他人能改的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。修改从下次 `Up` 或 `Refresh` 起生效；加上 `-Apply`，保护开着时会立即重建规则（桌面应用就是这样做的，所以改一次设置只输一次密码）。
 
 ```powershell
 .\airtight.ps1 Policy -Key trusted-lan -Value on

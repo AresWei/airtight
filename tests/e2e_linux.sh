@@ -410,6 +410,11 @@ check "a policy that anyone may write is ignored" denied test -e "$AIRTIGHT_STAT
 chmod 644 "$AIRTIGHT_STATE_DIR/policy"
 ks policy reset
 check "policy reset removes it" denied test -e "$AIRTIGHT_STATE_DIR/policy"
+# --apply: what the app sends, so that a change asks for the password once and holds at once
+check "policy set --apply with the kill switch on applies it in the same run" ok ks policy set trusted-lan on --apply
+check "  … the trusted-LAN rule sets are there at once" ok test -s "$AIRTIGHT_STATE_DIR/rules-lan.nft"
+check "policy reset --apply takes it away in the same run" ok ks policy reset --apply
+check "  … the trusted-LAN rule sets are gone at once" denied test -e "$AIRTIGHT_STATE_DIR/rules-lan.nft"
 ks untrust --all
 in_c ip addr del 192.168.77.2/24 dev at-c0; in_w ip addr del 192.168.77.1/24 dev at-w0
 ks up --config "$W/client/config.yaml"
@@ -419,6 +424,9 @@ check "the on/off marker for the desktop app says on" ok test -s "$AIRTIGHT_STAT
 echo "4. Kill switch off: the network is back"
 ks down
 check "  … and the marker is gone" blocked test -e "$AIRTIGHT_STATE_DIR/active"
+check "with it off, policy set --apply only saves the policy" ok ks policy set trusted-lan on --apply
+check "  … and does not turn the kill switch on" denied test -e "$AIRTIGHT_STATE_DIR/active"
+ks policy reset
 check "sites open again" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
 in_c ip addr add 11.0.0.77/24 dev at-c0
 check "without the kill switch the LocalNet path really goes out (so 3e tested something)" ok peer_is http://11.0.0.20/ 11.0.0.77

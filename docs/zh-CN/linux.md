@@ -107,7 +107,7 @@ sudo ./airtight.sh up --config auto --trusted-lan
 sudo ./airtight.sh trust 家里          # 标记当前网络；untrust 取消，networks 列出
 ```
 
-**每次 Up 都会用的设置：策略文件。** `policy set 键 值` 把设置存进 `/etc/airtight/policy`（属于 root，所有人可读），之后每次 `up`、`refresh` 和开机都会把它加到你输入的参数上。键：`trusted-lan on|off`、`any-tun on|off`、`allow-vpn "主机 主机"`、`tun "网卡 网卡"`；值为 `off` 或空表示删除该键，`policy` 查看，`policy reset` 删除整个文件。不属于 root 或其他人可写的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。
+**每次 Up 都会用的设置：策略文件。** `policy set 键 值` 把设置存进 `/etc/airtight/policy`（属于 root，所有人可读），之后每次 `up`、`refresh` 和开机都会把它加到你输入的参数上。键：`trusted-lan on|off`、`any-tun on|off`、`allow-vpn "主机 主机"`、`tun "网卡 网卡"`；值为 `off` 或空表示删除该键，`policy` 查看，`policy reset` 删除整个文件。不属于 root 或其他人可写的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。修改从下次 `up` 或 `refresh` 起生效；加上 `--apply`，保护开着时会立即重建规则（桌面应用就是这样做的，所以改一次设置只输一次密码）。
 
 ```bash
 sudo ./airtight.sh policy set trusted-lan on

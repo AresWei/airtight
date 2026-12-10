@@ -586,6 +586,15 @@ proxies:
   & icacls.exe $policyFile /reset /Q *> $null
   Ks Policy -Reset
   Check 'Policy -Reset removes it' ok { -not (Test-Path -LiteralPath $policyFile) }
+  # -Apply: what the app sends, so that a change asks for the password once and holds at once
+  Ks Policy -Key allow-vpn -Value $vpnSite -Apply
+  Start-Sleep 1
+  Check "Policy ... -Apply with the kill switch on applies it in the same run: $vpnSite let through (egress rule)" ok { -not (Test-RuleBlocks $vpnSite) }
+  Check '  ... and it says so' ok { ([string](Get-Content -LiteralPath (Join-Path $W 'ks.log') -Raw)) -match 'applying it now' }
+  Ks Policy -Reset -Apply
+  Start-Sleep 1
+  Check "Policy -Reset -Apply takes it away in the same run: $vpnSite blocked again (egress rule)" ok { Test-RuleBlocks $vpnSite }
+  Check '  ... and the policy is gone' ok { -not (Test-Path -LiteralPath $policyFile) }
   Ks Untrust -All
 
   Ks Up -NodesFile $nodesTxt -AllowLanDns

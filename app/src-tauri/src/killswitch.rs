@@ -265,9 +265,9 @@ pub fn policy_args(os: Os, key: &str, value: &str) -> Result<Vec<String>, String
         return Err(format!("{key}: only host names, addresses and networks, separated by spaces"));
     }
     Ok(if os == Os::Windows {
-        vec!["Policy".into(), "-Key".into(), key.into(), "-Value".into(), value]
+        vec!["Policy".into(), "-Key".into(), key.into(), "-Value".into(), value, "-Apply".into()]
     } else {
-        vec!["policy".into(), "set".into(), key.into(), value]
+        vec!["policy".into(), "set".into(), key.into(), value, "--apply".into()]
     })
 }
 
@@ -335,6 +335,11 @@ pub fn sh_quote(s: &str) -> String {
 }
 
 /// Single-quote for PowerShell: 'it''s'
+/// "-Name": a PowerShell parameter name, safe to write unquoted
+pub fn is_ps_param(s: &str) -> bool {
+    s.len() > 1 && s.starts_with('-') && s[1..].chars().all(|c| c.is_ascii_alphabetic())
+}
+
 pub fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
@@ -391,7 +396,13 @@ pub fn mac_shell(path: &str, hash: &str, lang: &str, args: &[String]) -> String 
 
 /// The PowerShell script Windows runs as administrator
 pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], out: &str) -> String {
-    let call = args.iter().map(|a| ps_quote(a)).collect::<Vec<_>>().join(" ");
+    // A quoted '-Config' reaches the script as a value, never as a parameter name, so names go in bare.
+    // Only "-" and letters are let through bare; everything else is quoted.
+    let call = args
+        .iter()
+        .map(|a| if is_ps_param(a) { a.clone() } else { ps_quote(a) })
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
                 "$ErrorActionPreference = 'Stop'; $env:AIRTIGHT_LANG = '{lang}'; $s = {}; $o = {}\n\
                  try {{\n\
@@ -450,18 +461,9 @@ pub fn run(dir: &Path, action: Action, lang: &str, no_core_direct: bool) -> Resu
 /// then, when protection is on, rebuild the rules so the change holds now and not only from the next "on".
 pub fn set_policy(dir: &Path, key: &str, value: &str, lang: &str) -> Result<Outcome, String> {
     let os = this_os();
-    let argv = policy_args(os, key, value)?;
-    let mut out = run_elevated(dir, lang, &argv)?;
-    if out.ok && marker(os).exists() {
-        let again = run(dir, Action::Refresh, lang, false)?;
-        out.ok = again.ok;
-        out.cancelled = again.cancelled;
-        out.helper = again.helper;
-        if !again.output.is_empty() {
-            out.output = format!("{}\n{}", out.output, again.output).trim().to_string();
-        }
-    }
-    Ok(out)
+    // --apply / -Apply: the script saves the policy and, when protection is on, refreshes in the same
+    // elevated run, so a change asks for the password once.
+    run_elevated(dir, lang, &policy_args(os, key, value)?)
 }
 
 fn run_elevated(dir: &Path, lang: &str, script_args: &[String]) -> Result<Outcome, String> {
@@ -538,9 +540,9 @@ mod tests {
 
     #[test]
     fn policy_changes_are_checked_before_any_prompt() {
-        assert_eq!(policy_args(Os::Linux, "trusted-lan", "on").unwrap(), ["policy", "set", "trusted-lan", "on"]);
+        assert_eq!(policy_args(Os::Linux, "trusted-lan", "on").unwrap(), ["policy", "set", "trusted-lan", "on", "--apply"]);
         assert_eq!(policy_args(Os::MacOs, "allow-vpn", " vpn.example.com,203.0.113.0/24 ").unwrap()[3], "vpn.example.com 203.0.113.0/24");
-        assert_eq!(policy_args(Os::Windows, "allow-vpn", "").unwrap(), ["Policy", "-Key", "allow-vpn", "-Value", ""]);
+        assert_eq!(policy_args(Os::Windows, "allow-vpn", "").unwrap(), ["Policy", "-Key", "allow-vpn", "-Value", "", "-Apply"]);
         assert!(policy_args(Os::Windows, "tun", "wg0").is_err(), "Windows takes no tun key");
         assert!(policy_args(Os::Linux, "trusted-lan", "yes").is_err());
         assert!(policy_args(Os::Linux, "allow-vpn", "a;rm -rf /").is_err());
@@ -595,6 +597,12 @@ mod tests {
         assert!(b64.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
         assert_eq!(encode_ps("ab"), "YQBiAA==");
         assert_eq!(ps_quote(r"C:\Users\o'neil\a.ps1"), r"'C:\Users\o''neil\a.ps1'");
+        assert!(is_ps_param("-Config") && is_ps_param("-Apply"));
+        for a in ["-", "Up", "-a;b", "-a b", "-$(x)", "--apply", "-Key'"] {
+            assert!(!is_ps_param(a), "{a} must stay quoted");
+        }
+        let inner = win_inner("C:\\a.ps1", "00", "en", &["Policy", "-Key", "allow-vpn", "-Value", "", "-Apply"].map(String::from), "o");
+        assert!(inner.contains("& $s 'Policy' -Key 'allow-vpn' -Value '' -Apply"), "{inner}");
     }
 
     #[test]
@@ -659,17 +667,23 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_verified_powershell_runs_only_the_unchanged_script() {
-        let (path, hash) = fake("ps1", "param([string]$A, [string]$B) Write-Host \"ran $env:AIRTIGHT_LANG $A $B\"\r\n");
+        let (path, hash) = fake(
+            "ps1",
+            "param([string]$A, [string]$B, [string[]]$Config = @(), [switch]$Apply) \
+             Write-Host \"ran $env:AIRTIGHT_LANG $A $B [$($Config -join ',')] $([bool]$Apply)\"\r\n",
+        );
         let p = path.to_string_lossy().to_string();
         let out = path.with_file_name("out.txt").to_string_lossy().to_string();
         let run = |hash: &str| {
             let _ = fs::remove_file(&out);
-            let inner = win_inner(&p, hash, "zh", &["Up".into(), "it's".into()], &out);
+            let args = ["Up", "it's", "-Config", "auto", "-Apply"].map(String::from);
+            let inner = win_inner(&p, hash, "zh", &args, &out);
             let st = Command::new("powershell.exe").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode_ps(&inner)])
                 .status().unwrap();
             (st.code(), fs::read_to_string(&out).unwrap_or_default().trim_start_matches('\u{feff}').trim().to_string())
         };
-        assert_eq!(run(&hash), (Some(0), "ran zh Up it's".to_string()));
+        // -Config and -Apply bind as names, not as values for $B
+        assert_eq!(run(&hash), (Some(0), "ran zh Up it's [auto] True".to_string()));
         let (code, text) = run(&"0".repeat(64));
         assert_eq!(code, Some(90));
         assert!(text.contains("refusing"));

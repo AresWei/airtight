@@ -107,7 +107,7 @@ sudo ./airtight.sh up --config auto --trusted-lan
 sudo ./airtight.sh trust home          # mark this network; untrust removes it, networks lists them
 ```
 
-**Settings every Up uses: the policy file.** `policy set KEY VALUE` keeps a setting in `/etc/airtight/policy` (root-owned, readable by everyone), and every `up`, `refresh` and boot adds it to the options you typed. Keys: `trusted-lan on|off`, `any-tun on|off`, `allow-vpn "HOST HOST"`, `tun "NAME NAME"`; `off` or an empty value removes a key, `policy` shows them, `policy reset` removes the file. A policy file that isn't root's, or that others can write, is ignored. The desktop app's switches and the helper use the same file.
+**Settings every Up uses: the policy file.** `policy set KEY VALUE` keeps a setting in `/etc/airtight/policy` (root-owned, readable by everyone), and every `up`, `refresh` and boot adds it to the options you typed. Keys: `trusted-lan on|off`, `any-tun on|off`, `allow-vpn "HOST HOST"`, `tun "NAME NAME"`; `off` or an empty value removes a key, `policy` shows them, `policy reset` removes the file. A policy file that isn't root's, or that others can write, is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `up` or `refresh`; add `--apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
 
 ```bash
 sudo ./airtight.sh policy set trusted-lan on

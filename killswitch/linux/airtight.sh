@@ -110,7 +110,7 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
              --trusted-lan      只在用 trust 标记过的网络上放行局域网
   sudo ./airtight.sh trust [备注] | untrust [MAC|--all] | networks
                                              把当前网络（按网关）标为可信 / 取消 / 列出
-  sudo ./airtight.sh policy [set 键 值 | reset]
+  sudo ./airtight.sh policy [set 键 值 | reset] [--apply]
                                              每次 up 都会加上的选项：trusted-lan on|off、any-tun on|off、
                                              allow-vpn "主机 ..."、tun "名称 ..."（值为空即清除）
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
@@ -147,7 +147,7 @@ Usage:
                 --trusted-lan      open the LAN only on networks marked with "trust"
   sudo ./airtight.sh trust [LABEL] | untrust [MAC|--all] | networks
                                              mark this network (its gateway) as trusted, unmark it, list them
-  sudo ./airtight.sh policy [set KEY VALUE | reset]
+  sudo ./airtight.sh policy [set KEY VALUE | reset] [--apply]
                                              options every up adds: trusted-lan on|off, any-tun on|off,
                                              allow-vpn "HOST ...", tun "NAME ..." (empty value clears)
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
@@ -633,12 +633,21 @@ policy_flags() {
     fi
   done < "$POLICY_FILE"
 }
+policy_apply() {
+  [[ $1 == yes ]] || return 0
+  if [[ -e $STATE_DIR/active ]]; then info "$(L "The kill switch is on: applying it now" "kill switch 已开启：现在应用")"; cmd_refresh
+  else info "$(L "The kill switch is off: the policy applies at the next up" "kill switch 未开启：策略在下次 up 时生效")"; fi
+}
 cmd_policy() {
+  # --apply: when the kill switch is on, refresh right away (one prompt in the app, not two)
+  local apply=no _p; local -a _rest=()
+  for _p in "$@"; do if [[ $_p == --apply ]]; then apply=yes; else _rest+=("$_p"); fi; done
+  set -- ${_rest[@]+"${_rest[@]}"}
   case ${1:-} in
     "")
       if [[ -s $POLICY_FILE ]]; then grep -vE '^[[:space:]]*(#|$)' "$POLICY_FILE" || true
       else info "$(L "No policy: up uses only its own options" "没有策略：up 只用它自己的选项")"; fi ;;
-    reset) need_root; rm -f "$POLICY_FILE"; info "$(L "Policy cleared" "已清除策略")" ;;
+    reset) need_root; rm -f "$POLICY_FILE"; info "$(L "Policy cleared" "已清除策略")"; policy_apply "$apply" ;;
     set)
       need_root
       local key=${2:-} val=${3:-} x; local -a items
@@ -653,8 +662,9 @@ cmd_policy() {
       mkdir -p "$STATE_DIR"
       { [[ -r $POLICY_FILE ]] && grep -v "^$key=" "$POLICY_FILE"; [[ -z $val || $val == off ]] || echo "$key=$val"; } > "$POLICY_FILE.new" || true
       chown root:root "$POLICY_FILE.new" 2>/dev/null || true; chmod 644 "$POLICY_FILE.new"; mv -f "$POLICY_FILE.new" "$POLICY_FILE"
-      info "$(L "Policy: $key=${val:-(cleared)}. It takes effect on the next up or refresh." "策略：$key=${val:-（已清除）}，下次 up 或 refresh 时生效")" ;;
-    *) die "$(L "Use: policy [set KEY VALUE | reset]" "用法：policy [set 键 值 | reset]")" ;;
+      info "$(L "Policy: $key=${val:-(cleared)}. It takes effect on the next up or refresh." "策略：$key=${val:-（已清除）}，下次 up 或 refresh 时生效")"
+      policy_apply "$apply" ;;
+    *) die "$(L "Use: policy [set KEY VALUE | reset] [--apply]" "用法：policy [set 键 值 | reset] [--apply]")" ;;
   esac
 }
 

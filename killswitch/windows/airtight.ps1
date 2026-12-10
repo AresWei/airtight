@@ -25,7 +25,7 @@
   .\airtight.ps1 Up -Config auto -TrustedLan # open the LAN only on networks marked with Trust
   .\airtight.ps1 Trust [-Label home] | Untrust [-Mac aa:bb:cc:dd:ee:ff | -All] | Networks
                                              # mark this network (its gateway's MAC address) as trusted, unmark it, list them
-  .\airtight.ps1 Policy [-Key trusted-lan|allow-vpn -Value VALUE | -Reset]
+  .\airtight.ps1 Policy [-Key trusted-lan|allow-vpn -Value VALUE | -Reset] [-Apply]
                                              # options every Up adds to its own (%ProgramData%\Airtight\policy):
                                              # trusted-lan on|off, allow-vpn "HOST ..." (an empty value or off clears the key);
                                              # with no options it shows the policy. Takes effect at the next Up or Refresh
@@ -52,7 +52,7 @@
   Up ... -TrustedLan              只在用 Trust 标记过的网络上放行局域网
   Trust [-Label 备注] | Untrust [-Mac MAC | -All] | Networks
                                   把当前网络（按网关的 MAC 地址）标为可信 / 取消 / 列出
-  Policy [-Key 键 -Value 值 | -Reset]
+  Policy [-Key 键 -Value 值 | -Reset] [-Apply]
                                   每次 Up 都会加上的选项（%ProgramData%\Airtight\policy）：trusted-lan on|off、
                                   allow-vpn "主机 ..."（值为空或 off 即清除该键）；不带选项时显示策略；下次 Up 或 Refresh 时生效
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
@@ -89,6 +89,7 @@ param(
   [string]$Key,
   [string[]]$Value = @(),
   [switch]$Reset,
+  [switch]$Apply,
   [string[]]$Bootstrap = @('223.5.5.5', '223.6.6.6', '1.12.12.12', '120.53.53.53', '119.29.29.29')
 )
 
@@ -826,6 +827,7 @@ function Invoke-Policy {
     $lock = Enter-RuleLock 30
     try { Remove-Item -LiteralPath $PolicyFile -Force -ErrorAction SilentlyContinue } finally { $lock.Dispose() }
     Write-Host (L 'airtight: policy cleared: Up uses only its own options from the next Up or Refresh' 'airtight: 已清除策略：下次 Up 或 Refresh 起，Up 只用它自己的选项')
+    if ($Apply) { Invoke-PolicyApply }
     return
   }
   if (-not $Key) {
@@ -858,6 +860,15 @@ function Invoke-Policy {
   } finally { $lock.Dispose() }
   if ($line) { Write-Host (L "airtight: policy: $line. It takes effect at the next Up or Refresh." "airtight: 策略：$line，下次 Up 或 Refresh 时生效") }
   else { Write-Host (L "airtight: policy: $k cleared. It takes effect at the next Up or Refresh." "airtight: 策略：已清除 $k，下次 Up 或 Refresh 时生效") }
+  if ($Apply) { Invoke-PolicyApply }
+}
+
+# Policy ... -Apply: when the kill switch is on, refresh right away (one prompt in the app, not two)
+function Invoke-PolicyApply {
+  if (Test-Path -LiteralPath $ActiveFile) {
+    Write-Host (L 'airtight: the kill switch is on: applying it now' 'airtight: kill switch 已开启：现在应用')
+    Invoke-Refresh
+  } else { Write-Host (L 'airtight: the kill switch is off: the policy applies at the next Up' 'airtight: kill switch 未开启：策略在下次 Up 时生效') }
 }
 
 # ------------------------------------------------------------------ commands
@@ -1419,18 +1430,22 @@ function Invoke-UninstallHelper {
   Write-Host (L 'airtight: helper removed' 'airtight: 助手已卸载')
 }
 
+# Up again with the saved command-line options (Invoke-Up reads the policy again). The variables set here are
+# this function's own; Invoke-Up, called from it, sees them (PowerShell's dynamic scope).
+function Invoke-Refresh {
+  if (-not (Test-Path $ArgsFile)) { throw (L 'No saved options: run Up first' '没有历史参数，请先执行 Up') }
+  $saved = Get-Content $ArgsFile -Raw | ConvertFrom-Json
+  $Config = @($saved.Config | Where-Object { $_ }); $NodesFile = $saved.NodesFile
+  $NoLan = [switch][bool]$saved.NoLan; $AllowLanDns = [switch][bool]$saved.AllowLanDns
+  $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
+  $AllowVpn = @($saved.AllowVpn | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  $TrustedLan = [switch][bool]$saved.TrustedLan
+  Invoke-Up
+}
+
 switch ($Action) {
   'Up'      { Invoke-Up }
-  'Refresh' {
-    if (-not (Test-Path $ArgsFile)) { throw (L 'No saved options: run Up first' '没有历史参数，请先执行 Up') }
-    $saved = Get-Content $ArgsFile -Raw | ConvertFrom-Json
-    $Config = @($saved.Config | Where-Object { $_ }); $NodesFile = $saved.NodesFile
-    $NoLan = [switch][bool]$saved.NoLan; $AllowLanDns = [switch][bool]$saved.AllowLanDns
-    $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
-    $AllowVpn = @($saved.AllowVpn | Where-Object { $_ } | ForEach-Object { [string]$_ })
-    $TrustedLan = [switch][bool]$saved.TrustedLan
-    Invoke-Up
-  }
+  'Refresh' { Invoke-Refresh }
   'Down'    { Invoke-Down }
   'Status'  {
     $rules = Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue

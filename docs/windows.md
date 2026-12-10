@@ -105,7 +105,7 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 .\airtight.ps1 Trust -Label home       # mark this network; Untrust removes it, Networks lists them
 ```
 
-**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off` and `allow-vpn "HOST HOST"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file.
+**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off` and `allow-vpn "HOST HOST"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `Up` or `Refresh`; add `-Apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
 
 ```powershell
 .\airtight.ps1 Policy -Key trusted-lan -Value on

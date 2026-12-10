@@ -656,6 +656,14 @@ grep -qF "Ignoring $STATE/policy" "$W/ks.log" || { echo "--- what up printed:"; 
 sudo chmod 644 "$STATE/policy"
 ks policy reset
 check "policy reset removes it" ok test ! -e "$STATE/policy"
+# --apply: what the app sends, so that a change asks for the password once and holds at once
+ks policy set trusted-lan on --apply
+check "policy set --apply with the kill switch on applies it in the same run: trusted-LAN rule sets saved" ok \
+  test -s "$STATE/rules-lan.pf"
+check "  … and it says so" ok grep -qF "applying it now" "$W/ks.log"
+ks policy reset --apply
+check "policy reset --apply takes it away in the same run" ok \
+  gone "$STATE/rules-lan.pf" "$STATE/rules-nolan.pf" "$STATE/variants.sha256" "$STATE/profile"
 ks untrust --all
 ks up --nodes "$W/nodes.txt" --allow-lan-dns
 check "plain up again: the trusted-LAN rule sets are gone" ok \
