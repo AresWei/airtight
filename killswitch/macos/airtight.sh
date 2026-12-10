@@ -15,6 +15,9 @@
 #        [--any-tun] [--tun NAME|CIDR] [--allow-vpn HOST] [--trusted-lan]
 #   sudo ./airtight.sh trust [LABEL] | untrust [MAC|--all] | networks
 #                                              mark this network (its gateway) as trusted, unmark it, list them
+#   sudo ./airtight.sh policy [set KEY VALUE | reset]
+#                                              options every up adds: trusted-lan on|off, any-tun on|off,
+#                                              allow-vpn "HOST ...", tun "NAME|CIDR ..." (empty value clears)
 #   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
 #   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
 #   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -52,6 +55,10 @@ VARIANT_LAN="$STATE_DIR/rules-lan.pf"
 VARIANT_NOLAN="$STATE_DIR/rules-nolan.pf"
 VARIANT_SUM="$STATE_DIR/variants.sha256"
 PROFILE_FILE="$STATE_DIR/profile"
+# Policy: options that every up adds to its own (set with "policy set"; root-owned, read only when not writable
+# by anyone else). It lets the desktop app and the helper's fixed "up --config auto" use them.
+POLICY_FILE="$STATE_DIR/policy"
+POLICY_KEYS="trusted-lan any-tun allow-vpn tun"
 TOKEN_FILE="$STATE_DIR/pf.token"
 PLIST="/Library/LaunchDaemons/dev.airtight.killswitch.plist"
 # The last rule set that was applied, kept for guard: the file, its checksum, the fingerprint of the
@@ -71,7 +78,7 @@ COPY_DIR="$STATE_DIR/bin"
 COPY="$COPY_DIR/airtight.sh"
 SUDOERS_FILE="/etc/sudoers.d/airtight"
 HELPER_JSON="$STATE_DIR/helper.json"
-HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard")
+HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard" "trust" "untrust")
 
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 LAN=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255 fe80::/10 fc00::/7 ff00::/8)
@@ -108,6 +115,9 @@ Airtight kill switch · macOS（pf）
              --trusted-lan      只在用 trust 标记过的网络上放行局域网
   sudo ./airtight.sh trust [备注] | untrust [MAC|--all] | networks
                                              把当前网络（按网关）标为可信 / 取消 / 列出
+  sudo ./airtight.sh policy [set 键 值 | reset]
+                                             每次 up 都会加上的选项：trusted-lan on|off、any-tun on|off、
+                                             allow-vpn "主机 ..."、tun "名称|网段 ..."（值为空即清除）
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
   sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
@@ -120,7 +130,8 @@ Airtight kill switch · macOS（pf）
                                              状态写在 /Library/Application Support/Airtight/guard.json
   sudo ./airtight.sh helper-install --user NAME | helper-uninstall
                                              （默认关闭）允许一个用户免密码执行固定的几条命令：
-                                             up --config auto [--no-core-direct]、down、pause 120、refresh、status、guard
+                                             up --config auto [--no-core-direct]、down、pause 120、refresh、status、guard、
+                                             trust、untrust（均不带参数）
                                              不开端口，不接受调用者的参数
 
 guard 与 helper 运行同一份已安装的副本 /Library/Application Support/Airtight/bin/airtight.sh
@@ -147,6 +158,9 @@ Usage:
                  --trusted-lan      open the LAN only on networks marked with "trust"
   sudo ./airtight.sh trust [LABEL] | untrust [MAC|--all] | networks
                                              mark this network (its gateway) as trusted, unmark it, list them
+  sudo ./airtight.sh policy [set KEY VALUE | reset]
+                                             options every up adds: trusted-lan on|off, any-tun on|off,
+                                             allow-vpn "HOST ...", tun "NAME|CIDR ..." (empty value clears)
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -161,7 +175,7 @@ Usage:
   sudo ./airtight.sh helper-install --user NAME | helper-uninstall
                                              (off by default) let one user run a fixed list of commands without a
                                              password: up --config auto [--no-core-direct], down, pause 120, refresh,
-                                             status, guard. No network port, no arguments from the caller
+                                             status, guard, trust, untrust. No network port, no arguments from the caller
 
 guard and the helper run the same installed copy, /Library/Application Support/Airtight/bin/airtight.sh
 (root-owned, writable only by root); it is removed when both are uninstalled.
@@ -246,6 +260,8 @@ cidr_net() {
   echo "$out/$n"
 }
 
+# A --allow-vpn value: a host name or an address (or CIDR), never one that lets everything out
+vpn_ok() { [[ $1 =~ $VPN_RE ]] && { is_ip "$1" || [[ $1 =~ $HOST_RE ]]; } && [[ $1 != */0 ]]; }
 # A --tun value → "dev NAME" (a card or interface group) or "net CIDR" (traffic on utun from that network)
 tun_spec() {
   local c
@@ -734,22 +750,88 @@ parse_flags() {
 
 load_saved_flags() {
   [[ -r $ARGS_FILE ]] || return 0
-  local -a saved; eval "saved=($(cat "$ARGS_FILE"))"
-  parse_flags "${saved[@]}"
+  local -a saved=() pol=(); local l
+  eval "saved=($(cat "$ARGS_FILE"))"
+  while IFS= read -r l; do pol+=("$l"); done < <(policy_flags 2>/dev/null)
+  parse_flags ${saved[@]+"${saved[@]}"} ${pol[@]+"${pol[@]}"}
+}
+
+# The policy as flags, one per line. Ignored (with a note) unless root owns it and nobody else may write it.
+policy_ok() {
+  [[ -f $POLICY_FILE && ! -L $POLICY_FILE ]] || return 1
+  local st; st=$(stat -f '%u %Lp' "$POLICY_FILE" 2>/dev/null) || return 1
+  [[ ${st%% *} == 0 ]] && ! (( (8#${st##* }) & 8#022 ))
+}
+policy_flags() {
+  [[ -e $POLICY_FILE || -L $POLICY_FILE ]] || return 0
+  if ! policy_ok; then
+    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")" >&2
+    return 0
+  fi
+  local line k v x; local -a items
+  local re_skip='^[[:space:]]*(#|$)' re_onoff='^(trusted-lan|any-tun)=(on|off)$' re_list='^(allow-vpn|tun)=(.*)$'
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ $re_skip ]] && continue
+    if [[ $line =~ $re_onoff ]]; then
+      [[ ${BASH_REMATCH[2]} == off ]] || echo "--${BASH_REMATCH[1]}"
+    elif [[ $line =~ $re_list ]]; then
+      k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+      items=(); read -r -a items <<< "$v"     # split on blanks, no globbing
+      for x in ${items[@]+"${items[@]}"}; do echo "--$k"; echo "$x"; done
+    else
+      note "$(L "Ignoring a policy line: $line" "忽略一行策略：$line")" >&2
+    fi
+  done < "$POLICY_FILE"
+  return 0
+}
+cmd_policy() {
+  case ${1:-} in
+    "")
+      if [[ -s $POLICY_FILE ]]; then grep -vE '^[[:space:]]*(#|$)' "$POLICY_FILE" || true
+      else info "$(L "No policy: up uses only its own options" "没有策略：up 只用它自己的选项")"; fi ;;
+    reset) need_root; rm -f "$POLICY_FILE"; info "$(L "Policy cleared" "已清除策略")" ;;
+    set)
+      need_root
+      local key=${2:-} val=${3:-} x tmp; local -a items=()
+      case $key in trusted-lan|any-tun|allow-vpn|tun) ;; *) die "$(L "Policy keys: $POLICY_KEYS" "可用的键：$POLICY_KEYS")" ;; esac
+      [[ $# -le 3 ]] || die "$(L "Give the value in one argument (quote a list)" "值请放在一个参数里（列表请加引号）")"
+      read -r -a items <<< "${val//,/ }"; val=${items[*]+"${items[*]}"}    # one space between items, no globbing
+      case $key in
+        trusted-lan|any-tun) [[ $val == on || $val == off ]] || die "$(L "$key takes on or off" "$key 只能是 on 或 off")" ;;
+        allow-vpn) for x in ${items[@]+"${items[@]}"}; do vpn_ok "$x" || die "$(L "Not a host or address: $x" "不是主机名或地址：$x")"; done ;;
+        tun) for x in ${items[@]+"${items[@]}"}; do tun_spec "$x" >/dev/null || die "$(L "Not an interface name or a network (CIDR): $x" "不是网卡名称或网段（CIDR）：$x")"; done ;;
+      esac
+      mkdir -p "$STATE_DIR"
+      [[ ! -L $STATE_DIR ]] || die "$(L "$STATE_DIR is a symlink; not writing the policy" "$STATE_DIR 是符号链接，不写入策略")"
+      # Only a policy this script would read is carried over: lines from an ignored file are not kept
+      if [[ -e $POLICY_FILE || -L $POLICY_FILE ]] && ! policy_ok; then
+        note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")"
+      fi
+      tmp=$(mktemp "$STATE_DIR/.policy.XXXXXX")
+      { if policy_ok; then grep -v "^$key=" "$POLICY_FILE"; fi; [[ -z $val || $val == off ]] || echo "$key=$val"; } > "$tmp" || true
+      chown root:wheel "$tmp" 2>/dev/null || true; chmod 644 "$tmp"; mv -f "$tmp" "$POLICY_FILE"
+      info "$(L "Policy: $key=${val:-(cleared)}. It takes effect on the next up or refresh." "策略：$key=${val:-（已清除）}，下次 up 或 refresh 时生效")" ;;
+    *) die "$(L "Use: policy [set KEY VALUE | reset]" "用法：policy [set 键 值 | reset]")" ;;
+  esac
 }
 
 # ------------------------------------------------------------------ commands
 cmd_up() {
   need_root
-  parse_flags "$@"
-  [[ ${#PASS[@]} -gt 0 ]] || die "$(L "Give at least --config (auto works) or --nodes" "至少提供 --config（可用 auto）或 --nodes")"
+  local -a cli=() pol=(); local l
+  cli=("$@")
+  while IFS= read -r l; do pol+=("$l"); done < <(policy_flags)
+  parse_flags ${cli[@]+"${cli[@]}"} ${pol[@]+"${pol[@]}"}
+  [[ ${#pol[@]} -eq 0 ]] || info "$(L "Policy adds: ${pol[*]}" "策略附加：${pol[*]}")"
+  local src=no; for l in ${PASS[@]+"${PASS[@]}"}; do [[ $l != --config && $l != --nodes ]] || src=yes; done
+  [[ $src == yes ]] || die "$(L "Give at least --config (auto works) or --nodes" "至少提供 --config（可用 auto）或 --nodes")"
   local -a pass=("${PASS[@]}")
-  local -a addrs=(); local l
+  local -a addrs=()
   while IFS= read -r l; do addrs+=("$l"); done < <(collect_nodes "${pass[@]}")
   [[ ${#addrs[@]} -gt 0 ]] || die "$(L "No first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)" "没有解析到任何第一跳节点地址，拒绝启用")"
   load_boot "${pass[@]}"
   mkdir -p "$STATE_DIR"
-  printf '%q ' "${pass[@]}" > "$ARGS_FILE"
+  printf '%q ' "${cli[@]}" > "$ARGS_FILE"     # the policy is read again at every up, refresh, boot and guard
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
   printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
   LAND_ADDRS=(); while IFS= read -r l; do [[ -n $l ]] && LAND_ADDRS+=("$l"); done < <(landing_addrs "${pass[@]}")
@@ -1312,6 +1394,7 @@ case ${1:-} in
   trust)     shift; cmd_trust "$@" ;;
   untrust)   shift; cmd_untrust "${1:-}" ;;
   networks)  cmd_networks ;;
+  policy)    shift; cmd_policy "$@" ;;
   core-tun)  shift; core_tun "$@" ;;                             # preview: what up will let out on utun
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;

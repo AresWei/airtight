@@ -10,6 +10,11 @@
 //! `InstallHelper -User NAME`), on, off and pause run without a password prompt: through sudo on
 //! macOS and Linux, through the helper's scheduled tasks on Windows. The app uses the helper only
 //! when the installed copy is byte for byte the script compiled into the app.
+//!
+//! The policy file (`policy` in the state folder, root-owned, world-readable) holds the options every
+//! "on" adds: trusted networks only, another VPN's servers, any TUN card. The app reads it directly and
+//! changes it with administrator rights (never through the helper); trusting or forgetting the current
+//! network goes through the helper when there is one.
 
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
@@ -86,7 +91,11 @@ pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<S
             (Action::Up, false) => "Up",
             (Action::Up, true) => "UpNoCoreDirect",
             (Action::Down, _) => "Down",
-            _ => "Pause",
+            (Action::Pause, _) => "Pause",
+            (Action::Refresh, _) => "Refresh",
+            (Action::Trust, _) => "Trust",
+            (Action::Untrust, _) => "Untrust",
+            (Action::Doctor, _) => return None,
         }
         .into()]),
         _ => Some(args(os, action, no_core_direct)),
@@ -189,6 +198,12 @@ pub enum Action {
     Down,
     Pause,
     Doctor,
+    /// rebuild the rules with the saved options and the policy (after a policy change)
+    Refresh,
+    /// trust the network this computer is on now: the LAN opens here (with trusted-lan)
+    Trust,
+    /// forget the network this computer is on now
+    Untrust,
 }
 
 impl Action {
@@ -198,6 +213,9 @@ impl Action {
             "down" => Self::Down,
             "pause" => Self::Pause,
             "doctor" => Self::Doctor,
+            "refresh" => Self::Refresh,
+            "trust" => Self::Trust,
+            "untrust" => Self::Untrust,
             _ => return None,
         })
     }
@@ -213,11 +231,102 @@ pub fn args(os: Os, action: Action, no_core_direct: bool) -> Vec<String> {
         Action::Pause if w => vec!["Pause".into(), "-Seconds".into(), PAUSE_SECONDS.to_string()],
         Action::Pause => vec!["pause".into(), PAUSE_SECONDS.to_string()],
         Action::Doctor => vec![if w { "Doctor" } else { "doctor" }.into()],
+        Action::Refresh => vec![if w { "Refresh" } else { "refresh" }.into()],
+        Action::Trust => vec![if w { "Trust" } else { "trust" }.into()],
+        Action::Untrust => vec![if w { "Untrust" } else { "untrust" }.into()],
     };
     if action == Action::Up && no_core_direct {
         v.push(if w { "-NoCoreDirect" } else { "--no-core-direct" }.into());
     }
     v
+}
+
+/// The keys the policy file takes on this system
+pub fn policy_keys(os: Os) -> &'static [&'static str] {
+    match os {
+        Os::Windows => &["trusted-lan", "allow-vpn"],
+        _ => &["trusted-lan", "any-tun", "allow-vpn", "tun"],
+    }
+}
+
+/// The script's arguments that set one policy key. An empty value or "off" removes the key.
+/// The script validates strictly; this keeps anything odd from reaching it at all.
+pub fn policy_args(os: Os, key: &str, value: &str) -> Result<Vec<String>, String> {
+    if !policy_keys(os).contains(&key) {
+        return Err(format!("unknown policy key: {key}"));
+    }
+    let value = value.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ");
+    let switch = matches!(key, "trusted-lan" | "any-tun");
+    if switch && !matches!(value.as_str(), "on" | "off" | "") {
+        return Err(format!("{key} takes on or off"));
+    }
+    let list_ok = |c: char| c.is_ascii_alphanumeric() || ".:-_/ ".contains(c);
+    if !switch && (value.len() > 2048 || !value.chars().all(list_ok)) {
+        return Err(format!("{key}: only host names, addresses and networks, separated by spaces"));
+    }
+    Ok(if os == Os::Windows {
+        vec!["Policy".into(), "-Key".into(), key.into(), "-Value".into(), value]
+    } else {
+        vec!["policy".into(), "set".into(), key.into(), value]
+    })
+}
+
+/// The policy file as key -> value, when the script would trust it (root-owned, not writable by others).
+/// Lines that are not key=value with a known key are left out, as the scripts leave them out.
+pub fn read_policy(os: Os) -> std::collections::BTreeMap<String, String> {
+    let path = state_dir(os).join("policy");
+    let mut map = std::collections::BTreeMap::new();
+    if !owned_by_root(&path) {
+        return map;
+    }
+    for line in fs::read_to_string(&path).unwrap_or_default().trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if let Some((k, v)) = line.split_once('=') {
+            let (k, v) = (k.trim(), v.trim());
+            if policy_keys(os).contains(&k) && !v.is_empty() {
+                map.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    map
+}
+
+#[derive(serde::Serialize, PartialEq, Debug)]
+pub struct Network {
+    /// the gateway's MAC address: how the scripts tell one network from another
+    pub mac: String,
+    pub label: String,
+}
+
+/// The trusted networks, one "MAC [label]" a line
+pub fn parse_networks(text: &str) -> Vec<Network> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut it = l.splitn(2, char::is_whitespace);
+            let mac = it.next()?.to_lowercase();
+            let hex = mac.split([':', '-']).collect::<Vec<_>>();
+            (hex.len() == 6 && hex.iter().all(|h| h.len() == 2 && h.chars().all(|c| c.is_ascii_hexdigit())))
+                .then(|| Network { mac: hex.join(":"), label: it.next().unwrap_or("").trim().to_string() })
+        })
+        .collect()
+}
+
+pub fn networks(os: Os) -> Vec<Network> {
+    let path = state_dir(os).join("trusted-networks");
+    if !owned_by_root(&path) {
+        return vec![];
+    }
+    parse_networks(&fs::read_to_string(path).unwrap_or_default())
+}
+
+/// Which rule set is up now with trusted-lan: "lan" or "nolan" (not readable on Windows)
+pub fn profile(os: Os) -> Option<String> {
+    let p = fs::read_to_string(state_dir(os).join("profile")).ok()?;
+    let p = p.trim();
+    matches!(p, "lan" | "nolan").then(|| p.to_string())
 }
 
 /// Single-quote for sh: 'it'\''s'
@@ -334,6 +443,29 @@ pub fn run(dir: &Path, action: Action, lang: &str, no_core_direct: bool) -> Resu
     if let Some(outcome) = run_helper(os, action, no_core_direct) {
         return Ok(outcome);
     }
+    run_elevated(dir, lang, &args(os, action, no_core_direct))
+}
+
+/// Change one policy key (always with administrator rights: the helper may not change the policy),
+/// then, when protection is on, rebuild the rules so the change holds now and not only from the next "on".
+pub fn set_policy(dir: &Path, key: &str, value: &str, lang: &str) -> Result<Outcome, String> {
+    let os = this_os();
+    let argv = policy_args(os, key, value)?;
+    let mut out = run_elevated(dir, lang, &argv)?;
+    if out.ok && marker(os).exists() {
+        let again = run(dir, Action::Refresh, lang, false)?;
+        out.ok = again.ok;
+        out.cancelled = again.cancelled;
+        out.helper = again.helper;
+        if !again.output.is_empty() {
+            out.output = format!("{}\n{}", out.output, again.output).trim().to_string();
+        }
+    }
+    Ok(out)
+}
+
+fn run_elevated(dir: &Path, lang: &str, script_args: &[String]) -> Result<Outcome, String> {
+    let os = this_os();
     let (bytes, name) = script(os);
     let dir = dir.join("killswitch");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -346,7 +478,7 @@ pub fn run(dir: &Path, action: Action, lang: &str, no_core_direct: bool) -> Resu
         &path.to_string_lossy(),
         &sha256(bytes),
         lang,
-        &args(os, action, no_core_direct),
+        script_args,
         &out.to_string_lossy(),
     );
     let mut cmd = Command::new(&program);
@@ -399,6 +531,35 @@ mod tests {
         assert_eq!(args(Os::MacOs, Action::Pause, false), ["pause", "120"]);
         assert_eq!(args(Os::Windows, Action::Down, true), ["Down"]);
         assert_eq!(Action::parse("rm -rf"), None);
+        assert_eq!(args(Os::Linux, Action::Trust, false), ["trust"]);
+        assert_eq!(args(Os::Windows, Action::Untrust, true), ["Untrust"]);
+        assert_eq!(args(Os::MacOs, Action::Refresh, false), ["refresh"]);
+    }
+
+    #[test]
+    fn policy_changes_are_checked_before_any_prompt() {
+        assert_eq!(policy_args(Os::Linux, "trusted-lan", "on").unwrap(), ["policy", "set", "trusted-lan", "on"]);
+        assert_eq!(policy_args(Os::MacOs, "allow-vpn", " vpn.example.com,203.0.113.0/24 ").unwrap()[3], "vpn.example.com 203.0.113.0/24");
+        assert_eq!(policy_args(Os::Windows, "allow-vpn", "").unwrap(), ["Policy", "-Key", "allow-vpn", "-Value", ""]);
+        assert!(policy_args(Os::Windows, "tun", "wg0").is_err(), "Windows takes no tun key");
+        assert!(policy_args(Os::Linux, "trusted-lan", "yes").is_err());
+        assert!(policy_args(Os::Linux, "allow-vpn", "a;rm -rf /").is_err());
+        assert!(policy_args(Os::Linux, "allow-vpn", "$(id)").is_err());
+        assert!(policy_args(Os::Linux, "allow-vpn", "wg*").is_err(), "no globbing characters");
+        assert!(policy_args(Os::Linux, "path", "/etc").is_err());
+        // the keys are the scripts' own
+        let unix = String::from_utf8_lossy(LINUX);
+        assert!(unix.contains(&format!("POLICY_KEYS=\"{}\"", policy_keys(Os::Linux).join(" "))));
+        assert!(String::from_utf8_lossy(MACOS).contains(&format!("POLICY_KEYS=\"{}\"", policy_keys(Os::MacOs).join(" "))));
+    }
+
+    #[test]
+    fn trusted_networks_are_read_like_the_scripts_read_them() {
+        let n = parse_networks("\u{feff}# list\nAA:bb:CC:00:11:22 Home wifi\n\nnot-a-mac x\n00-11-22-33-44-55\nzz:00:00:00:00:00\n");
+        assert_eq!(n, [
+            Network { mac: "aa:bb:cc:00:11:22".into(), label: "Home wifi".into() },
+            Network { mac: "00:11:22:33:44:55".into(), label: "".into() },
+        ]);
     }
 
     #[test]
@@ -446,7 +607,12 @@ mod tests {
         }
         assert_eq!(helper_args(Os::Linux, Action::Doctor, false), None);
         let win = String::from_utf8_lossy(WINDOWS);
-        for (a, strict, name) in [(Action::Up, false, "Up"), (Action::Up, true, "UpNoCoreDirect"), (Action::Down, false, "Down"), (Action::Pause, false, "Pause")] {
+        for a in [Action::Refresh, Action::Trust, Action::Untrust] {
+            let h = helper_args(Os::Linux, a, false).unwrap().join(" ");
+            assert!(unix.contains(&format!("\"{h}\"")), "{h} is one of HELPER_CMDS");
+            assert!(String::from_utf8_lossy(MACOS).contains(&format!("\"{h}\"")), "{h} is one of the macOS HELPER_CMDS");
+        }
+        for (a, strict, name) in [(Action::Up, false, "Up"), (Action::Up, true, "UpNoCoreDirect"), (Action::Down, false, "Down"), (Action::Pause, false, "Pause"), (Action::Refresh, false, "Refresh"), (Action::Trust, false, "Trust"), (Action::Untrust, false, "Untrust")] {
             assert_eq!(helper_args(Os::Windows, a, strict).unwrap(), [name]);
             assert!(win.contains(&format!("  {name} ")), "{name} is one of HelperTasks");
         }

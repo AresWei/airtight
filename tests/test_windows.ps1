@@ -39,3 +39,20 @@ Assert-Eq 'vpn-bad' @('0.0.0.0/0', '10.0.0.0/8', '127.0.0.1', '224.0.0.1', '1.2.
 Assert-Eq 'mac-norm' @(ConvertTo-MacAddress 'AA-BB-CC-0D-EE-FF') @('aa:bb:cc:0d:ee:ff')
 Assert-Eq 'mac-bad'  @(@('00-00-00-00-00-00', 'ff:ff:ff:ff:ff:ff', 'aa:bb:cc:dd:ee', 'aa:bb:cc:dd:ee:fg', 'x') | ForEach-Object { [string](ConvertTo-MacAddress $_) }) @('', '', '', '', '')
 Assert-Eq 'net-label' @(ConvertTo-NetLabel ("  home`tnet`n" + ('x' * 50))) @('home net ' + ('x' * 31))
+# Policy: trusted-lan on|off and allow-vpn hosts (each one checked like -AllowVpn); every other line is left out and named
+$p = ConvertFrom-PolicyText @('# a note', '', 'trusted-lan=on', 'allow-vpn=vpn.example.com, 203.0.113.7  bad;host', 'tun=Meta', 'trusted-lan=maybe')
+Assert-Eq 'policy-tl'      @($p.TrustedLan) @('True')
+Assert-Eq 'policy-vpn'     @($p.AllowVpn)   @('vpn.example.com', '203.0.113.7')
+Assert-Eq 'policy-ignored' @($p.Ignored)    @('allow-vpn bad;host', 'tun=Meta', 'trusted-lan=maybe')
+Assert-Eq 'policy-args'    @(Format-PolicyArgs $p) @('-TrustedLan -AllowVpn vpn.example.com,203.0.113.7')
+Assert-Eq 'policy-off'     @((ConvertFrom-PolicyText @('trusted-lan=on', 'trusted-lan=off')).TrustedLan) @('False')
+Assert-Eq 'policy-none'    @(Format-PolicyArgs (ConvertFrom-PolicyText @())) @('')
+# Policy -Key -Value: the line it writes ('' removes the key), and what it refuses before writing anything
+Assert-Eq 'policy-set' @((ConvertTo-PolicyLine 'trusted-lan' @('on')), (ConvertTo-PolicyLine 'Trusted-LAN' @('off')),
+    (ConvertTo-PolicyLine 'allow-vpn' @('a.example.com,203.0.113.0/24', 'b.example.com a.example.com')), (ConvertTo-PolicyLine 'allow-vpn' @('')),
+    (ConvertTo-PolicyLine 'allow-vpn' @('off'))) @('trusted-lan=on', '', 'allow-vpn=a.example.com 203.0.113.0/24 b.example.com', '', '')
+$bad = @(@('tun', 'Meta'), @('any-tun', 'on'), @('lan-everywhere', 'on'), @('trusted-lan', 'maybe'), @('trusted-lan', 'on on'),
+         @('allow-vpn', 'a;b'), @('allow-vpn', '0.0.0.0/0'), @('allow-vpn', 'ok.example.com 10.0.0.0/8'), @('allow-vpn=x', 'on'))
+Assert-Eq 'policy-refused' @($bad | ForEach-Object { $kv = $_; try { $null = ConvertTo-PolicyLine $kv[0] @($kv[1]); 'accepted' } catch { 'refused' } }) @($bad | ForEach-Object { 'refused' })
+$m = try { ConvertTo-PolicyLine 'tun' @('Meta') } catch { $_.Exception.Message }
+Assert-Eq 'policy-tun-msg' @([bool]($m -match 'Linux and macOS only')) @('True')

@@ -21,6 +21,8 @@
 #      server is let through with --allow-vpn (landings stay blocked), and with --trusted-lan the LAN is open
 #      only on a network marked trusted. A network change is made by editing the trusted list (a fake MAC
 #      for this gateway), never by touching the runner's gateway, ARP table, routes or interfaces.
+#      The policy file (what the desktop app sets) puts a plain up into trusted-LAN mode, survives refresh,
+#      and is ignored when anyone but root may write it.
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
@@ -60,6 +62,7 @@ COPY="$STATE/bin/airtight.sh"
 SUDOERS=/etc/sudoers.d/airtight
 GUARD_ON=no; HELPER_ON=no; U1=""; U2=""
 TN_STATE=""                  # the trusted-network list before section 10: "" untouched, none, or saved
+POL_STATE=""                 # the policy file before the drill: "" untouched, none, or saved (set aside meanwhile)
 
 cp "$MIHOMO" "$W/mihomo"; chmod 755 "$W/mihomo"
 cat > "$W/config.yaml" <<'YAML'
@@ -183,8 +186,17 @@ restore_trust() {
   esac
   TN_STATE=""
 }
+# Put the policy file back as it was before the drill (it is set aside so that every up here is the drill's own)
+restore_policy() {
+  case $POL_STATE in
+    none) sudo rm -f "$STATE/policy" ;;
+    saved) sudo rm -f "$STATE/policy"; sudo cp -pPR "$W/policy.saved" "$STATE/policy" ;;
+  esac
+  POL_STATE=""
+}
 cleanup() {
   restore_trust
+  restore_policy
   if [[ $GUARD_ON == yes ]]; then
     sudo AIRTIGHT_LANG=en bash "$KS" guard-uninstall >/dev/null 2>&1
     sudo launchctl bootout system/dev.airtight.guard >/dev/null 2>&1; sudo rm -f "$GUARD_PLIST"
@@ -219,6 +231,12 @@ GW=$(route -n get default | awk '/gateway:/{print $2}')
   sort -u | grep -vxF -e 1.1.1.1 -e 8.8.8.8 -e "$EVIL" -e "${STUN_HOST:-none}" > "$W/keep.txt"
 { cat "$W/keep.txt"; echo $NODE; } > "$W/nodes.txt"
 echo "nodes file: the test node and $(grep -c . "$W/keep.txt") runner address(es); gateway $GW"
+
+# A policy file adds options to every up: set it aside for the drill, and put it back at the end
+if [[ -e $STATE/policy || -L $STATE/policy ]]; then
+  sudo cp -pPR "$STATE/policy" "$W/policy.saved" && POL_STATE=saved || { echo "cannot set aside $STATE/policy"; exit 1; }
+else POL_STATE=none; fi
+sudo rm -f "$STATE/policy"
 
 start_core
 ks up --nodes "$W/nodes.txt" --allow-lan-dns
@@ -379,7 +397,7 @@ else
   else
     HELPER_ON=yes
     ks helper-install --user "$U1"
-    EXPECT=$(for a in "up --config auto" "up --config auto --no-core-direct" down "pause 120" refresh status guard; do
+    EXPECT=$(for a in "up --config auto" "up --config auto --no-core-direct" down "pause 120" refresh status guard trust untrust; do
       echo "$COPY $a"; done | sort)
     check "the copy is root:wheel, mode 755" ok test "$(stat -f '%Su:%Sg %Lp' "$COPY")" = "root:wheel 755"
     check "the copy is byte for byte the script" ok test "$(shasum -a 256 < "$COPY" | cut -d' ' -f1)" = "$(shasum -a 256 < "$KS" | cut -d' ' -f1)"
@@ -396,12 +414,18 @@ else
     check "$U1 cannot write the copy" ok not as_user "$U1" test -w "$COPY"
     check "the sudoers file is root:wheel, mode 440" ok test "$(stat -f '%Su:%Sg %Lp' "$SUDOERS")" = "root:wheel 440"
     got=$(allowed "$U1")
-    check "sudo -l lists exactly the 7 helper commands for $U1" ok test "$got" = "$EXPECT"
+    check "sudo -l lists exactly the 9 helper commands for $U1" ok test "$got" = "$EXPECT"
     [[ $got == "$EXPECT" ]] || { echo "--- listed"; echo "$got"; echo "--- sudo -l"; sudo sudo -l -U "$U1"; }
     check "sudo -l lists none of them for $U2" ok test -z "$(allowed "$U2")"
     check "helper.json names $U1" ok grep -qF "\"user\":\"$U1\"" "$STATE/helper.json"
     check "$U1 runs status as root without a password" ok as_user "$U1" sudo -n "$COPY" status
     check "$U1 runs one guard pass" ok as_user "$U1" sudo -n "$COPY" guard
+    # sudo -n -l COMMAND: only asks sudo whether it would run it (nothing runs, no network is marked)
+    check "$U1 may mark the current network (trust, no label)" ok as_user "$U1" sudo -n -l "$COPY" trust
+    check "  … and unmark it (untrust, no MAC)" ok as_user "$U1" sudo -n -l "$COPY" untrust
+    check "  … but not trust with a label" ok not as_user "$U1" sudo -n -l "$COPY" trust x
+    check "  … nor untrust --all" ok not as_user "$U1" sudo -n -l "$COPY" untrust --all
+    check "  … nor change the policy" ok not as_user "$U1" sudo -n -l "$COPY" policy set trusted-lan off
     check "$U1 may not run up with a config of its own" ok refused "$U1" sudo -n "$COPY" up --config /tmp/x
     check "$U1 may not add arguments" ok refused "$U1" sudo -n "$COPY" status --extra
     check "$U1 may not run a shell as root" ok refused "$U1" sudo -n /bin/sh -c id
@@ -420,7 +444,7 @@ else
   U1=""; U2=""
 fi
 
-echo "10. Only the core's own TUN; another VPN alongside; the LAN only on trusted networks"
+echo "10. Only the core's own TUN; another VPN alongside; the LAN only on trusted networks; the policy file"
 pf_rules() { sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null; }
 has_rule() { pf_rules | grep -qF -- "$1"; }
 gone() { local f; for f in "$@"; do [[ ! -e $f ]] || return 1; done; }
@@ -594,6 +618,44 @@ else
   check "  … and the internet stays blocked" blocked p tcp "$FIRST" 443
   ks untrust --all
 fi
+# The policy: what the desktop app sets, so that the helper's fixed "up --config auto" uses it too
+ksq() { sudo AIRTIGHT_LANG=en bash "$KS" "$@" >/dev/null 2>&1; }
+check "policy refuses an unknown key" ok not ksq policy set lan-everywhere on
+check "  … and a value that is not on or off" ok not ksq policy set trusted-lan maybe
+check "  … and a host list with odd characters" ok not ksq policy set allow-vpn 'a;b'
+check "  … and writes nothing when it refuses" ok test ! -e "$STATE/policy"
+ks policy set trusted-lan on
+check "policy set writes it root:wheel, mode 644" ok test "$(stat -f '%Su:%Sg %Lp' "$STATE/policy")" = "root:wheel 644"
+check "  … and anyone may read it back" ok bash -c "AIRTIGHT_LANG=en bash '$KS' policy | grep -qx trusted-lan=on"
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+check "the policy puts a plain up into trusted-LAN mode: both rule sets saved" ok \
+  test -s "$STATE/rules-lan.pf" -a -s "$STATE/rules-nolan.pf"
+check "  … and the profile says nolan" ok grep -qx nolan "$STATE/profile"
+check "  … the saved options hold only the command line (the policy is read again)" ok \
+  not sudo grep -q -- --trusted-lan "$STATE/macos.args"
+lan_is closed "  … so the LAN is closed on this unmarked network"
+check "  … the internet is still blocked" blocked p tcp "$FIRST" 443
+if [[ -z $NETMAC ]]; then
+  echo "  SKIP  this runner's network cannot be told: trust with no label, refresh and untrust under the policy are not run"
+else
+  ks trust
+  lan_is open "trust with no label (as the helper runs it) opens the LAN"
+  check "  … the list names this network, with no label" ok grep -qxF "$NETMAC" "$STATE/trusted-networks"
+  ks refresh
+  check "refresh keeps the policy's mode" ok bash -c "[[ -s '$STATE/rules-lan.pf' && \$(cat '$STATE/profile') == lan ]]"
+  lan_is open "  … and the LAN stays open"
+  ks untrust
+  lan_is closed "untrust with no MAC (as the helper runs it) closes the LAN"
+fi
+sudo chmod 666 "$STATE/policy"
+ks up --nodes "$W/nodes.txt" --allow-lan-dns
+check "a policy that anyone may write is ignored: no trusted-LAN rule sets after up" ok \
+  gone "$STATE/rules-lan.pf" "$STATE/rules-nolan.pf" "$STATE/variants.sha256" "$STATE/profile"
+check "  … and up says it ignored it" ok grep -qF "Ignoring $STATE/policy" "$W/ks.log"
+sudo chmod 644 "$STATE/policy"
+ks policy reset
+check "policy reset removes it" ok test ! -e "$STATE/policy"
+ks untrust --all
 ks up --nodes "$W/nodes.txt" --allow-lan-dns
 check "plain up again: the trusted-LAN rule sets are gone" ok \
   gone "$STATE/rules-lan.pf" "$STATE/rules-nolan.pf" "$STATE/variants.sha256" "$STATE/profile"

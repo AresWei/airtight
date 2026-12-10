@@ -95,6 +95,14 @@ sudo ./airtight.sh up --config auto --trusted-lan
 sudo ./airtight.sh trust home          # mark this network; untrust removes it, networks lists them
 ```
 
+**Settings every Up uses: the policy file.** `policy set KEY VALUE` keeps a setting in `/Library/Application Support/Airtight/policy` (root-owned, readable by everyone), and every `up`, `refresh` and boot adds it to the options you typed. Keys: `trusted-lan on|off`, `any-tun on|off`, `allow-vpn "HOST HOST"`, `tun "NAME NAME"`; `off` or an empty value removes a key, `policy` shows them, `policy reset` removes the file. A policy file that isn't root's, or that others can write, is ignored. The desktop app's switches and the helper use the same file.
+
+```bash
+sudo ./airtight.sh policy set trusted-lan on
+sudo ./airtight.sh policy set allow-vpn "vpn.example.com"
+sudo ./airtight.sh refresh             # apply now when the kill switch is on
+```
+
 ## Guard and helper (optional)
 
 **Guard: the rules are put back if something changes them.** LaunchDaemon `dev.airtight.guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `/Library/Application Support/Airtight/guard.json`, which the desktop app shows.
@@ -103,7 +111,7 @@ sudo ./airtight.sh trust home          # mark this network; untrust removes it, 
 sudo ./airtight.sh guard-install      # remove with sudo ./airtight.sh guard-uninstall
 ```
 
-**Helper: on, off and pause without a password prompt.** Off by default. a sudoers file, `/etc/sudoers.d/airtight` (checked with `visudo`), lets that one user run the root-owned copy in `/Library/Application Support/Airtight/bin/` with exactly `up --config auto`, `up --config auto --no-core-direct`, `down`, `pause 120`, `refresh`, `status` or `guard`, nothing else. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+**Helper: on, off and pause without a password prompt.** Off by default. a sudoers file, `/etc/sudoers.d/airtight` (checked with `visudo`), lets that one user run the root-owned copy in `/Library/Application Support/Airtight/bin/` with exactly `up --config auto`, `up --config auto --no-core-direct`, `down`, `pause 120`, `refresh`, `status`, `guard`, `trust` or `untrust` (this network, with no label or address), nothing else. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
 
 ```bash
 sudo ./airtight.sh helper-install --user "$USER"      # remove with sudo ./airtight.sh helper-uninstall

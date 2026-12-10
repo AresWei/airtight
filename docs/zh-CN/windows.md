@@ -105,6 +105,13 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 .\airtight.ps1 Trust -Label 家里       # 标记当前网络；Untrust 取消，Networks 列出
 ```
 
+**每次 Up 都会用的设置：策略文件。** `Policy -Key 键 -Value 值` 把设置存进 `%ProgramData%\Airtight\policy`（只有 SYSTEM 和管理员能改，所有人可读），之后每次 `Up` 和 `Refresh` 都会把它加到你输入的参数上。键：`trusted-lan on|off` 和 `allow-vpn "主机 主机"`；值为 `off` 或空表示删除该键，`Policy` 查看，`Policy -Reset` 删除整个文件。其他人能改的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。
+
+```powershell
+.\airtight.ps1 Policy -Key trusted-lan -Value on
+.\airtight.ps1 Refresh                 # kill switch 开着时立即生效
+```
+
 ## 守护与助手（可选）
 
 **守护：规则被改动时自动恢复。** SYSTEM 计划任务 `\Airtight\Guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `%ProgramData%\Airtight\guard.json`，桌面应用会显示。
@@ -113,7 +120,7 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 .\airtight.ps1 InstallGuard      # 卸载：.\airtight.ps1 UninstallGuard
 ```
 
-**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一组 SYSTEM 计划任务 `\Airtight\Up`、`UpNoCoreDirect`、`Down`、`Pause`、`Refresh`、`Status`，只有这一个用户可以启动（不能修改）；每个任务运行 `%ProgramFiles%\Airtight` 里副本的固定命令，不接受参数，输出写到 `helper-<名称>.txt`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
+**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一组 SYSTEM 计划任务 `\Airtight\Up`、`UpNoCoreDirect`、`Down`、`Pause`、`Refresh`、`Status`、`Trust`、`Untrust`（仅当前网络），只有这一个用户可以启动（不能修改）；每个任务运行 `%ProgramFiles%\Airtight` 里副本的固定命令，不接受参数，输出写到 `helper-<名称>.txt`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
 
 ```powershell
 .\airtight.ps1 InstallHelper -User $env:USERNAME      # 卸载：.\airtight.ps1 UninstallHelper

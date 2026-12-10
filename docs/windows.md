@@ -105,6 +105,13 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 .\airtight.ps1 Trust -Label home       # mark this network; Untrust removes it, Networks lists them
 ```
 
+**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off` and `allow-vpn "HOST HOST"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file.
+
+```powershell
+.\airtight.ps1 Policy -Key trusted-lan -Value on
+.\airtight.ps1 Refresh                 # apply now when the kill switch is on
+```
+
 ## Guard and helper (optional)
 
 **Guard: the rules are put back if something changes them.** SYSTEM scheduled task `\Airtight\Guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `%ProgramData%\Airtight\guard.json`, which the desktop app shows.
@@ -113,7 +120,7 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 .\airtight.ps1 InstallGuard      # remove with .\airtight.ps1 UninstallGuard
 ```
 
-**Helper: on, off and pause without a password prompt.** Off by default. SYSTEM scheduled tasks `\Airtight\Up`, `UpNoCoreDirect`, `Down`, `Pause`, `Refresh` and `Status` that only this one user may start (not change); each runs a fixed command line from the copy in `%ProgramFiles%\Airtight`, takes no arguments, and writes its output to `helper-<Name>.txt`. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+**Helper: on, off and pause without a password prompt.** Off by default. SYSTEM scheduled tasks `\Airtight\Up`, `UpNoCoreDirect`, `Down`, `Pause`, `Refresh`, `Status`, `Trust` and `Untrust` (this network only) that only this one user may start (not change); each runs a fixed command line from the copy in `%ProgramFiles%\Airtight`, takes no arguments, and writes its output to `helper-<Name>.txt`. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
 
 ```powershell
 .\airtight.ps1 InstallHelper -User $env:USERNAME      # remove with .\airtight.ps1 UninstallHelper

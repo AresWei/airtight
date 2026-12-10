@@ -20,8 +20,12 @@
 #      Trusted networks: with -TrustedLan the LAN is open only on a network marked with Trust; a network change (the
 #      trusted list edited to name a fake gateway MAC, so the runner's real network is never touched) and a guard pass
 #      close it, the way back opens it, Untrust closes it, and a tampered saved rule set is never loaded.
+#      Policy: bad keys and values are refused; trusted-lan=on and allow-vpn put a plain Up (and Refresh) into
+#      trusted-LAN mode with that host let through, Trust with no label opens the LAN, a policy that ordinary users
+#      may change is ignored, and Policy -Reset removes it.
 #  10. Helper: one named standard user may start the fixed SYSTEM tasks and another may not (the task's security
-#      descriptor, and a real start as each user where the runner allows a process under another account).
+#      descriptor, and a real start as each user where the runner allows a process under another account); the Trust
+#      and Untrust tasks mark and unmark this network and go away with the helper.
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
@@ -103,6 +107,8 @@ $guardJson = Join-Path $adir 'guard.json'
 $copy = Join-Path $env:ProgramFiles 'Airtight\airtight.ps1'
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $script:guardTouched = $false; $script:helperTouched = $false; $script:testUsers = @(); $script:seclogonStarted = $false
+$policyFile = Join-Path $adir 'policy'
+$script:policyTouched = $false; $script:netMac = $null
 # Run by a test user: start the helper's Status task (Start-ScheduledTask, schtasks if that cmdlet is not usable)
 $startStatus = @'
 try { Start-ScheduledTask -TaskPath '\Airtight\' -TaskName Status -ErrorAction Stop; exit 0 }
@@ -227,6 +233,7 @@ function Test-ReadRunOnly([string]$Rights) {
 # ------------------------------------------------------------------ setup
 $profiles = Get-NetFirewallProfile | Select-Object Name, Enabled
 $hadState = Test-Path (Join-Path $env:ProgramData 'Airtight')
+Remove-Item -LiteralPath $policyFile -Force -ErrorAction SilentlyContinue    # left over from a run that was cut short
 New-Item -ItemType Directory -Force $W | Out-Null
 Copy-Item $env:MIHOMO (Join-Path $W 'mihomo.exe') -Force
 @'
@@ -512,6 +519,75 @@ proxies:
     Check '  ... and the previous rules stay' ok { (Test-RuleBlocks $lanTest) -and (Test-RuleBlocks $tcpSites[0]) }
     Ks Untrust -All
   }
+
+  # The policy: what the desktop app sets, so that the helper's fixed "Up -Config auto" uses it too. As above, the
+  # runner's network is never touched and the LAN checks are made on the egress rule.
+  Remove-Item -LiteralPath $trustFile -Force -ErrorAction SilentlyContinue
+  $argsJson = Join-Path $adir 'windows.args.json'
+  $profileTxt = Join-Path $priv 'profile'
+  $script:policyTouched = $true
+  $badPolicy = @(@('an unknown key', 'lan-everywhere', 'on'), @('a Linux and macOS key (tun)', 'tun', 'Meta'),
+                 @('a value that is not on or off', 'trusted-lan', 'maybe'), @('a host list with odd characters', 'allow-vpn', 'a;b'),
+                 @('a network wider than /16', 'allow-vpn', '0.0.0.0/0'))
+  foreach ($c in $badPolicy) {
+    $refused = $false
+    try { Ks Policy -Key $c[1] -Value $c[2] } catch { $refused = $true }
+    Check "Policy refuses $($c[0]) ($($c[1]) $($c[2])) and writes nothing" ok { $refused -and -not (Test-Path -LiteralPath $policyFile) }
+  }
+  Ks Policy -Key trusted-lan -Value on
+  Ks Policy -Key allow-vpn -Value $vpnSite
+  Check 'Policy writes trusted-lan=on and allow-vpn, one key a line' ok { $l = @(Get-Content -LiteralPath $policyFile); ($l -contains 'trusted-lan=on') -and ($l -contains "allow-vpn=$vpnSite") -and $l.Count -eq 2 }
+  $unsafe = @(Get-UnsafeWriters $policyFile)
+  if ($unsafe.Count) { Write-Host "    can change it: $($unsafe -join '; ')" }
+  Check '  ... owned by Administrators, and only SYSTEM and Administrators can change it' ok { -not $unsafe.Count }
+  Ks Policy
+  Check '  ... Policy with no options shows what every Up adds' ok { ([string](Get-Content -LiteralPath (Join-Path $W 'ks.log') -Raw)) -match "every Up adds: -TrustedLan -AllowVpn $([regex]::Escape($vpnSite))" }
+
+  Ks Up -NodesFile $nodesTxt -AllowLanDns
+  Start-Sleep 1
+  Check 'the policy puts a plain Up into trusted-LAN mode: both rule sets saved, profile nolan' ok { (Test-Path (Join-Path $priv 'rules-lan.json')) -and (Test-Path (Join-Path $priv 'rules-nolan.json')) -and ([string](Get-Content -LiteralPath $profileTxt -Raw)).Trim() -eq 'nolan' }
+  Check '  ... the LAN is closed on this unmarked network (egress rule)' ok { Test-RuleBlocks $lanTest }
+  Check "  ... the policy's allow-vpn host $vpnSite is let through (egress rule)" ok { -not (Test-RuleBlocks $vpnSite) }
+  Check "  ... TCP to $vpnSite gets through" ok { P tcp $vpnSite 443 }
+  foreach ($s in @($tcpSites | Where-Object { $_ -ne $vpnSite })) { Check "  ... TCP to $s still blocked" blocked { P tcp $s 443 } }
+  Check '  ... windows.args.json keeps the command line only (no TrustedLan, no AllowVpn)' ok { $a = Get-Content -LiteralPath $argsJson -Raw | ConvertFrom-Json; (-not $a.TrustedLan) -and -not @($a.AllowVpn | Where-Object { $_ }).Count }
+
+  $trustedP = $true
+  try { Ks Trust } catch { $trustedP = $false }
+  $wantProfile = 'nolan'
+  if (-not $trustedP) {
+    Write-Host '  SKIP  Trust with no label: the script cannot tell this runner''s network (no gateway MAC address); the LAN stays closed'
+    Check '  ... and the LAN is still closed' ok { Test-RuleBlocks $lanTest }
+  } else {
+    $wantProfile = 'lan'
+    $script:netMac = (([string]@(Get-Content -LiteralPath $trustFile)[0]).Trim() -split '\s+')[0]
+    Check 'Trust with no label (as the helper runs it) opens the LAN (egress rule)' ok { -not (Test-RuleBlocks $lanTest) }
+    Check '  ... and lists this network with no label' ok { ($script:netMac -match '^([0-9a-f]{2}:){5}[0-9a-f]{2}$') -and (@(Get-Content -LiteralPath $trustFile | ForEach-Object { ([string]$_).Trim() }) -contains $script:netMac) }
+    foreach ($s in $tcpSites) { if ($s -ne $vpnSite) { Check "  ... TCP to $s still blocked" blocked { P tcp $s 443 } } }
+  }
+  Ks Refresh
+  Start-Sleep 1
+  Check "Refresh keeps the policy's mode: both rule sets, profile $wantProfile" ok { (Test-Path (Join-Path $priv 'rules-lan.json')) -and (Test-Path (Join-Path $priv 'rules-nolan.json')) -and ([string](Get-Content -LiteralPath $profileTxt -Raw)).Trim() -eq $wantProfile }
+  Check "  ... the LAN stays $(if ($trustedP) { 'open' } else { 'closed' }) (egress rule)" ok { (Test-RuleBlocks $lanTest) -ne $trustedP }
+  Check '  ... and the allow-vpn host is still let through' ok { -not (Test-RuleBlocks $vpnSite) }
+  if ($trustedP) {
+    Ks Untrust
+    Check 'Untrust (as the helper runs it) closes the LAN again' ok { Test-RuleBlocks $lanTest }
+  }
+
+  Ks Policy -Key allow-vpn -Value off
+  Check 'Policy -Key allow-vpn -Value off removes that key only' ok { $l = @(Get-Content -LiteralPath $policyFile); ($l -contains 'trusted-lan=on') -and -not @($l | Where-Object { $_ -like 'allow-vpn=*' }).Count }
+  Ks Refresh
+  Check '  ... and from the next Refresh that host is blocked again (egress rule)' ok { Test-RuleBlocks $vpnSite }
+  # Ordinary users may change it: ignored, so a plain Up is plain again
+  & icacls.exe $policyFile /grant '*S-1-5-32-545:(M)' /Q *> $null
+  Ks Up -NodesFile $nodesTxt -AllowLanDns
+  Check 'a policy that ordinary users may change is ignored: a plain Up opens the LAN, no trusted-LAN rule sets' ok { -not (Test-Path (Join-Path $priv 'rules-lan.json')) -and -not (Test-RuleBlocks $lanTest) }
+  & icacls.exe $policyFile /reset /Q *> $null
+  Ks Policy -Reset
+  Check 'Policy -Reset removes it' ok { -not (Test-Path -LiteralPath $policyFile) }
+  Ks Untrust -All
+
   Ks Up -NodesFile $nodesTxt -AllowLanDns
   Check 'plain Up again: the trusted-LAN rule sets are gone' ok { -not (Test-Path (Join-Path $priv 'rules-lan.json')) -and -not (Test-Path (Join-Path $priv 'rules-nolan.json')) -and -not (Test-Path (Join-Path $priv 'variants.sha256')) }
   Check '  ... and the LAN is open again as before (no -TrustedLan)' ok { -not (Test-RuleBlocks $lanTest) }
@@ -541,6 +617,16 @@ proxies:
   $others = @($aces | Where-Object { $_.Type -eq 'A' -and $_.Sid -notin 'SY', 'BA', 'S-1-5-18', 'S-1-5-32-544', $sid1, $me })
   if ($others.Count) { Write-Host "    also allowed: $(($others | ForEach-Object { "$($_.Sid) $($_.Rights)" }) -join '; ')" }
   Check 'the Refresh task gives no other user or group any access' ok { -not $others.Count }
+  $names = @(Get-AirtightTasks | ForEach-Object TaskName)
+  Check 'InstallHelper adds the Trust and Untrust tasks' ok { ('Trust' -in $names) -and ('Untrust' -in $names) }
+  foreach ($tn in 'Trust', 'Untrust') {
+    $taces = @(Get-SddlAces ($svc.GetFolder('\Airtight').GetTask($tn).GetSecurityDescriptor(4)))
+    $tmine = @($taces | Where-Object { $_.Type -eq 'A' -and $_.Sid -eq $sid1 })
+    $tother = @($taces | Where-Object { $_.Type -eq 'A' -and $_.Sid -notin 'SY', 'BA', 'S-1-5-18', 'S-1-5-32-544', $sid1, $me })
+    Check "  ... the $tn task lets $u1 start it (read and execute only), and gives $u2 and anyone else nothing" ok { $tmine.Count -ge 1 -and -not @($tmine | Where-Object { -not (Test-ReadRunOnly $_.Rights) }).Count -and -not $tother.Count }
+    $targs = [string]@((Get-ScheduledTask -TaskPath '\Airtight\' -TaskName $tn).Actions)[0].Arguments
+    Check "  ... it runs the fixed command '$tn' with no arguments" ok { $targs -match ('airtight\.ps1"\s+' + $tn + '\s+>') }
+  }
 
   # A real start as each user. Hosted runners may not run a process under another account at all; then the
   # security descriptor above is the proof.
@@ -574,7 +660,30 @@ proxies:
     Write-Host "    as ${u1}: exit $c; helper-Status.txt: $($text.Trim())"
     Check "$u1 can start the Status task (it runs as SYSTEM)" ok { $c -eq 0 -and $ran -and $text -match 'airtight' }
   }
+  # Trust and Untrust run as SYSTEM: as $u1 where the runner allows that, otherwise started here. Protection is off, so
+  # they only change the trusted list.
+  $trustFile = Join-Path $adir 'trusted-networks'
+  Remove-Item -LiteralPath $trustFile -Force -ErrorAction SilentlyContinue
+  foreach ($tn in 'Trust', 'Untrust') {
+    $tout = Join-Path $adir "helper-$tn.txt"
+    $wrote = (Get-Item -LiteralPath $tout).LastWriteTimeUtc
+    if ($skip) { Start-ScheduledTask -TaskPath '\Airtight\' -TaskName $tn; $how = 'started here' }
+    else { $c = Invoke-AsUser $u1 $pw1 ($startStatus -replace 'Status', $tn); $how = "as $u1, exit $c" }
+    $ran = $false
+    for ($i = 0; $i -lt 240 -and -not $ran; $i++) {
+      Start-Sleep -Milliseconds 250
+      $ran = ((Get-Item -LiteralPath $tout).LastWriteTimeUtc -gt $wrote) -and ((Get-ScheduledTask -TaskPath '\Airtight\' -TaskName $tn).State -ne 'Running')
+    }
+    $text = [string](Get-Content -LiteralPath $tout -Raw -ErrorAction SilentlyContinue)
+    Write-Host "    $tn task ($how): helper-$tn.txt: $($text.Trim())"
+    $listed = @(Get-Content -LiteralPath $trustFile -ErrorAction SilentlyContinue | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ })
+    if (-not $script:netMac) { Check "the $tn task runs (as SYSTEM; this runner's network cannot be told)" ok { $ran -and $text -match 'airtight' } }
+    elseif ($tn -eq 'Trust') { Check 'the Trust task runs (as SYSTEM) and marks this network, with no label' ok { $ran -and ($listed -contains $script:netMac) } }
+    else { Check 'the Untrust task runs (as SYSTEM) and unmarks this network' ok { $ran -and ($listed -notcontains $script:netMac) } }
+  }
+  Remove-Item -LiteralPath $trustFile -Force -ErrorAction SilentlyContinue
   Ks UninstallHelper
+  Check 'UninstallHelper removes the Trust and Untrust tasks' ok { -not @(Get-AirtightTasks | Where-Object { $_.TaskName -in 'Trust', 'Untrust' }).Count }
   Check 'UninstallHelper removes the tasks' ok { -not @(Get-AirtightTasks).Count }
   Check 'UninstallHelper removes the installed copy' ok { -not (Test-Path $copy) }
   Check 'UninstallHelper removes helper.json and the output files' ok { -not (Test-Path (Join-Path $adir 'helper.json')) -and -not @(Get-ChildItem -LiteralPath $adir -Filter 'helper-*.txt' -ErrorAction SilentlyContinue).Count }
@@ -582,6 +691,9 @@ proxies:
   Remove-LocalNet
   if ($script:guardTouched) { try { & $ks UninstallGuard *> $null } catch { } }
   if ($script:helperTouched) { try { & $ks UninstallHelper *> $null } catch { } }
+  # a policy or a trusted network left behind would change every later Up on this machine
+  if ($script:policyTouched) { Remove-Item -LiteralPath $policyFile -Force -ErrorAction SilentlyContinue }
+  if ($script:policyTouched -or $script:helperTouched) { Remove-Item -LiteralPath (Join-Path $adir 'trusted-networks') -Force -ErrorAction SilentlyContinue }
   foreach ($u in $script:testUsers) { try { Remove-TestUser $u } catch { } }
   if ($script:seclogonStarted) { Stop-Service seclogon -ErrorAction SilentlyContinue }
   & $ks Down *> $null

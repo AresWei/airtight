@@ -25,6 +25,10 @@
   .\airtight.ps1 Up -Config auto -TrustedLan # open the LAN only on networks marked with Trust
   .\airtight.ps1 Trust [-Label home] | Untrust [-Mac aa:bb:cc:dd:ee:ff | -All] | Networks
                                              # mark this network (its gateway's MAC address) as trusted, unmark it, list them
+  .\airtight.ps1 Policy [-Key trusted-lan|allow-vpn -Value VALUE | -Reset]
+                                             # options every Up adds to its own (%ProgramData%\Airtight\policy):
+                                             # trusted-lan on|off, allow-vpn "HOST ..." (an empty value or off clears the key);
+                                             # with no options it shows the policy. Takes effect at the next Up or Refresh
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
   # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
   .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
@@ -33,7 +37,8 @@
                                              # saved rule set only (no new DNS, no new addresses); never turns the switch on
   .\airtight.ps1 InstallGuard                # run Guard -Loop as SYSTEM from startup (copy in %ProgramFiles%\Airtight)
   .\airtight.ps1 InstallHelper -User NAME    # off by default: let one standard user start fixed commands (Up, UpNoCoreDirect,
-                                             # Down, Pause, Refresh, Status) as SYSTEM tasks under \Airtight\, nobody else
+                                             # Down, Pause, Refresh, Status, Trust, Untrust) as SYSTEM tasks under \Airtight\,
+                                             # nobody else (Trust with no label, Untrust of the current network)
   .\airtight.ps1 UninstallGuard | UninstallHelper
   # Down turns the switch off but leaves the guard and the helper installed; UninstallGuard / UninstallHelper remove them.
   # The guard's last result is in %ProgramData%\Airtight\guard.json, a helper command's output in helper-<Name>.txt.
@@ -47,12 +52,16 @@
   Up ... -TrustedLan              只在用 Trust 标记过的网络上放行局域网
   Trust [-Label 备注] | Untrust [-Mac MAC | -All] | Networks
                                   把当前网络（按网关的 MAC 地址）标为可信 / 取消 / 列出
+  Policy [-Key 键 -Value 值 | -Reset]
+                                  每次 Up 都会加上的选项（%ProgramData%\Airtight\policy）：trusted-lan on|off、
+                                  allow-vpn "主机 ..."（值为空或 off 即清除该键）；不带选项时显示策略；下次 Up 或 Refresh 时生效
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
   Guard [-Loop]                   守护：规则被删除或改动、或出现新网卡时，只按已保存的规则集恢复（不重新解析 DNS、
                                   不新增放行地址，只会恢复或收紧）；kill switch 关闭时什么也不做，绝不自行开启
   InstallGuard / UninstallGuard   安装 / 卸载开机以 SYSTEM 运行的 Guard -Loop 计划任务（脚本副本在 %ProgramFiles%\Airtight）
   InstallHelper -User 用户名       默认关闭：只允许这一个普通用户启动固定命令（Up、UpNoCoreDirect、Down、Pause、Refresh、
-                                  Status），以 SYSTEM 计划任务运行，不接受调用者参数，不开网络端口；UninstallHelper 卸载
+                                  Status、Trust、Untrust），以 SYSTEM 计划任务运行，不接受调用者参数，不开网络端口；
+                                  Trust 不带备注，Untrust 只取消当前网络；UninstallHelper 卸载
   Down 只关闭 kill switch，守护和助手仍保持安装；用 UninstallGuard / UninstallHelper 卸载它们。
   守护的最近结果在 %ProgramData%\Airtight\guard.json，助手命令的输出在 helper-<名称>.txt。
 #>
@@ -62,7 +71,7 @@ param(
   [Parameter(Position = 0)]
   [ValidateSet('Up', 'Refresh', 'Down', 'Status', 'Detect', 'Doctor', 'Nodes', 'Pause',
                'Guard', 'InstallGuard', 'UninstallGuard', 'InstallHelper', 'UninstallHelper',
-               'Trust', 'Untrust', 'Networks')]
+               'Trust', 'Untrust', 'Networks', 'Policy')]
   [string]$Action = 'Status',
   [string[]]$Config = @(),
   [string]$NodesFile,
@@ -77,6 +86,9 @@ param(
   [int]$Seconds = 120,
   [switch]$Loop,
   [string]$User,
+  [string]$Key,
+  [string[]]$Value = @(),
+  [switch]$Reset,
   [string[]]$Bootstrap = @('223.5.5.5', '223.6.6.6', '1.12.12.12', '120.53.53.53', '119.29.29.29')
 )
 
@@ -107,6 +119,10 @@ $VariantLan   = Join-Path $PrivDir 'rules-lan.json'
 $VariantNoLan = Join-Path $PrivDir 'rules-nolan.json'
 $VariantSum   = Join-Path $PrivDir 'variants.sha256'
 $ProfileFile  = Join-Path $PrivDir 'profile'     # which of the two is up now: lan or nolan
+# Policy: options every Up adds to its own (Policy -Key ... -Value ...), so the desktop app's choices also reach the
+# helper's fixed "Up -Config auto". Next to the trusted networks, where everyone may read it and only SYSTEM and
+# Administrators may write; read only when SYSTEM or Administrators own it and nobody else may change it.
+$PolicyFile   = Join-Path $StateDir 'policy'
 $HelperFile = Join-Path $StateDir 'helper.json'
 $InstallDir      = Join-Path $env:ProgramFiles 'Airtight'
 $InstalledScript = Join-Path $InstallDir 'airtight.ps1'
@@ -124,6 +140,8 @@ $HelperTasks = [ordered]@{
   Pause          = 'Pause -Seconds 120'
   Refresh        = 'Refresh'
   Status         = 'Status'
+  Trust          = 'Trust'                # this network, no label
+  Untrust        = 'Untrust'              # this network only, never -All
 }
 
 $Lan4    = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255/32')
@@ -699,8 +717,161 @@ function Update-LanForTrust {
   }
 }
 
+# ------------------------------------------------------------------ policy
+# What a policy says: TrustedLan, AllowVpn (each host checked by Test-VpnHost), and the lines left out. One "key=value"
+# per line; blank lines and lines starting with # are skipped. Only trusted-lan and allow-vpn mean anything here: the
+# TUN keys of Linux and macOS (tun, any-tun) have nothing to do on Windows, where the rules sit on the physical cards only.
+function ConvertFrom-PolicyText([string[]]$Lines) {
+  $tl = $false
+  $vpn = New-Object System.Collections.Generic.List[string]
+  $bad = New-Object System.Collections.Generic.List[string]
+  foreach ($line in @($Lines)) {
+    $t = ([string]$line).Trim()
+    if (-not $t -or $t.StartsWith('#')) { continue }
+    if ($t -match '^trusted-lan=(on|off)$') { $tl = $Matches[1] -eq 'on'; continue }
+    if ($t -match '^allow-vpn=(.*)$') {
+      $hosts = @($Matches[1] -split '[\s,]+' | Where-Object { $_ })
+      foreach ($h in $hosts) {
+        if (Test-VpnHost $h) { if (-not $vpn.Contains($h)) { $vpn.Add($h) } }
+        else { $bad.Add('allow-vpn ' + ($h -replace '[\x00-\x1f\x7f]', '?')) }
+      }
+      continue
+    }
+    $shown = $t -replace '[\x00-\x1f\x7f]', '?'
+    if ($shown.Length -gt 80) { $shown = $shown.Substring(0, 80) + '...' }
+    $bad.Add($shown)
+  }
+  [pscustomobject]@{ TrustedLan = $tl; AllowVpn = $vpn.ToArray(); Ignored = $bad.ToArray() }
+}
+
+# The options a policy adds, as they would be typed ('' for none)
+function Format-PolicyArgs($Policy) {
+  $parts = @()
+  if ($Policy.TrustedLan) { $parts += '-TrustedLan' }
+  if (@($Policy.AllowVpn).Count) { $parts += ('-AllowVpn ' + (@($Policy.AllowVpn) -join ',')) }
+  $parts -join ' '
+}
+
+# Policy -Key -Value: the line to write for that key, or '' to remove it (an empty value, or off). Throws, before
+# anything is written, on an unknown key, on a value that is not on or off, and on anything Test-VpnHost refuses.
+function ConvertTo-PolicyLine([string]$Key, [string[]]$Value) {
+  $k = ([string]$Key).Trim().ToLowerInvariant()
+  if ($k -eq 'tun' -or $k -eq 'any-tun') {
+    throw (L "Policy: $k is for Linux and macOS only. On Windows the rules sit on the physical cards only, so another VPN's card is never blocked; let its servers through with allow-vpn" "策略：$k 只用于 Linux 和 macOS。Windows 上的规则只作用于物理网卡，另一个 VPN 的网卡本就不受影响；它的服务器请用 allow-vpn 放行")
+  }
+  if ($k -ne 'trusted-lan' -and $k -ne 'allow-vpn') { throw (L "Policy keys: trusted-lan, allow-vpn (not '$Key')" "可用的键：trusted-lan、allow-vpn（不是“$Key”）") }
+  $items = @(@($Value) | ForEach-Object { ([string]$_) -split '[\s,]+' } | Where-Object { $_ })
+  $v = $items -join ' '
+  if (-not $v -or $v -eq 'off') { return '' }
+  if ($k -eq 'trusted-lan') {
+    if ($v -ne 'on') { throw (L "trusted-lan takes on or off (not '$v')" "trusted-lan 只能是 on 或 off（不是“$v”）") }
+    return 'trusted-lan=on'
+  }
+  $items = @($items | Select-Object -Unique)
+  $v = $items -join ' '
+  foreach ($h in $items) {
+    if (-not (Test-VpnHost $h)) { throw (L "allow-vpn: not a host name or an IPv4 address or network (/16 to /32): $h" "allow-vpn：不是主机名或 IPv4 地址/网段（/16 到 /32）：$h") }
+  }
+  return "allow-vpn=$v"
+}
+
+# The policy file may be read: a plain file (no link), owned by SYSTEM or Administrators, that nobody else may change
+function Test-PolicyFile {
+  try {
+    if (-not (Test-Path -LiteralPath $PolicyFile -PathType Leaf)) { return $false }
+    if (([int](Get-Item -LiteralPath $PolicyFile -Force -ErrorAction Stop).Attributes -band 0x400) -ne 0) { return $false }   # reparse point
+    $acl = Get-Acl -LiteralPath $PolicyFile
+    $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($owner -ne 'S-1-5-18' -and $owner -ne 'S-1-5-32-544') { return $false }
+    foreach ($r in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+      if ([string]$r.AccessControlType -ne 'Allow') { continue }
+      $sid = $r.IdentityReference.Value
+      if ($sid -eq 'S-1-5-18' -or $sid -eq 'S-1-5-32-544') { continue }
+      # write data, append, write attributes, delete, change permissions, take ownership, generic write or all
+      if (([int64][int]$r.FileSystemRights -band 0x500D0116) -ne 0) { return $false }
+    }
+    return $true
+  } catch { return $false }
+}
+
+# The policy as Up uses it: nothing (with a warning) unless the file may be read
+function Get-Policy {
+  if (-not (Test-Path -LiteralPath $PolicyFile)) { return (ConvertFrom-PolicyText @()) }
+  if (-not (Test-PolicyFile)) {
+    Write-Warning (L "Ignoring ${PolicyFile}: it must be a file owned by SYSTEM or Administrators that nobody else may change" "忽略 $PolicyFile：它必须属于 SYSTEM 或 Administrators，且其他人不可修改")
+    return (ConvertFrom-PolicyText @())
+  }
+  $p = ConvertFrom-PolicyText @(Get-Content -LiteralPath $PolicyFile -Encoding UTF8 -ErrorAction SilentlyContinue)
+  foreach ($x in @($p.Ignored)) { Write-Warning (L "Ignoring a policy line: $x" "忽略一行策略：$x") }
+  $p
+}
+
+# Write the policy in one step and give it the folder's permissions (everyone reads, SYSTEM and Administrators write),
+# owned by Administrators. Caller holds the lock. No line left: the file goes.
+function Write-PolicyFile([string[]]$Lines) {
+  $keep = @(@($Lines) | Where-Object { $_ -and ([string]$_).Trim() -and -not ([string]$_).Trim().StartsWith('#') })
+  if (-not $keep.Count) { Remove-Item -LiteralPath $PolicyFile -Force -ErrorAction SilentlyContinue; return }
+  Write-AtomicFile $PolicyFile ((@($Lines | Where-Object { $_ }) -join "`n") + "`n")
+  $null = Invoke-Native 'icacls.exe' @($PolicyFile, '/setowner', '*S-1-5-32-544', '/Q')
+  $null = Invoke-Native 'icacls.exe' @($PolicyFile, '/reset', '/Q')    # drops explicit entries: the folder's permissions only
+  if (-not (Test-PolicyFile)) {
+    Write-Warning (L "Could not give $PolicyFile safe permissions, so Up will ignore it; check the permissions of $StateDir" "无法为 $PolicyFile 设置安全的权限，Up 会忽略它；请检查 $StateDir 的权限")
+  }
+}
+
+# Policy: show it; Policy -Key KEY -Value VALUE: set one key (an empty value or off removes it); Policy -Reset: clear it
+function Invoke-Policy {
+  if ($Reset -and $Key) { throw (L 'Give either -Reset or -Key, not both' '-Reset 与 -Key 只能二选一') }
+  if ($Reset) {
+    $lock = Enter-RuleLock 30
+    try { Remove-Item -LiteralPath $PolicyFile -Force -ErrorAction SilentlyContinue } finally { $lock.Dispose() }
+    Write-Host (L 'airtight: policy cleared: Up uses only its own options from the next Up or Refresh' 'airtight: 已清除策略：下次 Up 或 Refresh 起，Up 只用它自己的选项')
+    return
+  }
+  if (-not $Key) {
+    if (@($Value | Where-Object { $_ }).Count) { throw (L 'Give the key too: Policy -Key trusted-lan|allow-vpn -Value VALUE' '请同时给出键：Policy -Key trusted-lan|allow-vpn -Value 值') }
+    if (-not (Test-Path -LiteralPath $PolicyFile)) { Write-Host (L 'airtight: no policy: Up uses only its own options' 'airtight: 没有策略：Up 只用它自己的选项'); return }
+    $p = Get-Policy
+    if (-not (Test-PolicyFile)) { return }
+    foreach ($line in @(Get-Content -LiteralPath $PolicyFile -Encoding UTF8 -ErrorAction SilentlyContinue)) {
+      $t = ([string]$line).Trim()
+      if ($t -and -not $t.StartsWith('#')) { Write-Host ('  ' + ($t -replace '[\x00-\x1f\x7f]', '?')) }
+    }
+    $pa = Format-PolicyArgs $p
+    if ($pa) { Write-Host (L "airtight: every Up adds: $pa" "airtight: 每次 Up 附加：$pa") }
+    else { Write-Host (L 'airtight: the policy adds nothing' 'airtight: 策略不附加任何选项') }
+    return
+  }
+  $line = ConvertTo-PolicyLine $Key $Value       # refuses before anything is written
+  $k = ([string]$Key).Trim().ToLowerInvariant()
+  $lock = Enter-RuleLock 30
+  try {
+    $old = @()
+    if (Test-Path -LiteralPath $PolicyFile) {
+      # lines of a file someone else could have changed are not carried into one that Up trusts
+      if (Test-PolicyFile) { $old = @(Get-Content -LiteralPath $PolicyFile -Encoding UTF8 -ErrorAction SilentlyContinue) }
+      else { Write-Warning (L "$PolicyFile could be changed by others, so it is replaced, not kept" "$PolicyFile 可被他人修改，因此整体替换，不保留原内容") }
+    }
+    $keyRe = '^\s*' + [regex]::Escape($k) + '\s*='
+    $lines = @($old | Where-Object { ([string]$_).Trim() -and ([string]$_) -notmatch $keyRe }) + @($line | Where-Object { $_ })
+    Write-PolicyFile $lines
+  } finally { $lock.Dispose() }
+  if ($line) { Write-Host (L "airtight: policy: $line. It takes effect at the next Up or Refresh." "airtight: 策略：$line，下次 Up 或 Refresh 时生效") }
+  else { Write-Host (L "airtight: policy: $k cleared. It takes effect at the next Up or Refresh." "airtight: 策略：已清除 $k，下次 Up 或 Refresh 时生效") }
+}
+
 # ------------------------------------------------------------------ commands
 function Invoke-Up {
+  # The policy adds its options to the command line's. windows.args.json keeps the command line's alone, so a later
+  # change to the policy takes effect at the next Up or Refresh (both read it again).
+  $cliAllowVpn = @($AllowVpn | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() })
+  $cliTrustedLan = [bool]$TrustedLan
+  $pol = Get-Policy
+  $AllowVpn = @(@($cliAllowVpn) + @($pol.AllowVpn) | Where-Object { $_ } | Select-Object -Unique)
+  $TrustedLan = [switch]($cliTrustedLan -or $pol.TrustedLan)
+  $polArgs = Format-PolicyArgs $pol
+  if ($polArgs) { Write-Host (L "airtight: the policy adds: $polArgs" "airtight: 策略附加：$polArgs") }
+
   # -AllowVpn is checked before anything is looked up
   foreach ($h in @($AllowVpn | Where-Object { $_ })) {
     if (-not (Test-VpnHost (([string]$h).Trim()))) { throw (L "-AllowVpn: not a host name or an IPv4 address or network (/16 to /32): $h" "-AllowVpn：不是主机名或 IPv4 地址/网段（/16 到 /32）：$h") }
@@ -763,8 +934,9 @@ function Invoke-Up {
     }
     if ($profileNow) { Write-AtomicFile $ProfileFile $profileNow }
     Write-AtomicFile $VpnCache $(if ($vpn.Count) { ($vpn -join "`n") + "`n" } else { '' })
+    # the command line's options only: the policy is read again at every Up and Refresh
     @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect
-       AllowVpn = @($AllowVpn | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() }); TrustedLan = [bool]$TrustedLan } |
+       AllowVpn = $cliAllowVpn; TrustedLan = $cliTrustedLan } |
       ConvertTo-Json | Set-Content $ArgsFile
     Remove-Item -LiteralPath $PausedFile -Force -ErrorAction SilentlyContinue
     # read by the desktop app to show on/off without administrator rights
@@ -942,7 +1114,7 @@ function Invoke-Networks {
   if ((Test-Path -LiteralPath $ActiveFile) -and (Test-LanVariants)) {
     if ((Get-SavedProfile) -eq 'lan') { Write-Host (L 'airtight: LAN now: open' 'airtight: 局域网当前：放行') }
     else { Write-Host (L 'airtight: LAN now: closed' 'airtight: 局域网当前：封锁') }
-  } else { Write-Host (L 'airtight: trusted-LAN mode is off (Up -TrustedLan turns it on)' 'airtight: 未启用可信局域网模式（Up -TrustedLan 开启）') }
+  } else { Write-Host (L 'airtight: trusted-LAN mode is off (Up -TrustedLan, or Policy -Key trusted-lan -Value on, turns it on)' 'airtight: 未启用可信局域网模式（Up -TrustedLan 或 Policy -Key trusted-lan -Value on 开启）') }
 }
 
 # ------------------------------------------------------------------ guard
@@ -1268,6 +1440,10 @@ switch ($Action) {
       $v = @(Get-Content -LiteralPath $VpnCache -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ })
       if ($v.Count) { Write-Host (L "airtight: another VPN's servers allowed: $($v -join ', ')" "airtight: 放行另一个 VPN 的服务器：$($v -join ', ')") }
     }
+    if (Test-Path -LiteralPath $PolicyFile) {
+      $pa = Format-PolicyArgs (Get-Policy)
+      if ($pa) { Write-Host (L "airtight: policy: every Up adds $pa" "airtight: 策略：每次 Up 附加 $pa") }
+    }
     if ($rules -and (Test-LanVariants)) {
       if ((Get-SavedProfile) -eq 'lan') { Write-Host (L 'airtight: trusted-LAN mode: LAN open (trusted network)' 'airtight: 可信局域网模式：局域网放行（可信网络）') }
       else { Write-Host (L 'airtight: trusted-LAN mode: LAN closed (not a trusted network)' 'airtight: 可信局域网模式：局域网封锁（非可信网络）') }
@@ -1292,4 +1468,5 @@ switch ($Action) {
   'Trust'           { Invoke-Trust }
   'Untrust'         { Invoke-Untrust }
   'Networks'        { Invoke-Networks }
+  'Policy'          { Invoke-Policy }
 }

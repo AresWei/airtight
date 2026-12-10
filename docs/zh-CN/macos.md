@@ -94,6 +94,14 @@ sudo ./airtight.sh up --config auto --trusted-lan
 sudo ./airtight.sh trust 家里          # 标记当前网络；untrust 取消，networks 列出
 ```
 
+**每次 Up 都会用的设置：策略文件。** `policy set 键 值` 把设置存进 `/Library/Application Support/Airtight/policy`（属于 root，所有人可读），之后每次 `up`、`refresh` 和开机都会把它加到你输入的参数上。键：`trusted-lan on|off`、`any-tun on|off`、`allow-vpn "主机 主机"`、`tun "网卡 网卡"`；值为 `off` 或空表示删除该键，`policy` 查看，`policy reset` 删除整个文件。不属于 root 或其他人可写的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。
+
+```bash
+sudo ./airtight.sh policy set trusted-lan on
+sudo ./airtight.sh policy set allow-vpn "vpn.example.com"
+sudo ./airtight.sh refresh             # kill switch 开着时立即生效
+```
+
 ## 守护与助手（可选）
 
 **守护：规则被改动时自动恢复。** LaunchDaemon `dev.airtight.guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `/Library/Application Support/Airtight/guard.json`，桌面应用会显示。
@@ -102,7 +110,7 @@ sudo ./airtight.sh trust 家里          # 标记当前网络；untrust 取消�
 sudo ./airtight.sh guard-install      # 卸载：sudo ./airtight.sh guard-uninstall
 ```
 
-**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一个 sudoers 文件 `/etc/sudoers.d/airtight`（经 `visudo` 校验）允许这一个用户执行 `/Library/Application Support/Airtight/bin/` 里属于 root 的副本，参数只能是 `up --config auto`、`up --config auto --no-core-direct`、`down`、`pause 120`、`refresh`、`status` 或 `guard`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
+**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一个 sudoers 文件 `/etc/sudoers.d/airtight`（经 `visudo` 校验）允许这一个用户执行 `/Library/Application Support/Airtight/bin/` 里属于 root 的副本，参数只能是 `up --config auto`、`up --config auto --no-core-direct`、`down`、`pause 120`、`refresh`、`status`、`guard`、`trust` 或 `untrust`（仅当前网络，不带名称或地址）。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
 
 ```bash
 sudo ./airtight.sh helper-install --user "$USER"      # 卸载：sudo ./airtight.sh helper-uninstall

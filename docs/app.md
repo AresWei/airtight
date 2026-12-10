@@ -60,6 +60,7 @@ The **Protect** page turns the kill switch on and off without a terminal.
 
 - **Turn on** first shows what will change: when the proxy stops, the whole computer goes offline; it stays on after a restart; other VPNs are blocked; and how to undo it if the app won't open. You tick that you understand, then the system asks for your password (UAC on Windows). Make sure the proxy app is running and connected first.
 - **Turn off**, **Pause 2 minutes** (for a Wi-Fi sign-in page) and **Diagnose** work the same way.
+- **Networks and other VPNs** keeps the settings every Turn on uses: open the local network only on networks you trust (with **Trust this network** and **Stop trusting this network**), another VPN's servers to let through, and, on macOS and Linux, any TUN card. Changing one asks for administrator rights; when protection is on, the rules are rebuilt at once. The helper and the command line use the same settings.
 - The kill switch scripts are built into the app. Before one runs as administrator, its SHA-256 is checked against the copy in the app, so a script changed on disk is refused.
 
 The **full self-test** runs the leak check at the moments leaks usually happen, and you do each event yourself:

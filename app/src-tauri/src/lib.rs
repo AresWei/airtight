@@ -161,6 +161,14 @@ struct KsStatus {
     guard: Option<serde_json::Value>,
     /// on, off and pause run through the helper, without a password prompt
     helper: bool,
+    /// the policy file: the options every "on" adds (trusted-lan, any-tun, allow-vpn, tun)
+    policy: std::collections::BTreeMap<String, String>,
+    /// the networks where the LAN stays open with trusted-lan
+    networks: Vec<killswitch::Network>,
+    /// "lan" or "nolan": which rule set is up now (Linux and macOS)
+    profile: Option<String>,
+    /// the policy keys this system takes
+    policy_keys: &'static [&'static str],
 }
 
 /// On or off, from the marker the scripts keep: no administrator rights needed
@@ -180,7 +188,20 @@ fn ks_status() -> KsStatus {
         recover: recover.into(),
         guard: fs::read_to_string(killswitch::guard_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
         helper: killswitch::helper_ready(os),
+        policy: killswitch::read_policy(os),
+        networks: killswitch::networks(os),
+        profile: killswitch::profile(os),
+        policy_keys: killswitch::policy_keys(os),
     }
+}
+
+/// Change one key of the policy file (administrator rights; refreshes the rules when protection is on)
+#[tauri::command]
+async fn ks_policy(app: tauri::AppHandle, key: String, value: String, lang: String) -> Result<killswitch::Outcome, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || killswitch::set_policy(&dir, &key, &value, &lang))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Turn the kill switch on or off, pause it, or diagnose: asks the system for administrator rights
@@ -239,6 +260,7 @@ pub fn run() {
             open_link,
             ks_status,
             ks_run,
+            ks_policy,
             update::check_update,
             update::install_update
         ])
