@@ -50,6 +50,10 @@ VARIANT_LAN="$STATE_DIR/rules-lan.nft"
 VARIANT_NOLAN="$STATE_DIR/rules-nolan.nft"
 VARIANT_SUM="$STATE_DIR/variants.sha256"
 PROFILE_FILE="$STATE_DIR/profile"
+# Policy: options that every up adds to its own (set with "policy set"; root-owned, read only when not writable
+# by anyone else). It lets the desktop app and the helper's fixed "up --config auto" use them.
+POLICY_FILE="$STATE_DIR/policy"
+POLICY_KEYS="trusted-lan any-tun allow-vpn tun"
 UNIT="/etc/systemd/system/airtight-killswitch.service"
 # The last rule set that was applied, kept for guard: the file, its checksum and the fingerprint of the loaded table
 RULES_FILE="$STATE_DIR/rules.nft"
@@ -63,7 +67,7 @@ GUARD_UNIT="/etc/systemd/system/airtight-guard.service"
 COPY="/usr/local/sbin/airtight"
 SUDOERS_FILE="/etc/sudoers.d/airtight"
 HELPER_JSON="$STATE_DIR/helper.json"
-HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard")
+HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "pause 120" "refresh" "status" "guard" "trust" "untrust")
 
 # Chinese DoH used to resolve node domains (matches proxy-server-nameserver in the generated configs)
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
@@ -106,6 +110,9 @@ OUTPUT 链管本机，FORWARD 链管 Docker / 虚拟机 / 热点共享出去的�
              --trusted-lan      只在用 trust 标记过的网络上放行局域网
   sudo ./airtight.sh trust [备注] | untrust [MAC|--all] | networks
                                              把当前网络（按网关）标为可信 / 取消 / 列出
+  sudo ./airtight.sh policy [set 键 值 | reset]
+                                             每次 up 都会加上的选项：trusted-lan on|off、any-tun on|off、
+                                             allow-vpn "主机 ..."、tun "名称 ..."（值为空即清除）
   sudo ./airtight.sh nodes --config auto     预览将被放行的第一跳地址
   sudo ./airtight.sh boot-dns --config auto  预览将被放行的引导 DNS（从配置中读取）
   sudo ./airtight.sh pause 120               临时放行 120 秒（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复
@@ -140,6 +147,9 @@ Usage:
                 --trusted-lan      open the LAN only on networks marked with "trust"
   sudo ./airtight.sh trust [LABEL] | untrust [MAC|--all] | networks
                                              mark this network (its gateway) as trusted, unmark it, list them
+  sudo ./airtight.sh policy [set KEY VALUE | reset]
+                                             options every up adds: trusted-lan on|off, any-tun on|off,
+                                             allow-vpn "HOST ...", tun "NAME ..." (empty value clears)
   sudo ./airtight.sh nodes --config auto     preview the first-hop addresses to allow
   sudo ./airtight.sh boot-dns --config auto  preview the bootstrap DNS servers to allow (read from the config)
   sudo ./airtight.sh pause 120               allow direct traffic for 120 s (Wi-Fi sign-in), then restore
@@ -584,8 +594,9 @@ parse_flags() {
 
 load_saved_flags() {
   [[ -r $ARGS_FILE ]] || return 0
-  local -a saved; eval "saved=($(cat "$ARGS_FILE"))"
-  parse_flags "${saved[@]}"
+  local -a saved pol=(); eval "saved=($(cat "$ARGS_FILE"))"
+  mapfile -t pol < <(policy_flags 2>/dev/null)
+  parse_flags "${saved[@]}" ${pol[@]+"${pol[@]}"}
   load_caches_extra
 }
 # The pinned TUN names and the other VPN's addresses saved at up (no lookups)
@@ -596,10 +607,64 @@ load_caches_extra() {
   return 0
 }
 
+# The policy as flags, one per line. Ignored (with a note) unless root owns it and nobody else may write it.
+policy_ok() {
+  [[ -f $POLICY_FILE && ! -L $POLICY_FILE ]] || return 1
+  local st; st=$(stat -c '%u %a' "$POLICY_FILE" 2>/dev/null) || return 1
+  [[ ${st%% *} == 0 ]] && ! (( (8#${st##* }) & 8#022 ))
+}
+policy_flags() {
+  [[ -e $POLICY_FILE ]] || return 0
+  if ! policy_ok; then
+    note "$(L "Ignoring $POLICY_FILE: it must be a root-owned file that only root can write" "忽略 $POLICY_FILE：它必须属于 root 且只有 root 可写")" >&2
+    return 0
+  fi
+  local line k v x; local -a items
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ $line =~ ^(trusted-lan|any-tun)=(on|off)$ ]]; then
+      [[ ${BASH_REMATCH[2]} == on ]] && echo "--${BASH_REMATCH[1]}"
+    elif [[ $line =~ ^(allow-vpn|tun)=(.*)$ ]]; then
+      k=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
+      read -ra items <<< "$v"
+      for x in ${items[@]+"${items[@]}"}; do echo "--$k"; echo "$x"; done
+    else
+      note "$(L "Ignoring a policy line: $line" "忽略一行策略：$line")" >&2
+    fi
+  done < "$POLICY_FILE"
+}
+cmd_policy() {
+  case ${1:-} in
+    "")
+      if [[ -s $POLICY_FILE ]]; then grep -vE '^[[:space:]]*(#|$)' "$POLICY_FILE" || true
+      else info "$(L "No policy: up uses only its own options" "没有策略：up 只用它自己的选项")"; fi ;;
+    reset) need_root; rm -f "$POLICY_FILE"; info "$(L "Policy cleared" "已清除策略")" ;;
+    set)
+      need_root
+      local key=${2:-} val=${3:-} x; local -a items
+      [[ " $POLICY_KEYS " == *" $key "* ]] || die "$(L "Policy keys: $POLICY_KEYS" "可用的键：$POLICY_KEYS")"
+      [[ $# -le 3 ]] || die "$(L "Give the value in one argument (quote a list)" "值请放在一个参数里（列表请加引号）")"
+      read -ra items <<< "${val//,/ }"; val=${items[*]+"${items[*]}"}    # one space between items, no globbing
+      case $key in
+        trusted-lan|any-tun) [[ $val == on || $val == off ]] || die "$(L "$key takes on or off" "$key 只能是 on 或 off")" ;;
+        allow-vpn) for x in ${items[@]+"${items[@]}"}; do [[ $x =~ ^[A-Za-z0-9.:_/-]{1,253}$ ]] || die "$(L "Not a host or address: $x" "不是主机名或地址：$x")"; done ;;
+        tun) for x in ${items[@]+"${items[@]}"}; do [[ $x =~ ^[A-Za-z0-9_.*-]{1,16}$ ]] || die "$(L "Not an interface name: $x" "不是网卡名称：$x")"; done ;;
+      esac
+      mkdir -p "$STATE_DIR"
+      { [[ -r $POLICY_FILE ]] && grep -v "^$key=" "$POLICY_FILE"; [[ -z $val || $val == off ]] || echo "$key=$val"; } > "$POLICY_FILE.new" || true
+      chown root:root "$POLICY_FILE.new" 2>/dev/null || true; chmod 644 "$POLICY_FILE.new"; mv -f "$POLICY_FILE.new" "$POLICY_FILE"
+      info "$(L "Policy: $key=${val:-(cleared)}. It takes effect on the next up or refresh." "策略：$key=${val:-（已清除）}，下次 up 或 refresh 时生效")" ;;
+    *) die "$(L "Use: policy [set KEY VALUE | reset]" "用法：policy [set 键 值 | reset]")" ;;
+  esac
+}
+
 # ------------------------------------------------------------------ commands
 cmd_up() {
   need_root; need_nft
-  parse_flags "$@"
+  local -a cli=("$@") pol=()
+  mapfile -t pol < <(policy_flags)
+  parse_flags "${cli[@]}" ${pol[@]+"${pol[@]}"}
+  [[ ${#pol[@]} -eq 0 ]] || info "$(L "Policy adds: ${pol[*]}" "策略附加：${pol[*]}")"
   local -a pass=("${PASS[@]}")
   printf '%s\n' "${pass[@]}" | grep -qE '^--(config|nodes)$' || die "$(L "Give at least --config (auto works) or --nodes" "至少提供 --config（可用 auto）或 --nodes")"
 
@@ -609,7 +674,7 @@ cmd_up() {
 
   load_boot "${pass[@]}"
   mkdir -p "$STATE_DIR"
-  printf '%q ' "${pass[@]}" > "$ARGS_FILE"
+  printf '%q ' "${cli[@]}" > "$ARGS_FILE"     # the policy is read again at every up, refresh and boot
   printf '%s\n' "${addrs[@]}" > "$NODES_CACHE"
   printf '%s\n' "${BOOTSTRAP_V4[@]}" > "$BOOT_CACHE"
   printf '%s\n' "${CORE_MARKS[@]}" > "$MARKS_CACHE"
@@ -1144,6 +1209,7 @@ case ${1:-} in
   trust)     shift; cmd_trust "$@" ;;
   untrust)   shift; cmd_untrust "${1:-}" ;;
   networks)  cmd_networks ;;
+  policy)    shift; cmd_policy "$@" ;;
   core-tun)  shift; core_tun "$@" ;;                             # preview: the TUN that up will pin to
   landings)  shift; landing_addrs "$@" ;;
   boot-dns)  shift; load_boot "$@"; printf '%s\n' "${BOOTSTRAP_V4[@]}" ;;

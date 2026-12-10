@@ -392,6 +392,25 @@ ks trust home || true
 check "a tampered rule set is never loaded" blocked c_get http://192.168.77.1/
 check "  … and the internet stays blocked" blocked c_get http://11.0.0.20/
 ks untrust --all
+# The policy: what the desktop app sets, so that the helper's fixed "up --config auto" uses it too
+check "policy refuses an unknown key" denied ks policy set lan-everywhere on
+check "  … and a value that is not on or off" denied ks policy set trusted-lan maybe
+check "  … and a host list with odd characters" denied ks policy set allow-vpn 'a;b'
+ks policy set trusted-lan on
+ks up --config "$W/client/config.yaml"
+check "the policy puts a plain up into trusted-LAN mode: the LAN is closed here" blocked c_get http://192.168.77.1/
+ks trust
+check "trust with no label (as the helper runs it) opens the LAN" ok c_get http://192.168.77.1/
+ks refresh
+check "refresh keeps the policy's mode" ok bash -c "[[ -s '$AIRTIGHT_STATE_DIR/rules-lan.nft' && \$(cat '$AIRTIGHT_STATE_DIR/profile') == lan ]]"
+ks untrust
+chmod 666 "$AIRTIGHT_STATE_DIR/policy"
+ks up --config "$W/client/config.yaml"
+check "a policy that anyone may write is ignored" denied test -e "$AIRTIGHT_STATE_DIR/rules-lan.nft"
+chmod 644 "$AIRTIGHT_STATE_DIR/policy"
+ks policy reset
+check "policy reset removes it" denied test -e "$AIRTIGHT_STATE_DIR/policy"
+ks untrust --all
 in_c ip addr del 192.168.77.2/24 dev at-c0; in_w ip addr del 192.168.77.1/24 dev at-w0
 ks up --config "$W/client/config.yaml"
 check "plain up again: the trusted-LAN rule sets are gone" denied test -e "$AIRTIGHT_STATE_DIR/rules-lan.nft"
@@ -439,6 +458,9 @@ check "sudo's configuration checks out with the helper in it" ok visudo -c
 check "the sudoers file is root-owned and 440" ok bash -c "[[ \$(stat -c '%U %a' /etc/sudoers.d/airtight) == 'root 440' ]]"
 check "the user runs status without a password" ok as1 sudo -n /usr/local/sbin/airtight status
 check "the user runs guard without a password" ok as1 sudo -n /usr/local/sbin/airtight guard
+check "the user may mark or unmark the current network (trust, untrust)" ok bash -c "runuser -u at-e2e-u1 -- sudo -n -l /usr/local/sbin/airtight trust >/dev/null && runuser -u at-e2e-u1 -- sudo -n -l /usr/local/sbin/airtight untrust >/dev/null"
+check "  … but not trust with a label or untrust --all" denied bash -c "runuser -u at-e2e-u1 -- sudo -n -l /usr/local/sbin/airtight trust x >/dev/null || runuser -u at-e2e-u1 -- sudo -n -l /usr/local/sbin/airtight untrust --all >/dev/null"
+check "  … nor change the policy" denied as1 sudo -n -l /usr/local/sbin/airtight policy set trusted-lan off
 check "  … but can't add arguments" denied as1 sudo -n /usr/local/sbin/airtight up --config /etc/shadow
 check "  … can't run another command of the script" denied as1 sudo -n /usr/local/sbin/airtight install
 check "  … can't run a shell" denied as1 sudo -n /bin/sh -c id
