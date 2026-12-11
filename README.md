@@ -38,9 +38,9 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
-Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer.
+Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer. Its Protect page turns the kill switch on and off, runs a leak test, sends a system notification if the kill switch's own check finds a way out, can start at login and stay in the tray, and updates itself from signed releases.
 
-Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks, each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`.
+Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
 
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
 
@@ -173,9 +173,16 @@ The same commands on Linux, macOS and Windows:
 | `pause 120` | Allows direct traffic for 120 seconds (hotel Wi-Fi sign-in), then restores protection, also on Ctrl-C |
 | `refresh` / `status` / `down` | Reload after node changes / show status / turn off |
 | `install` | Protect from boot (Linux systemd, macOS LaunchDaemon; Windows Firewall rules persist on their own) |
+| `selftest` | With the switch on, tries to connect straight from the network card, around the TUN, and counts what gets out. Changes nothing |
+| `guard-install` | A system service that checks the rules every 5 seconds and puts back the last set you turned on if they are removed or changed, and runs `selftest` by itself after a network change or a wake. It never turns protection on by itself |
+| `helper-install --user NAME` | Off by default. Lets that one user turn protection on and off, pause, refresh and see the status without a password (the desktop app uses it) |
+| `trust` / `untrust` / `networks` | Mark the current network as trusted (by the router's MAC address), unmark it, list them; used with `--trusted-lan` |
+| `policy set KEY VALUE --apply` | Options every `up` adds (`trusted-lan`, `allow-vpn`, and on Linux / macOS `any-tun`, `tun`), kept in a file only root can change; the app's Networks and other VPNs card sets the same |
 
 <p align="center"><img src="docs/images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
+
+Options for `up`: `--allow-vpn HOST` lets another VPN reach its own server and nothing else; `--trusted-lan` opens the LAN only on networks marked with `trust`; on Linux and macOS only the TUN your config turns on is let out, and `--any-tun` lets out any TUN card. On Windows the new commands are `Selftest`, `InstallGuard`, `InstallHelper -User NAME`, `Trust` / `Untrust` / `Networks` and `Policy -Key K -Value V -Apply`, and the options `-AllowVpn` and `-TrustedLan`.
 
 ```bash
 # Linux / macOS (replace linux with macos on a Mac)
@@ -236,18 +243,24 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 | Check | What it proves |
 |---|---|
 | **End to end on Linux** ([`tests/e2e_linux.sh`](tests/e2e_linux.sh)) | A real mihomo core, TUN and nftables in two network namespaces, with an ISP DNS server, a DoT server and STUN servers that log every visitor. First it shows the leak paths are open and that killing the core leaks when there is no kill switch. Then, with the kill switch on: sites go through the relay and names are resolved at the far end; the ISP's DNS never sees a query from you, not even one sent straight to it; DoT reaches nobody; STUN (what WebRTC uses) sees the relay, not you; UDP for a landing without UDP is refused rather than sent around it; DIRECT sites open; apps bound to the network card are blocked; nothing reaches the landing directly (not even the core). After the core is killed, TCP, UDP, DNS and DIRECT sites are all blocked |
-| Windows firewall | The kill switch's main rule blocks a normal user and lets SYSTEM (the proxy core) through, on a real Windows runner |
-| macOS pf | The generated rules load in `pfctl`; the script runs on macOS's bash 3.2 |
+| **Kill-switch drills on Windows and macOS** ([`tests/e2e_windows.ps1`](tests/e2e_windows.ps1), [`tests/e2e_macos.sh`](tests/e2e_macos.sh)) | A real mihomo core running as SYSTEM or root, behind the real Windows Firewall or pf. Apps can't leave on the network card (TCP, UDP DNS, STUN, DoT); the core is killed 20 times in a row and nothing gets out while it is down; thousands of connections while Refresh rebuilds the rules; a TunnelVision /32 route (CVE-2024-3661) and a TunnelCrack LocalNet subnet open no way out; the guard puts deleted or widened rules back; the helper runs its allowed commands and nothing else; `--allow-vpn` and trusted networks open only what they should; `selftest` and the guard's own test report a way out that was opened on purpose. The Linux drill runs the same chaos checks, and every drill prints its leak bound |
+| Scripts | `airtight.ps1` parses in Windows PowerShell 5.1 and passes its unit tests; the generated pf rules load in `pfctl`; the macOS script runs on bash 3.2 |
+| Desktop app | The Protect page is checked in Chromium and WebKit, and in the real app window on Linux (WebKitGTK) and Windows (WebView2), including the leak notification and start at login; the updater's `latest.json` and signatures are checked |
 | Configs | Every preset loads in mihomo; the override script gives the same config as the YAML; the files in `config/` match the generator |
 | Web generator | It produces the same files as the command line, also under Pyodide (the browser's Python) |
-| Config audit | It finds every leak planted in deliberately leaky configs, and none in Airtight's own presets; also under Pyodide |
+| Config audit | It finds every leak planted in 5000 leaky configs per format, and nothing in 2500 safe ones or in Airtight's own presets; 20000 random and mangled configs per run never crash it or the fix; also under Pyodide |
+
+The [acceptance workflow](.github/workflows/accept.yml) also installs the real `.dmg` and `setup.exe` on hosted macOS and Windows and works through the release checklist, and a [nightly run](.github/workflows/nightly.yml) kills the core 200 times.
 
 ## Good to know
 
 - **Losing connectivity is by design.** With the kill switch on, nothing reaches the internet unless the proxy is running. Run `down` when you need a direct connection.
 - **Direct sites need the core to be recognisable.** The kill switch lets the proxy core's own connections through (so your country's sites still load) when the core runs as root on macOS or as SYSTEM in service mode on Windows, and on Linux when the config sets `routing-mark` (generated configs do). `doctor` tells you if it can't. Add `--no-core-direct` / `-NoCoreDirect` to block those too.
 - **Node addresses change.** If the proxy stops connecting after your provider updates nodes, run `refresh`.
-- **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode.
+- **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode, or `--trusted-lan` / `-TrustedLan` to open it only on networks you marked with `trust`.
+- **Other VPNs are blocked too.** A work VPN can't reach its server while the switch is on. Let it through with `--allow-vpn HOST` / `-AllowVpn HOST`; a landing node is never let through this way.
+- **`down` leaves the guard and the helper installed.** The guard never turns protection on by itself. `guard-uninstall` / `helper-uninstall` (`UninstallGuard` / `UninstallHelper`) remove them.
+- **In-app updates are signed.** The desktop app installs a new version only when its signature matches the key built into the app.
 - **Don't point system DNS at your router.** Those queries bypass the TUN and will be blocked. `doctor` detects this and shows the fix.
 - **iOS has no system-level kill switch.** See the [iPhone guide](docs/ios.md) for what Airtight does instead.
 - **Messages are in English** for the kill switch, the checker and the generator. They switch to Chinese when the system language is Chinese or `AIRTIGHT_LANG=zh` is set (with sudo: `sudo AIRTIGHT_LANG=zh ./airtight.sh …`; in PowerShell: `$env:AIRTIGHT_LANG='zh'`). Generated config files are the same either way.
@@ -265,6 +278,9 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 - [x] Config generator in the browser
 - [x] Config audit for any mihomo / Clash or Shadowrocket config
 - [x] Desktop app with one-click import
+- [x] Kill switch that puts itself back (guard), with a leak self-test and a leak notification
+- [x] Kill-switch drills on Windows and macOS in CI
+- [x] Signed in-app updates
 - [ ] Stash and sing-box output
 - [ ] OpenWrt gateway mode
 
