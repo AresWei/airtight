@@ -23,7 +23,7 @@ const T = {
     eyebrow: "Airtight 2.0",
     head: "The kill switch<br>that checks itself",
     sub: "Turn protection on, run a leak test, and hear about it the moment anything slips out.",
-    feats: ["Leak test straight from the network card, around the proxy",
+    feats: ["Leak test from the network card, around the proxy",
       "Puts its own rules back within 5 seconds",
       "Tests again by itself after a network change or a wake",
       "A system notification if anything gets out",
@@ -68,7 +68,7 @@ const T = {
     g1: [["规则被删或被放宽", "别的程序、脚本或系统更新"],
       ["每 5 秒检查一次", "与保存的规则逐条比对"],
       ["恢复同一套规则", "不会比原来更宽"]],
-    g2: [["换网络、唤醒或恢复规则后", "新 Wi-Fi、开盖、规则刚恢复"],
+    g2: [["网络变化或唤醒后", "新 Wi-Fi、开盖、规则刚恢复"],
       ["自动跑一遍实测", "直接从网卡往外连"]],
     gPass: ["0 次漏出", "显示在保护页上"],
     gLeak: ["有流量漏出", "弹一次系统通知"],
@@ -249,7 +249,7 @@ function tested(t, lang) {
   .num { font: 700 40px/1 ${SANS}; letter-spacing: -.03em; color: ${C.ink}; font-variant-numeric: tabular-nums; }
   .what { margin-top: 10px; font-size: 15.5px; font-weight: 650; }
   .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: ${C.muted}; }
-  .foot { margin-top: auto; font-size: 14px; line-height: 1.55; color: ${C.muted}; max-width: 1060px;
+  .foot { margin-top: auto; font-size: 14px; line-height: 1.55; color: ${C.muted};
     border-top: 1px solid ${C.seam}; padding-top: 16px; }
 </style></head><body><div class="wrap">
   <div><span class="eyebrow"><i></i>${t.tEyebrow}</span></div>
