@@ -206,9 +206,8 @@ function guard(t, lang) {
     background: rgba(255,255,255,.62); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px;
     box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); backdrop-filter: blur(6px); }
   .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${C.muted}; }
-  .flow { display: flex; align-items: center; gap: 10px; }
-  .flow > .node, .flow > .split { flex: 1 1 0; min-width: 0; }
-  .flow > svg { flex: none; }
+  .flow { display: grid; grid-template-columns: 1fr 48px 1fr 48px 1fr; align-items: center; gap: 10px; }
+  .flow > * { min-width: 0; }
   .split .node { width: auto; }
   .node { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid ${C.seam}; border-radius: 14px;
     padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
