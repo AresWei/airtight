@@ -128,6 +128,7 @@
     <p class="note" id="ks-busy" hidden></p>
     <pre class="log" id="ks-log" hidden></pre>
     <p class="note" id="ks-guard" hidden></p>
+    <p class="note" id="ks-auto" hidden></p>
     <p class="note" id="ks-helper" hidden></p>
   </section>
 
@@ -209,6 +210,9 @@
     cancelled: "已取消：没有获得管理员权限，什么都没有改动。",
     failed: "没有成功，下面是输出：",
     guard: (g) => g.action === "rearmed" ? `守护：规则曾被改动，已于 ${new Date(g.time).toLocaleString()} 恢复。` : g.ok ? `守护：在运行，最近检查 ${new Date(g.time).toLocaleTimeString()}（${g.detail}）。` : `守护：无法恢复规则（${g.detail}）。请关闭再开启一次。`,
+    autoWhy: { network: "换网络后", wake: "唤醒后", rearm: "规则恢复后" },
+    autoPass: (w, t, n) => `自动实测（${w}，${new Date(t).toLocaleString()}）：绕开代理连了 ${n} 次，全部被拦截，0 次漏出。`,
+    autoLeak: (w, t, n) => `自动实测发现泄漏（${w}，${new Date(t).toLocaleString()}）：有 ${n} 次绕开代理连出去了。请关闭再开启一次，再点“实测泄漏”确认。`,
     helper: "助手已开启：开启、关闭和暂停不再弹出密码框。",
     upTitle: "更新", upCheck: "检查更新", upNone: (v) => `已是最新版本（${v}）。`, upChecking: "正在检查…",
     upAvail: (v, c) => `有新版本 ${v}（当前 ${c}）。安装包的签名会先校验，签名不对就不会安装。`, upInstall: (v) => `安装 ${v} 并重启`,
@@ -277,6 +281,9 @@
     cancelled: "Cancelled: no administrator rights were given, and nothing changed.",
     failed: "That didn’t work. The output:",
     guard: (g) => g.action === "rearmed" ? `Guard: the rules were changed and put back at ${new Date(g.time).toLocaleString()}.` : g.ok ? `Guard: running, last check ${new Date(g.time).toLocaleTimeString()} (${g.detail}).` : `Guard: could not put the rules back (${g.detail}). Turn the kill switch off and on again.`,
+    autoWhy: { network: "after a network change", wake: "after a wake", rearm: "after the rules were put back" },
+    autoPass: (w, t, n) => `Automatic leak test (${w}, ${new Date(t).toLocaleString()}): ${n} attempts around the proxy, all blocked, 0 got out.`,
+    autoLeak: (w, t, n) => `Automatic leak test found a leak (${w}, ${new Date(t).toLocaleString()}): ${n} attempt(s) got out around the proxy. Turn protection off and on again, then run Leak test to check.`,
     helper: "Helper on: turning on, off and pausing no longer ask for your password.",
     upTitle: "Updates", upCheck: "Check for updates", upNone: (v) => `You have the latest version (${v}).`, upChecking: "Checking…",
     upAvail: (v, c) => `Version ${v} is out (you have ${c}). Its signature is checked first; a file that fails is not installed.`, upInstall: (v) => `Install ${v} and restart`,
@@ -360,6 +367,15 @@
     ["up", "down", "pause", "doctor", "selftest"].forEach((a) => { $("#ks-" + a).disabled = busy; });
     $("#ks-guard").hidden = !(ks.on && ks.guard);
     if (ks.on && ks.guard) $("#ks-guard").textContent = L.guard(ks.guard);
+    const st = ks.on && ks.selftest && Number.isInteger(ks.selftest.out) && Number.isInteger(ks.selftest.blocked) ? ks.selftest : null;
+    const au = $("#ks-auto");
+    au.hidden = !st;
+    if (st) {
+      const why = Object.prototype.hasOwnProperty.call(L.autoWhy, st.why) ? L.autoWhy[st.why] : L.autoWhy.network;
+      au.textContent = st.out > 0 ? L.autoLeak(why, st.time, st.out) : L.autoPass(why, st.time, st.blocked);
+      au.className = "note" + (st.out > 0 ? " warn" : "");
+      au.setAttribute("role", st.out > 0 ? "alert" : "status");
+    }
     $("#ks-helper").hidden = !ks.helper;
     if (ks.helper) $("#ks-helper").textContent = L.helper;
     showPolicy();

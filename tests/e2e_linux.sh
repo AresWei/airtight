@@ -304,7 +304,7 @@ in_c nft add rule inet at-evil o accept
 check "another table that accepts everything first does not open the way" blocked c_get http://11.0.0.20/
 in_c nft delete table inet at-evil
 
-ip netns exec at-client env AIRTIGHT_GUARD_TICK=1 bash killswitch/linux/airtight.sh guard --loop > "$W/guard.log" 2>&1 &
+ip netns exec at-client env AIRTIGHT_GUARD_TICK=1 AIRTIGHT_GUARD_SELFTEST_TO=11.0.0.20:80 bash killswitch/linux/airtight.sh guard --loop > "$W/guard.log" 2>&1 &
 GUARD_PID=$!; PIDS+=("$GUARD_PID")
 sleep 1.5
 t0=$SECONDS
@@ -316,9 +316,22 @@ in_c nft flush chain inet airtight output
 in_c nft add rule inet airtight output accept
 check "guard --loop undoes an emptied chain within 3 s" ok rearmed_within 3
 check "  … and UDP is blocked" blocked c_udp 11.0.0.20 7
+# auto_test WHY: the guard's own leak test after WHY has run and found nothing getting out
+auto_test() { local i; for i in $(seq 120); do grep -q "\"why\":\"$1\",\"blocked\":[1-9][0-9]*,\"out\":0}" "$AIRTIGHT_STATE_DIR/selftest.json" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+check "after a re-arm the guard runs a leak test by itself: nothing gets out" ok auto_test rearm
+check "  … its result is world-readable (the app shows it)" ok bash -c "[[ \$(stat -c %a '$AIRTIGHT_STATE_DIR/selftest.json') == 644 ]]"
+sleep 8; rm -f "$AIRTIGHT_STATE_DIR/selftest.json"   # let a second test (from the emptied chain) finish first
+t0=$SECONDS
+in_c ip addr add 192.0.2.99/32 dev at-c0
+check "after a network change the guard runs a leak test by itself: nothing gets out" ok auto_test network
+echo "    tested about $((SECONDS - t0)) s after the change"
+check "  … status shows it" ok bash -c "ip netns exec at-client bash killswitch/linux/airtight.sh status 2>&1 | grep -q 'Last automatic leak test'"
+in_c ip addr del 192.0.2.99/32 dev at-c0
+sleep 6
 ks down
 sleep 3
 check "guard leaves it off after down (it never turns protection on)" denied in_c nft list table inet airtight
+check "  … down clears the last leak test result (it says nothing about the next time)" ok bash -c "[[ ! -e '$AIRTIGHT_STATE_DIR/selftest.json' ]]"
 check "  … and the network is back" ok peer_is http://11.0.0.20/ "$CLIENT_IP"
 ks up --config "$W/client/config.yaml"
 # kill -9 the whole pause (ip, bash and the sleep it waits in), so it can never put the rules back itself:

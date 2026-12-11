@@ -24,13 +24,15 @@ const check = (desc, ok, extra = "") => {
 // What ks_status answers, per scene
 const scenes = {
   // Windows: only trusted-lan and allow-vpn, protection off, nothing set
-  windows_off: { on: false, recover: "", policy: {}, networks: [], profile: "", policy_keys: ["trusted-lan", "allow-vpn"] },
+  windows_off: { on: false, recover: "", policy: {}, networks: [], profile: "", policy_keys: ["trusted-lan", "allow-vpn"],
+    selftest: { time: "2026-12-10T07:00:00Z", why: "wake", blocked: 2, out: 0 } },   // left over: not shown while off
   // Linux, protection on, trusted networks on, on a trusted network, another VPN let through
   linux_on: {
     on: true, since: "2026-12-10T08:00:00Z", recover: "sudo airtight down", guard: "", helper: false,
     policy: { "trusted-lan": "on", "allow-vpn": "vpn.example.com 203.0.113.0/24", "any-tun": "on" },
     networks: [{ mac: "aa:bb:cc:dd:ee:01", label: "Home" }, { mac: "aa:bb:cc:dd:ee:02", label: "" }],
     profile: "lan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"],
+    selftest: { time: "2026-12-10T08:30:00Z", why: "network", blocked: 2, out: 0 },
   },
   // A long list of VPN hosts and a long label, to see that nothing spills out
   macos_long: {
@@ -38,6 +40,7 @@ const scenes = {
     policy: { "trusted-lan": "on", "allow-vpn": Array.from({ length: 30 }, (_, i) => `vpn${i}.corp-gateway.example.com`).join(" ") },
     networks: [{ mac: "aa:bb:cc:dd:ee:03", label: "A very long network label that someone typed for the office on floor seven" }],
     profile: "nolan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"], selftest_leaks: 1,
+    selftest: { time: "2026-12-10T08:30:00Z", why: "wake", blocked: 1, out: 1 },
   },
   // An app older than the policy file (no keys): the card stays hidden
   no_policy: { on: false, recover: "" },
@@ -107,6 +110,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       let { ctx, page, errors } = await open(browser, "windows_off", lang, width);
       check(`[${tag}] Windows: the card is shown`, await visible(page, "#pol-card"));
       check(`[${tag}] off: no leak test button (it only runs with the switch on)`, !(await visible(page, "#ks-selftest")));
+      check(`[${tag}] off: no automatic leak test note (an old result says nothing now)`, !(await visible(page, "#ks-auto")));
       check(`[${tag}] Windows: no any-TUN switch (Windows has no such key)`, !(await visible(page, "#pol-anytun-row")));
       check(`[${tag}] Windows: trusted networks off and none listed: the network box is hidden`, !(await visible(page, "#net-box")));
       check(`[${tag}] Windows: the VPN field is empty`, (await page.inputValue("#pol-vpn")) === "");
@@ -152,6 +156,9 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] unticking any TUN sends any-tun off`, (await calls(page, "ks_policy"))[0].key === "any-tun" && (await calls(page, "ks_policy"))[0].value === "off");
       await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);
       check(`[${tag}] on: the leak test button is shown`, await visible(page, "#ks-selftest"));
+      const auto = await page.textContent("#ks-auto");
+      check(`[${tag}] on: the automatic leak test after a network change is shown as passed`, (await visible(page, "#ks-auto")) && /0/.test(auto) && /2/.test(auto) && !(await page.getAttribute("#ks-auto", "class")).includes("warn"), auto);
+      check(`[${tag}]   … and names why it ran`, lang === "zh" ? auto.includes("换网络后") : auto.includes("network change"), auto);
       await page.click("#ks-selftest");
       await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run" && c[1].action === "selftest"));
       await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);
@@ -164,6 +171,8 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
 
       // macOS, long values; the leak test finds a leak here
       ({ ctx, page, errors } = await open(browser, "macos_long", lang, width));
+      const autoLeak = await page.textContent("#ks-auto");
+      check(`[${tag}] an automatic leak test that found a leak is a warning`, (await visible(page, "#ks-auto")) && (await page.getAttribute("#ks-auto", "class")).includes("warn") && (await page.getAttribute("#ks-auto", "role")) === "alert" && (lang === "zh" ? autoLeak.includes("唤醒后") : autoLeak.includes("wake")), autoLeak);
       await page.click("#ks-selftest");
       await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run" && c[1].action === "selftest"));
       await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);

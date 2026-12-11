@@ -36,6 +36,8 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 
 **在自己电脑上实测。** 开启 kill switch 后运行 `sudo ./killswitch/linux/airtight.sh selftest`，它会绕开 TUN、直接从网卡往外连，数一数漏出去几次，不改任何东西。结果为 0 说明保护有效；有连出去的会逐条列出。默认试 1.1.1.1 和 1.0.0.1 的 80 端口，可用 `--to IP:端口` 指定；故意放行的地址（节点、局域网、引导 DNS）会跳过。kill switch 关着时它拒绝运行，因为连通了就会暴露真实地址。
 
+**守护会自己实测。** 装了守护（`guard-install`）以后，每当网络变了（换 Wi-Fi、地址或默认路由变化）、电脑从睡眠中唤醒、或守护刚把规则恢复，它等一次检查（5 秒）后悄悄跑一遍同样的 `selftest`。结果写在 `guard.json` 旁边的 `selftest.json`（`{"time","why","blocked","out"}`），`status` 会显示，应用里也能看到；有漏出时会写一条警告。它只在 kill switch 开启且没有暂停时运行，不改任何东西，`down` 会清掉它。
+
 ## kill switch 放行什么、拦什么
 
 <p align="center"><img src="../images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>

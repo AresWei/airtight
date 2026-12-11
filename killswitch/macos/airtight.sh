@@ -71,6 +71,8 @@ IFACES_FILE="$STATE_DIR/ifaces"
 LOCK_DIR="$STATE_DIR/.lock"
 TABLES="airtight_nodes airtight_boot airtight_lan airtight_land airtight_vpn"
 GUARD_STATUS="$STATE_DIR/guard.json"
+# The last leak test guard ran by itself (after a network change or a wake)
+SELFTEST_STATUS="$STATE_DIR/selftest.json"
 GUARD_LABEL="dev.airtight.guard"
 GUARD_PLIST="/Library/LaunchDaemons/$GUARD_LABEL.plist"
 # The installed copy that guard and the helper run. It stays while either one uses it;
@@ -937,7 +939,7 @@ cmd_down() {
   # Down always works: it waits a little for a running guard pass, then goes ahead anyway.
   # The marker goes first, so a guard pass that starts now leaves the rules alone.
   if [[ -d $STATE_DIR ]]; then lock_take 10 || true; fi
-  rm -f "$STATE_DIR/active"
+  rm -f "$STATE_DIR/active" "$SELFTEST_STATUS"
   pfctl -q -a "$ANCHOR" -F all 2>/dev/null || true
   if [[ -s $TOKEN_FILE ]]; then pfctl -q -X "$(cat "$TOKEN_FILE")" 2>/dev/null || true; fi
   rm -f "$TOKEN_FILE"
@@ -967,6 +969,7 @@ cmd_status() {
     info "$(L "Status: off" "状态：未启用")"
   fi
   if [[ -r $GUARD_STATUS ]]; then info "$(L "Guard: " "守护：")$(cat "$GUARD_STATUS")"; fi
+  if [[ -r $SELFTEST_STATUS ]]; then info "$(L "Last automatic leak test: " "最近一次自动实测：")$(cat "$SELFTEST_STATUS")"; fi
   if [[ -r $HELPER_JSON ]]; then
     info "$(L "Helper: on for user " "辅助程序：已为此用户开启 ")$(sed -n 's/.*"user":"\([^"]*\)".*/\1/p' "$HELPER_JSON")"
   fi
@@ -1232,8 +1235,36 @@ quick_fp() {
 }
 
 # Every 5 s the cheap look; a full pass when it changes, and at least every 30 s. No error ends it.
+# What a leak test after a change depends on: the default route and the IPv4 addresses of the cards
+net_fp() {
+  { route -n get default 2>/dev/null | awk '/gateway:|interface:/'; ifconfig -a inet 2>/dev/null | awk '/inet / {print $2}'; } |
+    shasum -a 256 | awk '{print $1}'
+}
+
+# After a network change, a wake or a re-arm (why): the leak test, run quietly, its count kept in selftest.json for the app.
+# Only with the switch on and not paused, so it can never show the real address; it changes nothing.
+guard_selftest() {
+  [[ -e $STATE_DIR/active ]] || return 0   # pause runs down, so a pause has no marker
+  local res shut out tmp
+  local -a to=(); local t
+  for t in ${AIRTIGHT_GUARD_SELFTEST_TO:-}; do to+=(--to "$t"); done   # drills only: the service never sets it
+  res=$( (AT_LANG=en; cmd_selftest ${to[@]+"${to[@]}"}) 2>/dev/null | sed -n 's/^== Result: \([0-9]*\) blocked, \([0-9]*\) got out$/\1 \2/p')
+  [[ -n $res ]] || return 0
+  read -r shut out <<<"$res"
+  [[ $shut -gt 0 || $out -gt 0 ]] || return 0   # nothing tested: every target let out on purpose, or no route yet
+  tmp=$(mktemp "$STATE_DIR/.selftest.XXXXXX" 2>/dev/null) || return 0
+  if printf '{"time":"%s","why":"%s","blocked":%d,"out":%d}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$shut" "$out" > "$tmp" &&
+     chmod 644 "$tmp" && mv -f "$tmp" "$SELFTEST_STATUS"; then :; else rm -f "$tmp"; fi
+  if [[ $out -gt 0 ]]; then
+    note "$(L "Guard: the leak test (after: $1) found $out way(s) out around the TUN. Run selftest to see them" "守护：实测（起因：${1}）发现 ${out} 条绕开 TUN 的出路，运行 selftest 查看")"
+  else
+    info "$(L "Guard: leak test (after: $1): $shut blocked, 0 got out" "守护：实测（起因：${1}）：${shut} 次被拦截，0 次出去")"
+  fi
+}
+
+# A network change or a wake (the wall clock jumps past the tick) also brings a leak test, once things settle.
 guard_loop() {
-  local last="" cur now last_full=0
+  local last="" cur now last_full=0 net last_net="" last_wall=0 due=0 why="" st_pid="" tick=${AIRTIGHT_GUARD_TICK:-5}
   info "$(L "Guard: watching (a look every 5 s, a full check at least every 30 s)" "守护：开始监视（每 5 秒查看一次，至少每 30 秒完整检查一次）")"
   while :; do
     cur=$(quick_fp 2>/dev/null) || cur=error
@@ -1242,8 +1273,21 @@ guard_loop() {
       ( trap lock_drop EXIT; guard_pass ) || true
       last_full=$(date +%s) || last_full=0
       last=$(quick_fp 2>/dev/null) || last=error
+      # rules put back, or swapped for a new network: test that they hold
+      case $(cat "$GUARD_STATUS" 2>/dev/null) in
+        *'"action":"rearmed"'*) why=rearm; due=$((now + tick)) ;;
+        *'"action":"switched"'*) why=network; due=$((now + tick)) ;;
+      esac
     fi
-    sleep 5 || true
+    net=$(net_fp) || net=""
+    if [[ -n $last_net && $net != "$last_net" ]]; then why=network; due=$((now + tick)); fi
+    if [[ $last_wall -gt 0 && $((now - last_wall)) -gt $((tick + 30)) ]]; then why=wake; due=$((now + tick)); fi
+    last_net=$net; last_wall=$now
+    # in the background, so the guard keeps watching while the probes wait; one at a time
+    if [[ $due -gt 0 && $now -ge $due ]] && { [[ -z $st_pid ]] || ! kill -0 "$st_pid" 2>/dev/null; }; then
+      due=0; ( guard_selftest "$why" ) & st_pid=$!
+    fi
+    sleep "$tick" || true
   done
 }
 
@@ -1323,7 +1367,7 @@ PLIST_END
 cmd_guard_uninstall() {
   need_root
   launchctl bootout "system/$GUARD_LABEL" 2>/dev/null || launchctl unload -w "$GUARD_PLIST" 2>/dev/null || true
-  rm -f "$GUARD_PLIST" "$GUARD_STATUS"
+  rm -f "$GUARD_PLIST" "$GUARD_STATUS" "$SELFTEST_STATUS"
   helper_installed || remove_copy
   info "$(L "Guard removed" "已卸载守护")"
 }

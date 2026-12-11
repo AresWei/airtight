@@ -72,6 +72,11 @@ pub fn guard_file(os: Os) -> std::path::PathBuf {
     state_dir(os).join("guard.json")
 }
 
+/// The guard's last automatic leak test, after a network change or a wake: {"time","why","blocked","out"}
+pub fn selftest_file(os: Os) -> std::path::PathBuf {
+    state_dir(os).join("selftest.json")
+}
+
 /// The copy of the script that the helper runs (installed by helper-install)
 pub fn helper_copy(os: Os) -> std::path::PathBuf {
     match os {

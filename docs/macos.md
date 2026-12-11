@@ -40,6 +40,8 @@ Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never 
 
 **Test it on your own machine.** With the switch on, `sudo ./killswitch/macos/airtight.sh selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `--to IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
 
+**The guard tests by itself.** With the guard installed (`guard-install`), after the network changes (another Wi-Fi, a new address or default route), after the machine wakes, and after it puts the rules back, it waits one check (5 s) and runs the same `selftest` quietly. The result goes to `selftest.json` next to `guard.json` (`{"time","why","blocked","out"}`), `status` prints it, and the app shows it; anything that got out is logged as a warning. It runs only while the switch is on and not paused, changes nothing, and `down` clears it.
+
 ## What the kill switch lets out
 
 <p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>

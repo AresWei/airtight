@@ -41,6 +41,8 @@ Firewall rules **survive reboots**, so the time between boot and the proxy start
 
 **Test it on your own machine.** With the switch on, `.\killswitch\windows\airtight.ps1 Selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `-To IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
 
+**The guard tests by itself.** With the guard installed (`InstallGuard`), after the network changes, after a wake and after it puts the rules back, it runs the same probe and writes `selftest.json` next to `guard.json`; `Status` prints it and the app shows it. The guard runs as SYSTEM, which the rules let out by default so a client in service mode keeps working, so its own probe would always get out: it runs this test only when SYSTEM is blocked too (`-NoCoreDirect`). Otherwise use `Selftest` or the app's Leak test button.
+
 ## What the kill switch lets out
 
 <p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>

@@ -159,6 +159,8 @@ struct KsStatus {
     recover: String,
     /// the guard's last result, when the guard is installed: {"time","ok","action","detail"}
     guard: Option<serde_json::Value>,
+    /// the guard's last automatic leak test: {"time","why","blocked","out"}
+    selftest: Option<serde_json::Value>,
     /// on, off and pause run through the helper, without a password prompt
     helper: bool,
     /// the policy file: the options every "on" adds (trusted-lan, any-tun, allow-vpn, tun)
@@ -187,6 +189,7 @@ fn ks_status() -> KsStatus {
         os: match os { killswitch::Os::Windows => "windows", killswitch::Os::MacOs => "macos", killswitch::Os::Linux => "linux" },
         recover: recover.into(),
         guard: fs::read_to_string(killswitch::guard_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
+        selftest: fs::read_to_string(killswitch::selftest_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
         helper: killswitch::helper_ready(os),
         policy: killswitch::read_policy(os),
         networks: killswitch::networks(os),

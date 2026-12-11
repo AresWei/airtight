@@ -115,6 +115,7 @@ $RulesFile  = Join-Path $PrivDir 'rules.json'    # the rule set last applied, wh
 $FpFile     = Join-Path $PrivDir 'rules.fp'      # SHA-256 of that rule set as Windows reports it
 $LockFile   = Join-Path $PrivDir 'rules.lock'    # one command at a time changes the rules
 $GuardFile  = Join-Path $StateDir 'guard.json'
+$SelftestFile = Join-Path $StateDir 'selftest.json'   # the guard's last automatic leak test (after a network change or a wake)
 $VpnCache   = Join-Path $PrivDir 'vpn.resolved'  # the addresses -AllowVpn resolved to at Up (the rule sets hold them too)
 # Trusted networks (-TrustedLan): the LAN is open only on a network whose gateway is in this list ("mac label" lines).
 # Up writes both rule sets with their checksums; the guard only ever swaps between those two, never anything else.
@@ -1013,6 +1014,14 @@ function Invoke-Selftest {
     Write-Host (L 'airtight: the kill switch is off: nothing to test (an attempt now would show your real address). Turn it on first' 'airtight: kill switch 未开启：没有可测的（现在去试会暴露你的真实地址）。请先开启')
     exit 2
   }
+  $r = Measure-Leaks $targets
+  if (-not $r) { exit 2 }
+  if ($r.Out -gt 0) { exit 1 }
+  if ($r.Blocked -eq 0) { exit 2 }
+}
+
+# The probe itself: TCP out of the physical card to each target. @{ Blocked; Out }, or $null when there is no card to test.
+function Measure-Leaks([string[]]$targets) {
   # the physical card with the lowest-metric IPv4 default route
   $phys = @{}
   foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -notmatch "$TunRe|TAP|WireGuard" })) {
@@ -1026,7 +1035,7 @@ function Invoke-Selftest {
     if ($ipIf) { $m += [int64]$ipIf.InterfaceMetric }
     if ($m -lt $bestMetric) { $best = $r; $bestMetric = $m }
   }
-  if (-not $best) { Write-Host (L 'airtight: no IPv4 default route on a network card: nothing to test' 'airtight: 网卡上没有 IPv4 默认路由：没有可测的'); exit 2 }
+  if (-not $best) { Write-Host (L 'airtight: no IPv4 default route on a network card: nothing to test' 'airtight: 网卡上没有 IPv4 默认路由：没有可测的'); return $null }
   $idx = [int]$best.InterfaceIndex; $card = $phys[$idx]
   # an address no Block rule covers is let out on purpose (a proxy node, bootstrap DNS)
   # (only rules that cover TCP to the target's port count: a DoT 853 block says nothing about 443)
@@ -1063,8 +1072,7 @@ function Invoke-Selftest {
     else { Write-Host "  [OK]   $t $(L 'blocked' '已拦截')"; $shut++ }
   }
   Write-Host ('== ' + (L "Result: $shut blocked, $out got out" "结果：$shut 次被拦截，$out 次出去了"))
-  if ($out -gt 0) { exit 1 }
-  if ($shut -eq 0) { exit 2 }
+  [pscustomobject]@{ Blocked = $shut; Out = $out }
 }
 
 function Invoke-Doctor {
@@ -1150,6 +1158,7 @@ function Invoke-Down {
   try {
     Remove-Item -LiteralPath $ActiveFile -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $PausedFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $SelftestFile -Force -ErrorAction SilentlyContinue
     Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
   } finally { if ($lock) { $lock.Dispose() } }
   Write-Host (L 'airtight: off. Your network is back to normal' 'airtight: 已关闭，网络恢复正常')
@@ -1295,6 +1304,32 @@ function Invoke-GuardNetSwitch([string[]]$Cards) {
   return (Write-GuardStatus $true 'switched' 'network changed: LAN off')
 }
 
+# What the network looks like: default routes and IPv4 addresses. A change means a new network.
+function Get-NetFp {
+  $r = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { "$($_.InterfaceIndex)>$($_.NextHop)" } | Sort-Object)
+  $a = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' } | ForEach-Object { "$($_.InterfaceIndex)=$($_.IPAddress)" } | Sort-Object)
+  ($r + $a) -join ','
+}
+
+# After a network change, a wake or a re-arm: test that the rules hold, from the physical card, around the TUN.
+# Changes nothing; writes selftest.json for Status and the app. Skipped while off or paused, and while the rules let
+# SYSTEM out on purpose (client service mode): this guard runs as SYSTEM, so its own probe would get out.
+function Invoke-GuardSelftest([string]$Why) {
+  if (-not (Test-Path -LiteralPath $ActiveFile) -or (Get-PausedUntil)) { return }
+  $skip = @(Get-NetFirewallRule -Group $Group -Action Block -ErrorAction SilentlyContinue | Get-NetFirewallSecurityFilter -ErrorAction SilentlyContinue | Where-Object { [string]$_.LocalUser -eq $SkipSystemSddl })
+  if ($skip.Count) { return }
+  $targets = @(if ($env:AIRTIGHT_GUARD_SELFTEST_TO) { $env:AIRTIGHT_GUARD_SELFTEST_TO -split '\s+' | Where-Object { $_ } } else { '1.1.1.1:80', '1.0.0.1:80' })
+  $r = Measure-Leaks $targets 6>$null 3>$null
+  if (-not $r -or ($r.Blocked + $r.Out) -eq 0) { return }
+  $st = [pscustomobject][ordered]@{
+    time    = [datetime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    why     = $Why
+    blocked = [int]$r.Blocked
+    out     = [int]$r.Out
+  }
+  Write-AtomicFile $SelftestFile (ConvertTo-Json -InputObject $st -Compress)
+}
+
 # What changes when the rules or the cards change, cheap enough to read every 5 s
 function Get-GuardTick {
   $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
@@ -1313,20 +1348,35 @@ function Get-GuardTick {
 function Invoke-GuardLoop {
   $last = $null
   $full = [System.Diagnostics.Stopwatch]::StartNew()
+  $sleep = 5
+  if ($env:AIRTIGHT_GUARD_TICK -match '^\d+$' -and [int]$env:AIRTIGHT_GUARD_TICK -ge 1) { $sleep = [int]$env:AIRTIGHT_GUARD_TICK }
+  # a network change, a wake (the wall clock jumps past the tick) or a re-arm brings a leak test, one tick later
+  $lastNet = $null; $lastWall = [datetime]::UtcNow; $due = $null; $why = ''
   while ($true) {
     try {
       $tick = Get-GuardTick
       if ($tick -ne $last -or $full.Elapsed.TotalSeconds -ge 30) {
-        $null = Invoke-GuardPass
+        $st = Invoke-GuardPass | Select-Object -Last 1
         $full.Restart()
         $last = Get-GuardTick    # after the pass, so its own rearm does not count as a change
+        if ($st -and $st.action -eq 'rearmed') { $why = 'rearm'; $due = [datetime]::UtcNow.AddSeconds($sleep) }
+        elseif ($st -and $st.action -eq 'switched') { $why = 'network'; $due = [datetime]::UtcNow.AddSeconds($sleep) }
+      }
+      $now = [datetime]::UtcNow
+      $net = Get-NetFp
+      if ($null -ne $lastNet -and $net -ne $lastNet) { $why = 'network'; $due = $now.AddSeconds($sleep) }
+      elseif (($now - $lastWall).TotalSeconds -gt ($sleep + 30)) { $why = 'wake'; $due = $now.AddSeconds($sleep) }
+      $lastNet = $net; $lastWall = $now
+      if ($due -and $now -ge $due) {
+        $due = $null
+        try { Invoke-GuardSelftest $why } catch { }
       }
     } catch {
       # never exit on one error: record it and look again at the next tick
       try { $null = Write-GuardStatus $false 'failed' ('error: ' + $_.Exception.Message) } catch { }
       $last = $null
     }
-    Start-Sleep -Seconds 5
+    Start-Sleep -Seconds $sleep
   }
 }
 
@@ -1473,6 +1523,7 @@ function Invoke-UninstallGuard {
   Remove-AirtightTask 'Guard'
   Stop-GuardProcesses
   Remove-Item -LiteralPath $GuardFile -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $SelftestFile -Force -ErrorAction SilentlyContinue
   if (-not (Test-HelperInstalled)) { Remove-ScriptCopy; Remove-AirtightTaskFolderIfEmpty }
   Write-Host (L 'airtight: guard removed (the kill switch itself is unchanged)' 'airtight: 守护已卸载（kill switch 本身不变）')
 }
@@ -1546,6 +1597,9 @@ switch ($Action) {
     if ($rules -and (Test-LanVariants)) {
       if ((Get-SavedProfile) -eq 'lan') { Write-Host (L 'airtight: trusted-LAN mode: LAN open (trusted network)' 'airtight: 可信局域网模式：局域网放行（可信网络）') }
       else { Write-Host (L 'airtight: trusted-LAN mode: LAN closed (not a trusted network)' 'airtight: 可信局域网模式：局域网封锁（非可信网络）') }
+    }
+    if ($rules -and (Test-Path -LiteralPath $SelftestFile)) {
+      Write-Host ((L 'airtight: last automatic leak test: ' 'airtight: 最近一次自动实测：') + (Get-Content -LiteralPath $SelftestFile -Raw -Encoding UTF8).Trim())
     }
   }
   'Detect'  { Invoke-Detect }
