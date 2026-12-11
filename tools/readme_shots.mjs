@@ -81,7 +81,7 @@ const T = {
       ["≤ 2 秒", "恢复时间中位数", "每次重启后，kill switch 全程开着"],
       ["2", "种已公开的攻击", "TunnelVision（CVE-2024-3661）与 TunnelCrack LocalNet"],
       ["53", "项配置体检", "每种格式 5000 份埋了泄漏的配置全部查出"],
-      ["20000", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
+      ["2 万", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
     tFoot: "每次推送还会在 Chromium 和 WebKit 中检查保护页，并在 Linux 和 Windows 的真实应用窗口里检查。发布前在托管的 macOS 和 Windows 上安装真实安装包；每晚再杀 200 次内核。",
     win: "Airtight",
   },
@@ -117,7 +117,8 @@ const base = (w, h, lang) => `<!doctype html><html lang="${lang === "zh" ? "zh-C
     text-transform: uppercase; color: ${C.sealed}; background: rgba(14,122,107,.09); border: 1px solid rgba(14,122,107,.18);
     padding: 7px 11px 7px 9px; border-radius: 999px; }
   .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: ${C.sealed}; box-shadow: 0 0 0 3px rgba(14,122,107,.18); }
-  h1 { font-weight: 750; letter-spacing: -.025em; }
+  h1 { font-weight: 750; letter-spacing: -.025em; text-wrap: balance; }
+  p, small, .why, li span { text-wrap: pretty; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; flex: none; }
 </style>`;
 
@@ -196,25 +197,27 @@ function hero(t, lang, shot) {
 function guard(t, lang) {
   const node = ([a, b], name, color = C.ink, bg = "rgba(19,40,59,.06)", cls = "") =>
     `<div class="node ${cls}">${ico(name, color, bg)}<div><strong>${a}</strong><small>${b}</small></div></div>`;
-  return base(1280, 640, lang) + `<style>
+  return base(1280, 700, lang) + `<style>
   .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
   h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
   .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
-  .rows { margin-top: 34px; display: grid; gap: 18px; }
-  .row { display: grid; grid-template-columns: 160px 1fr; align-items: center; gap: 18px;
+  .rows { margin-top: 30px; display: grid; gap: 18px; }
+  .row { display: grid; gap: 14px;
     background: rgba(255,255,255,.62); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px;
     box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); backdrop-filter: blur(6px); }
   .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${C.muted}; }
   .flow { display: flex; align-items: center; gap: 10px; }
+  .flow > .node, .flow > .split { flex: 1 1 0; min-width: 0; }
+  .split .node { width: auto; }
   .node { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid ${C.seam}; border-radius: 14px;
-    padding: 12px 14px; width: 248px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
+    padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
   .node strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
   .node small { display: block; font-size: 12.5px; color: ${C.muted}; margin-top: 3px; line-height: 1.35; }
   .split { display: grid; gap: 10px; }
-  .split .node { width: 248px; padding: 9px 14px; }
+  .split .node { padding: 10px 16px; }
   .ok { border-color: rgba(14,122,107,.35); background: linear-gradient(#fff, #F3FAF8); }
   .bad { border-color: rgba(210,63,42,.32); background: linear-gradient(#fff, #FDF5F3); }
-  .fork { width: 48px; height: 104px; flex: none; }
+  .fork { width: 48px; height: 132px; flex: none; }
   .foot { margin-top: auto; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${C.ink}; font-weight: 500; }
 </style></head><body><div class="wrap">
   <div><span class="eyebrow"><i></i>${t.gEyebrow}</span></div>
@@ -229,7 +232,7 @@ function guard(t, lang) {
     <div class="row"><div class="lab">${t.gRow2}</div><div class="flow">
       ${node(t.g2[0], "wifi")}${icon.arrow}
       ${node(t.g2[1], "probe")}
-      <svg class="fork" viewBox="0 0 48 104"><path d="M2 52h12c6 0 8-4 8-10V36c0-6 3-10 9-10h11M22 58v8c0 6 3 12 9 12h11" fill="none" stroke="${C.seam}" stroke-width="2" stroke-linecap="round"/><path d="M37 21l6 5-6 5M37 73l6 5-6 5" fill="none" stroke="${C.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="fork" viewBox="0 0 48 132"><path d="M2 66h12c6 0 8-4 8-10V41c0-6 3-10 9-10h11M22 72v19c0 6 3 10 9 10h11" fill="none" stroke="${C.seam}" stroke-width="2" stroke-linecap="round"/><path d="M37 26l6 5-6 5M37 96l6 5-6 5" fill="none" stroke="${C.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <div class="split">${node(t.gPass, "shield", C.sealed, "rgba(14,122,107,.11)", "ok")}${node(t.gLeak, "bell", C.leak, "rgba(210,63,42,.10)", "bad")}</div>
     </div></div>
   </div>
@@ -280,7 +283,7 @@ const browser = await chromium.launch();
 for (const lang of ["en", "zh"]) {
   const t = T[lang];
   await render(browser, hero(t, lang, await protectShot(browser, lang)), 1280, 720, path.join(out, lang, "app-protect.png"));
-  await render(browser, guard(t, lang), 1280, 640, path.join(out, lang, "guard.png"));
+  await render(browser, guard(t, lang), 1280, 700, path.join(out, lang, "guard.png"));
   await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
 }
 await browser.close();
