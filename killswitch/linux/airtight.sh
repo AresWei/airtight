@@ -1063,7 +1063,7 @@ guard_selftest() {
   local res shut out tmp
   local -a to=(); local t
   for t in ${AIRTIGHT_GUARD_SELFTEST_TO:-}; do to+=(--to "$t"); done   # drills only: the service never sets it
-  res=$( (AT_LANG=en; cmd_selftest ${to[@]+"${to[@]}"}) 2>/dev/null | sed -n 's/^== Result: \([0-9]*\) blocked, \([0-9]*\) got out$/\1 \2/p')
+  res=$( (AT_LANG=en; cmd_selftest ${to[@]+"${to[@]}"}) 2>/dev/null | sed -n 's/^== Result: \([0-9]*\) blocked, \([0-9]*\) got out$/\1 \2/p') || true   # a leak makes selftest exit 1: keep its count, not the exit
   [[ -n $res ]] || return 0
   read -r shut out <<<"$res"
   [[ $shut -gt 0 || $out -gt 0 ]] || return 0   # nothing tested: every target let out on purpose, or no route yet

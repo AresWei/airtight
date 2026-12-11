@@ -405,7 +405,8 @@ try {
   Check '  ... Status shows the result' ok { [string](& $ks Status *>&1 | Out-String) -match 'last automatic leak test' }
   # the other side: the firewall itself turned off. The rules stay as they were, so the guard has nothing to put back
   # and only a test can see it; a rule removed brings a rearm, and with it the next test
-  $cut2 = [datetime]::UtcNow
+  # the last result goes first, so only a test run after this point can count (times are to the second)
+  Remove-Item -LiteralPath $stJson -Force -ErrorAction SilentlyContinue
   Set-NetFirewallProfile -All -Enabled False
   $auto2 = $null
   try {
@@ -414,7 +415,7 @@ try {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     while ($sw.Elapsed.TotalSeconds -lt 60) {
       $a = $null; try { $a = Get-Content -LiteralPath $stJson -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
-      if ($a -and (Get-StatusTime $a) -ge $cut2.AddSeconds(-1)) { $auto2 = $a; break }
+      if ($a) { $auto2 = $a; break }
       Start-Sleep -Milliseconds 500
     }
   } finally { Set-NetFirewallProfile -All -Enabled True }
