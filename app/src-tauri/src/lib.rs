@@ -287,7 +287,6 @@ pub fn run() {
             if let Ok(l) = fs::read_to_string(app.path().app_data_dir()?.join("lang")) {
                 alert::set_lang(Some(l.trim()));
             }
-            app.handle().plugin(tauri_plugin_autostart::Builder::new().arg(bg::ARG).build())?;
             if bg::started_in_background() || bg::is_on(app.handle()) {
                 // no tray on this desktop is no reason not to start: the window and the notifications still work
                 if bg::tray(app.handle()).is_err() {

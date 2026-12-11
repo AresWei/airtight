@@ -1,12 +1,13 @@
 //! Optional: start at login and keep running in the tray, so the leak notification (alert.rs) reaches you
 //! without the window open. Off by default. On: the app is registered to start at login with --background
 //! (no window then), a tray icon opens the window, and closing the window hides it instead of quitting.
-//! The login entry is the only record of the choice, so it cannot disagree with what the system does.
+//! The login entry is the only record of the choice, so it cannot disagree with what the system does. It is
+//! always the user's own (HKCU on Windows, a LaunchAgent under ~/Library, ~/.config/autostart), never one for
+//! every user, even when the app happens to run as administrator.
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Runtime};
-use tauri_plugin_autostart::ManagerExt;
 
 pub const ARG: &str = "--background";
 const TRAY: &str = "airtight";
@@ -16,8 +17,21 @@ pub fn started_in_background() -> bool {
     std::env::args().skip(1).any(|a| a == ARG)
 }
 
-pub fn is_on<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.autolaunch().is_enabled().unwrap_or(false)
+fn login_entry() -> Result<auto_launch::AutoLaunch, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
+    // an AppImage runs from a temporary mount: the entry must start the AppImage itself
+    let path = if cfg!(target_os = "linux") { std::env::var("APPIMAGE").ok().filter(|p| !p.is_empty()).unwrap_or(exe) } else { exe };
+    let mut b = auto_launch::AutoLaunchBuilder::new();
+    b.set_app_name("Airtight").set_app_path(&path).set_args(&[ARG]);
+    #[cfg(windows)]
+    b.set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser);
+    #[cfg(target_os = "macos")]
+    b.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
+    b.build().map_err(|e| e.to_string())
+}
+
+pub fn is_on<R: Runtime>(_app: &AppHandle<R>) -> bool {
+    login_entry().and_then(|l| l.is_enabled().map_err(|e| e.to_string())).unwrap_or(false)
 }
 
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
@@ -72,8 +86,8 @@ pub fn bg_status(app: AppHandle) -> bool {
 /// Turn the choice on or off; the answer is what the system now says, not what was asked
 #[tauri::command]
 pub fn bg_set(app: AppHandle, on: bool) -> Result<bool, String> {
-    let al = app.autolaunch();
-    if on { al.enable() } else { al.disable() }.map_err(|e| e.to_string())?;
+    let l = login_entry()?;
+    if on { l.enable() } else { l.disable() }.map_err(|e| e.to_string())?;
     let now = is_on(&app);
     if now {
         tray(&app).map_err(|e| e.to_string())?;
