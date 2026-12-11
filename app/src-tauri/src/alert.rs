@@ -11,12 +11,18 @@ use tauri_plugin_notification::NotificationExt;
 /// 0: not known yet (both languages), 1: English, 2: Chinese. The Protect page sets it with each status read.
 static LANG: AtomicU8 = AtomicU8::new(0);
 
-pub fn set_lang(lang: Option<&str>) {
-    match lang {
-        Some("zh") => LANG.store(2, Ordering::Relaxed),
-        Some("en") => LANG.store(1, Ordering::Relaxed),
-        _ => {}
-    }
+/// Returns true when it changed, so the caller can keep it for the next start (which may have no window)
+pub fn set_lang(lang: Option<&str>) -> bool {
+    let v = match lang {
+        Some("zh") => 2,
+        Some("en") => 1,
+        _ => return false,
+    };
+    LANG.swap(v, Ordering::Relaxed) != v
+}
+
+pub fn lang() -> u8 {
+    LANG.load(Ordering::Relaxed)
 }
 
 #[derive(Debug, PartialEq)]
@@ -97,7 +103,7 @@ mod tests {
         assert!(t.ends_with("a leak was found") && b.contains("after a wake") && b.contains("2 way(s)") && !b.contains("唤醒"));
         let (_, b) = text(&l, 0);
         assert!(b.contains("after a wake") && b.contains("唤醒后"));
-        set_lang(Some("fr"));
-        assert_eq!(LANG.load(Ordering::Relaxed), 0, "an unknown language changes nothing");
+        let before = lang();
+        assert!(!set_lang(Some("fr")) && lang() == before, "an unknown language changes nothing");
     }
 }

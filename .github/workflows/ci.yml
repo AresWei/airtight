@@ -199,14 +199,15 @@ jobs:
             kill %1 2>/dev/null; exit $rc'
       - name: a leak in the guard's last test brings one system notification
         # the guard's result as it writes it (root-owned, world-readable); a stand-in notification service on
-        # a private session bus records what the app sends. The app looks every 10 s: one notification, not two
+        # a private session bus records what the app sends. The app looks every 10 s: one notification, not two.
+        # Started as the login entry starts it (--background, no window): the notification needs no window
         run: |
           sudo mkdir -p /etc/airtight
           printf '{"time":"2026-12-11T04:48:18Z","why":"rearm","blocked":0,"out":1}\n' | sudo tee /etc/airtight/selftest.json >/dev/null
           sudo chmod 644 /etc/airtight/selftest.json
           xvfb-run -a --server-args="-screen 0 1280x1024x24" dbus-run-session -- bash -c '
             /usr/bin/python3 tests/ui/fake_notifyd.py notes.jsonl & sleep 2
-            app/src-tauri/target/debug/airtight > app.log 2>&1 & sleep 30
+            app/src-tauri/target/debug/airtight --background > app.log 2>&1 & sleep 30
             kill %2 %1 2>/dev/null; true'
           sudo rm -f /etc/airtight/selftest.json
           echo "notifications sent:"; cat notes.jsonl || true

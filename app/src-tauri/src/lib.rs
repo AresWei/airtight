@@ -14,6 +14,7 @@ use std::{
 };
 
 mod alert;
+mod bg;
 mod killswitch;
 mod update;
 
@@ -176,8 +177,13 @@ struct KsStatus {
 
 /// On or off, from the marker the scripts keep: no administrator rights needed
 #[tauri::command]
-fn ks_status(lang: Option<String>) -> KsStatus {
-    alert::set_lang(lang.as_deref());
+fn ks_status(app: tauri::AppHandle, lang: Option<String>) -> KsStatus {
+    if alert::set_lang(lang.as_deref()) {
+        // kept for a start at login, when no page has said yet
+        if let (Ok(dir), Some(l)) = (app.path().app_data_dir(), lang.as_deref()) {
+            let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join("lang"), l));
+        }
+    }
     let os = killswitch::this_os();
     let since = fs::read_to_string(killswitch::marker(os)).ok().map(|s| s.trim().to_string());
     let recover = match os {
@@ -269,12 +275,25 @@ pub fn run() {
             if let Some(args) = webview2_test_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
                 window = window.additional_browser_args(&args);
             }
+            // started at login (the tray choice): no window until the tray icon is clicked
+            let window = window.visible(!bg::started_in_background());
             window.build()?;
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
             // a system notification when the guard's automatic leak test finds a way out
             app.handle().plugin(tauri_plugin_notification::init())?;
             alert::watch(app.handle().clone());
+            // the language the page last said, for the tray and the notification before any page has loaded
+            if let Ok(l) = fs::read_to_string(app.path().app_data_dir()?.join("lang")) {
+                alert::set_lang(Some(l.trim()));
+            }
+            app.handle().plugin(tauri_plugin_autostart::Builder::new().arg(bg::ARG).build())?;
+            if bg::started_in_background() || bg::is_on(app.handle()) {
+                // no tray on this desktop is no reason not to start: the window and the notifications still work
+                if bg::tray(app.handle()).is_err() {
+                    bg::show_main(app.handle());
+                }
+            }
             // in-app updates only in a build that was given the updater's public key
             if update::pubkey(app.handle()).is_some() {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
@@ -289,10 +308,28 @@ pub fn run() {
             ks_run,
             ks_policy,
             update::check_update,
-            update::install_update
+            update::install_update,
+            bg::bg_status,
+            bg::bg_set
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Airtight");
+        // with the tray choice on, closing the window hides it; the app keeps watching for leaks
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if bg::is_on(w.app_handle()) {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Airtight")
+        .run(|_app, _e| {
+            // macOS: a click on the Dock icon brings the hidden window back
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _e {
+                bg::show_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]

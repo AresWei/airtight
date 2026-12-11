@@ -32,14 +32,14 @@ const scenes = {
     policy: { "trusted-lan": "on", "allow-vpn": "vpn.example.com 203.0.113.0/24", "any-tun": "on" },
     networks: [{ mac: "aa:bb:cc:dd:ee:01", label: "Home" }, { mac: "aa:bb:cc:dd:ee:02", label: "" }],
     profile: "lan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"],
-    selftest: { time: "2026-12-10T08:30:00Z", why: "network", blocked: 2, out: 0 },
+    selftest: { time: "2026-12-10T08:30:00Z", why: "network", blocked: 2, out: 0 }, bg: true,
   },
   // A long list of VPN hosts and a long label, to see that nothing spills out
   macos_long: {
     on: true, since: "2026-12-10T08:00:00Z", recover: "sudo airtight down",
     policy: { "trusted-lan": "on", "allow-vpn": Array.from({ length: 30 }, (_, i) => `vpn${i}.corp-gateway.example.com`).join(" ") },
     networks: [{ mac: "aa:bb:cc:dd:ee:03", label: "A very long network label that someone typed for the office on floor seven" }],
-    profile: "nolan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"], selftest_leaks: 1,
+    profile: "nolan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"], selftest_leaks: 1, bg_fail: true,
     selftest: { time: "2026-12-10T08:30:00Z", why: "wake", blocked: 1, out: 1 },
   },
   // An app older than the policy file (no keys): the card stays hidden
@@ -70,6 +70,11 @@ async function open(browser, scene, lang, width) {
           output: `  [OK]   1.1.1.1:80 blocked\n== Result: ${2 - out} blocked, ${out} got out\n` };
       }
       if (cmd === "ks_run") return { ok: true, cancelled: false, helper: false, output: "" };
+      if (cmd === "bg_status") return !!status.bg;
+      if (cmd === "bg_set") {
+        if (status.bg_fail) throw "access denied";
+        status.bg = !!args.on; return status.bg;
+      }
       if (cmd === "check_update") return null;
       return null;
     };
@@ -127,6 +132,14 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       await page.waitForFunction(() => window.__calls.filter((c) => c[0] === "ks_policy").length >= 2);
       check(`[${tag}] Enter in the VPN field saves the trimmed host list`, (await calls(page, "ks_policy"))[1].value === "vpn.example.com"
         && (await calls(page, "ks_policy"))[1].key === "allow-vpn");
+      check(`[${tag}] the start-at-login box is shown and, as the system says, unticked`, (await visible(page, "#bg-row")) && !(await page.isChecked("#bg-on")));
+      await page.check("#bg-on");
+      await page.waitForFunction(() => window.__calls.some((c) => c[0] === "bg_set") && !document.querySelector("#bg-on").disabled);
+      check(`[${tag}] ticking it asks the app to start at login`, JSON.stringify((await calls(page, "bg_set"))[0]) === JSON.stringify({ on: true }));
+      check(`[${tag}]   … and the box stays ticked, with no warning`, (await page.isChecked("#bg-on")) && !(await visible(page, "#bg-note")));
+      await page.uncheck("#bg-on");
+      await page.waitForFunction(() => window.__calls.filter((c) => c[0] === "bg_set").length >= 2 && !document.querySelector("#bg-on").disabled);
+      check(`[${tag}] unticking it turns it off again`, (await calls(page, "bg_set"))[1].on === false && !(await page.isChecked("#bg-on")));
       check(`[${tag}] Windows: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
 
@@ -166,6 +179,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] the leak test says it passed, with the count`, (await visible(page, "#ks-busy")) && /2/.test(verdict) && /0/.test(verdict), verdict);
       check(`[${tag}]   … and shows the script's output`, (await page.textContent("#ks-log")).includes("Result: 2 blocked"));
       await page.screenshot({ path: path.join(shots, `${tag}-selftest-pass.png`), fullPage: true });
+      check(`[${tag}] Linux on: start at login already on: the box is ticked`, await page.isChecked("#bg-on"));
       check(`[${tag}] Linux on: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
 
@@ -180,6 +194,10 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] a leak found is said plainly, with the count`, (await visible(page, "#ks-busy")) && /1/.test(leakText) && leakText !== (await page.textContent("#ks-log")), leakText);
       check(`[${tag}] long host list and label: nothing spills out of the card`, (await spills(page)).length === 0, (await spills(page)).join(", "));
       await page.locator("#pol-card").screenshot({ path: path.join(shots, `${tag}-macos-long.png`) });
+      await page.click("#bg-on");   // click, not check: the box is meant to go back
+      await page.waitForFunction(() => window.__calls.some((c) => c[0] === "bg_set") && !document.querySelector("#bg-on").disabled);
+      check(`[${tag}] start at login refused: the box goes back to unticked and says why`, !(await page.isChecked("#bg-on")) && await visible(page, "#bg-note")
+        && (await page.textContent("#bg-note")).includes("access denied"));
       check(`[${tag}] long values: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
 

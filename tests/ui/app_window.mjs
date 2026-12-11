@@ -1,13 +1,15 @@
 // The real desktop app, in its own window (Linux: WebKitGTK; Windows: WebView2), driven over WebDriver by
 // tauri-driver.
 // Unlike tests/ui/protect.mjs, nothing is stood in: the page runs under the app's real Content Security
-// Policy and talks to the app's real commands. Only reads and moves between pages; it never presses a button
-// that would ask for a password or change the system.
+// Policy and talks to the app's real commands. It never presses a button that would ask for a password or
+// change the system; the one switch it flips is the user's own start-at-login entry, turned off again after.
 //
 //   tauri-driver &   (Windows: msedgedriver --port=4444)   then   node tests/ui/app_window.mjs path/to/airtight [shots]
 // No packages needed: WebDriver is plain HTTP.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 const app = path.resolve(process.argv[2] || "app/src-tauri/target/debug/airtight");
 const shots = path.resolve(process.argv[3] || "ui-shots");
@@ -94,6 +96,28 @@ try {
     await run(`document.querySelector("#pol-card").scrollIntoView()`);
     await sleep(300);
     await shot(`app-window-protect-${lang}.png`);
+    if (lang === "en") {
+      // start at login: the box reads the login entry; flipping it writes and removes the real one
+      const entry = () => {
+        if (win) {
+          try { return execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Airtight"], { encoding: "utf8" }); }
+          catch { return ""; }
+        }
+        const d = path.join(os.homedir(), ".config", "autostart");
+        const f = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /airtight.*\.desktop$/i.test(n)) : [];
+        return f.map((n) => fs.readFileSync(path.join(d, n), "utf8")).join("\n");
+      };
+      const box = () => run(`const b = document.querySelector("#bg-on"); return { shown: !document.querySelector("#bg-row").hidden, on: b.checked, busy: b.disabled }`);
+      let b = await waitFor(`return !document.querySelector("#bg-row").hidden`, "the start-at-login box") && await box();
+      check("[en] the start-at-login box is shown and unticked (no login entry on this runner)", b.shown && !b.on && !entry());
+      await run(`document.querySelector("#bg-on").click()`);
+      await waitFor(`const b = document.querySelector("#bg-on"); return !b.disabled && b.checked`, "start at login to turn on");
+      const e = entry();
+      check("[en] ticking it makes a real login entry that starts the app in the background", e.includes("--background"), e.trim().split("\n").slice(-3).join(" | "));
+      await run(`document.querySelector("#bg-on").click()`);
+      await waitFor(`const b = document.querySelector("#bg-on"); return !b.disabled && !b.checked`, "start at login to turn off");
+      check("[en] unticking it removes the login entry again", !entry());
+    }
     // the 10-second refresh asks ks_status again: wait for one round, and see that nothing broke
     await sleep(11000);
     const errs = await run("return window.__errs");
