@@ -1,0 +1,289 @@
+// The README's pictures of 2.0, in English and Chinese: the real Protect page (built from app/ui, its commands
+// answered by a stand-in, as in tests/ui/protect.mjs) framed in a window, how the guard keeps the kill switch
+// sealed, and what CI tests on every push. All three are laid out in HTML and rendered by Chromium at 2x.
+//
+//   node tools/readme_shots.mjs [ui-dist folder] [images folder]
+// Needs the playwright package with Chromium, and the Inter, Noto Sans CJK and JetBrains Mono fonts
+// (the readme-shots workflow installs them and commits the result).
+import { chromium } from "playwright";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const dist = path.resolve(process.argv[2] || "app/ui-dist");
+const out = path.resolve(process.argv[3] || "docs/images");
+
+const C = { chamber: "#E6ECF0", plate: "#F5F8FA", ink: "#13283B", muted: "#5C7080", seam: "#C9D4DC",
+  sealed: "#0E7A6B", amber: "#B7791F", leak: "#D23F2A" };
+const SANS = `"Inter", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif`;
+const MONO = `"JetBrains Mono", ui-monospace, monospace`;
+
+const T = {
+  en: {
+    eyebrow: "Airtight 2.0",
+    head: "The kill switch<br>that checks itself",
+    sub: "Turn protection on, run a leak test, and hear about it the moment anything slips out.",
+    feats: ["Leak test from the network card, around the proxy",
+      "Puts its own rules back within 5 seconds",
+      "Tests again by itself after a network change or a wake",
+      "A system notification if anything gets out",
+      "Signed in-app updates"],
+    gEyebrow: "Guard",
+    gHead: "The kill switch keeps itself sealed",
+    gSub: "A system service from boot. It works only from the rules you last turned on, with no DNS lookups and no new addresses, so it can only put rules back or tighten them.",
+    gRow1: "When the rules change", gRow2: "When the network changes",
+    g1: [["Rules removed or widened", "by another app, a script or an update"],
+      ["Checked every 5 seconds", "against the saved rule set"],
+      ["The same rules put back", "no looser than before"]],
+    g2: [["Network change or wake", "new Wi-Fi, lid opened, rules restored"],
+      ["Leak test runs by itself", "straight out of the network card"]],
+    gPass: ["Nothing got out", "shown on the Protect page"],
+    gLeak: ["Something got out", "one system notification"],
+    gFoot: "It never turns protection on by itself, and a pause still ends on time.",
+    tEyebrow: "How it's tested",
+    tHead: "Every push, on real machines",
+    tSub: "Each drill runs a real mihomo core behind the real firewall of its system, then tries to get out.",
+    tiles: [["3", "systems drilled", "Linux nftables, macOS pf and Windows Firewall"],
+      ["20×", "core killed per run", "nothing may get out while it is down"],
+      ["≤ 2 s", "median recovery", "after each restart, with the switch still on"],
+      ["2", "published attacks replayed", "TunnelVision (CVE-2024-3661) and TunnelCrack LocalNet"],
+      ["53", "config audit checks", "every planted leak found in 5,000 leaky configs per format"],
+      ["20,000", "fuzzed configs per run", "none may crash the audit or its one-click fix"]],
+    tFoot: "Also on every push: the Protect page in Chromium and WebKit, and in the real app window on Linux and Windows. Before release: the installers on hosted macOS and Windows. Every night: 200 kills.",
+    win: "Airtight",
+  },
+  zh: {
+    eyebrow: "Airtight 2.0",
+    head: "会自己检查的<br>kill switch",
+    sub: "一键开启防护、实测泄漏；一旦有流量漏出，马上告诉你。",
+    feats: ["绕开代理，直接从网卡实测泄漏",
+      "规则被删或被改，5 秒内自己恢复",
+      "换网络、唤醒后自动再测一次",
+      "有流量漏出时弹系统通知",
+      "签名的应用内更新"],
+    gEyebrow: "守护",
+    gHead: "kill switch 自己保持密封",
+    gSub: "开机即运行的系统服务。它只用你上次开启的那套规则，不查 DNS，不加新地址，所以只会恢复或收紧，不会放宽。",
+    gRow1: "规则被改时", gRow2: "网络变化时",
+    g1: [["规则被删或被放宽", "别的程序、脚本或系统更新"],
+      ["每 5 秒检查一次", "与保存的规则逐条比对"],
+      ["恢复同一套规则", "不会比原来更宽"]],
+    g2: [["网络变化或唤醒后", "新 Wi-Fi、开盖、规则刚恢复"],
+      ["自动跑一遍实测", "直接从网卡往外连"]],
+    gPass: ["0 次漏出", "显示在保护页上"],
+    gLeak: ["有流量漏出", "弹一次系统通知"],
+    gFoot: "它不会自行开启防护；暂停到时也一定会结束。",
+    tEyebrow: "如何验证",
+    tHead: "每次推送，都在真机环境里实战",
+    tSub: "每场演练都让真实的 mihomo 内核跑在系统自己的防火墙后面，然后想方设法往外漏。",
+    tiles: [["3", "个系统实战演练", "Linux nftables、macOS pf、Windows 防火墙"],
+      ["20×", "每次连续杀内核", "内核停着时什么都不许漏出去"],
+      ["≤ 2 秒", "恢复时间中位数", "每次重启后，kill switch 全程开着"],
+      ["2", "种已公开的攻击", "TunnelVision（CVE-2024-3661）与 TunnelCrack LocalNet"],
+      ["53", "项配置体检", "每种格式 5000 份埋了泄漏的配置全部查出"],
+      ["2 万", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
+    tFoot: "每次推送还会在 Chromium、WebKit 以及 Linux、Windows 的真实应用窗口里检查保护页；发布前在托管的 macOS 和 Windows 上安装真实安装包，每晚再杀 200 次内核。",
+    win: "Airtight",
+  },
+};
+
+const icon = {
+  check: `<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="10" fill="${C.sealed}" opacity=".12"/><path d="M5.8 10.3l2.7 2.7 5.7-6" fill="none" stroke="${C.sealed}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  arrow: `<svg viewBox="0 0 48 16" width="48" height="16"><path d="M2 8h40" stroke="${C.seam}" stroke-width="2" stroke-linecap="round"/><path d="M36 3l6 5-6 5" fill="none" stroke="${C.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  // little line icons for the guard's steps, drawn on a 24 grid
+  shield: `<path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6l7-3z"/><path d="M9.5 12.5l2 2 3.5-4"/>`,
+  broken: `<path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6l7-3z"/><path d="M12 7.5l-1.5 4 3 1-1.5 4"/>`,
+  clock: `<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/>`,
+  wifi: `<path d="M4.5 10a11 11 0 0115 0"/><path d="M7.5 13a6.5 6.5 0 019 0"/><circle cx="12" cy="16.5" r="1.3"/>`,
+  probe: `<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/>`,
+  bell: `<path d="M7 16V11a5 5 0 0110 0v5l1.5 2h-13L7 16z"/><path d="M10.5 20.5a1.6 1.6 0 003 0"/>`,
+  lock: `<rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8.5a3 3 0 016 0V11"/>`,
+};
+const ico = (name, color, bg) => `<span class="ico" style="background:${bg};color:${color}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon[name]}</svg></span>`;
+
+const base = (w, h, lang) => `<!doctype html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: ${w}px; height: ${h}px; }
+  body { font-family: ${SANS}; color: ${C.ink}; -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11";
+    background:
+      radial-gradient(900px 520px at 88% 18%, rgba(14,122,107,.11), transparent 62%),
+      radial-gradient(700px 480px at 4% 104%, rgba(43,99,217,.07), transparent 60%),
+      linear-gradient(160deg, #F3F6F8 0%, ${C.chamber} 100%);
+    position: relative; overflow: hidden; }
+  body::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(19,40,59,.07) 1px, transparent 1.2px); background-size: 22px 22px;
+    -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.9), rgba(0,0,0,.15)); }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font: 600 12.5px/1 ${SANS}; letter-spacing: .14em;
+    text-transform: uppercase; color: ${C.sealed}; background: rgba(14,122,107,.09); border: 1px solid rgba(14,122,107,.18);
+    padding: 7px 11px 7px 9px; border-radius: 999px; }
+  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: ${C.sealed}; box-shadow: 0 0 0 3px rgba(14,122,107,.18); }
+  h1 { font-weight: 750; letter-spacing: -.025em; text-wrap: balance; }
+  p, small, .why, li span { text-wrap: pretty; }
+  .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; flex: none; }
+</style>`;
+
+// The Protect page itself, switched on, after a leak test
+async function protectShot(browser, lang) {
+  const ctx = await browser.newContext({ viewport: { width: 700, height: 900 }, deviceScaleFactor: 2,
+    locale: lang === "zh" ? "zh-CN" : "en-US", timezoneId: "UTC" });
+  const page = await ctx.newPage();
+  const status = { on: true, since: "2026-12-11T08:00:00Z", recover: "sudo airtight down", helper: false,
+    guard: { time: "2026-12-11T09:41:55Z", ok: true, action: "none", detail: lang === "zh" ? "规则完好" : "rules intact" },
+    policy: { "trusted-lan": "on" }, networks: [{ mac: "aa:bb:cc:dd:ee:01", label: lang === "zh" ? "家里" : "Home" }],
+    profile: "lan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"],
+    selftest: { time: "2026-12-11T09:30:00Z", why: "network", blocked: 2, out: 0 }, bg: true };
+  await page.addInitScript((s) => {
+    window.__calls = [];
+    const answer = (cmd, args) => {
+      window.__calls.push([cmd, args || {}]);
+      if (cmd === "ks_status") return s;
+      if (cmd === "ks_run" && args.action === "selftest")
+        return { ok: true, cancelled: false, helper: false,
+          output: "== Leak self-test: TCP straight out of wlan0, around the TUN\n  [OK]   1.1.1.1:80 blocked\n  [OK]   1.0.0.1:80 blocked\n== Result: 2 blocked, 0 got out\n" };
+      if (cmd === "ks_run") return { ok: true, cancelled: false, helper: false, output: "" };
+      if (cmd === "bg_status") return !!s.bg;
+      return null;
+    };
+    window.__TAURI__ = { core: { invoke: async (cmd, args) => answer(cmd, args) } };
+  }, status);
+  await page.goto(pathToFileURL(path.join(dist, "protect/index.html")).href + `?lang=${lang}`);
+  await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_status"));
+  await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled && !document.querySelector("#ks-selftest").hidden);
+  await page.click("#ks-selftest");
+  await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run") && !document.querySelector("#ks-selftest").disabled);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(200);
+  const png = await page.screenshot({ fullPage: true });
+  await ctx.close();
+  return png.toString("base64");
+}
+
+function hero(t, lang, shot) {
+  return base(1280, 720, lang) + `<style>
+  .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 448px; display: flex; flex-direction: column; justify-content: center; }
+  h1 { font-size: ${lang === "zh" ? 50 : 50}px; line-height: 1.08; margin: 22px 0 18px; }
+  .sub { font-size: 18px; line-height: 1.55; color: ${C.muted}; max-width: 420px; }
+  ul { list-style: none; padding: 0; margin: 30px 0 0; display: grid; gap: 13px; }
+  li { display: flex; gap: 12px; align-items: center; font-size: 15.5px; line-height: 1.35; font-weight: 500; }
+  li svg { flex: none; }
+  .win { position: absolute; left: 572px; top: 58px; width: 636px; height: 640px; border-radius: 16px; overflow: hidden;
+    background: #fff; border: 1px solid rgba(19,40,59,.10);
+    box-shadow: 0 44px 90px -24px rgba(19,40,59,.34), 0 14px 30px -10px rgba(19,40,59,.16), 0 0 0 6px rgba(255,255,255,.35); }
+  .bar { height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid ${C.seam};
+    background: linear-gradient(#FBFCFD, ${C.plate}); position: relative; }
+  .bar b { width: 12px; height: 12px; border-radius: 50%; }
+  .bar span { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px/42px ${SANS}; color: ${C.muted}; letter-spacing: .01em; }
+  .view { position: absolute; top: 42px; left: 0; right: 0; bottom: 0; overflow: hidden; background: ${C.chamber}; }
+  .view img { width: 700px; display: block; transform: scale(${636 / 700}); transform-origin: 0 0; }
+  .view::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 120px;
+    background: linear-gradient(rgba(230,236,240,0), ${C.chamber} 88%); }
+  .glow { position: absolute; left: 600px; top: 600px; width: 580px; height: 120px; border-radius: 50%;
+    background: rgba(19,40,59,.18); filter: blur(40px); }
+</style></head><body>
+  <div class="left">
+    <div><span class="eyebrow"><i></i>${t.eyebrow}</span></div>
+    <h1>${t.head}</h1>
+    <p class="sub">${t.sub}</p>
+    <ul>${t.feats.map((f) => `<li>${icon.check}<span>${f}</span></li>`).join("")}</ul>
+  </div>
+  <div class="glow"></div>
+  <div class="win">
+    <div class="bar"><b style="background:#FF5F57"></b><b style="background:#FEBC2E"></b><b style="background:#28C840"></b><span>${t.win}</span></div>
+    <div class="view"><img src="data:image/png;base64,${shot}"></div>
+  </div>
+</body></html>`;
+}
+
+function guard(t, lang) {
+  const node = ([a, b], name, color = C.ink, bg = "rgba(19,40,59,.06)", cls = "") =>
+    `<div class="node ${cls}">${ico(name, color, bg)}<div><strong>${a}</strong><small>${b}</small></div></div>`;
+  return base(1280, 720, lang) + `<style>
+  .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
+  h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
+  .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
+  .rows { margin-top: 30px; display: grid; gap: 18px; }
+  .row { display: grid; gap: 14px;
+    background: rgba(255,255,255,.62); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); backdrop-filter: blur(6px); }
+  .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${C.muted}; }
+  .flow { display: grid; grid-template-columns: 1fr 48px 1fr 48px 1fr; align-items: center; gap: 10px; }
+  .flow > * { min-width: 0; }
+  .split .node { width: auto; }
+  .node { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid ${C.seam}; border-radius: 14px;
+    padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
+  .node strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
+  .node small { display: block; font-size: 12.5px; color: ${C.muted}; margin-top: 3px; line-height: 1.35; }
+  .split { display: grid; gap: 10px; }
+  .split .node { padding: 10px 16px; }
+  .ok { border-color: rgba(14,122,107,.35); background: linear-gradient(#fff, #F3FAF8); }
+  .bad { border-color: rgba(210,63,42,.32); background: linear-gradient(#fff, #FDF5F3); }
+  .fork { width: 48px; height: 132px; flex: none; }
+  .foot { margin-top: 26px; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${C.ink}; font-weight: 500; }
+</style></head><body><div class="wrap">
+  <div><span class="eyebrow"><i></i>${t.gEyebrow}</span></div>
+  <h1>${t.gHead}</h1>
+  <p class="sub">${t.gSub}</p>
+  <div class="rows">
+    <div class="row"><div class="lab">${t.gRow1}</div><div class="flow">
+      ${node(t.g1[0], "broken", C.amber, "rgba(183,121,31,.11)")}${icon.arrow}
+      ${node(t.g1[1], "clock")}${icon.arrow}
+      ${node(t.g1[2], "shield", C.sealed, "rgba(14,122,107,.11)", "ok")}
+    </div></div>
+    <div class="row"><div class="lab">${t.gRow2}</div><div class="flow">
+      ${node(t.g2[0], "wifi")}${icon.arrow}
+      ${node(t.g2[1], "probe")}
+      <svg class="fork" viewBox="0 0 48 132"><path d="M2 66h12c6 0 8-4 8-10V41c0-6 3-10 9-10h11M22 72v19c0 6 3 10 9 10h11" fill="none" stroke="${C.seam}" stroke-width="2" stroke-linecap="round"/><path d="M37 26l6 5-6 5M37 96l6 5-6 5" fill="none" stroke="${C.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="split">${node(t.gPass, "shield", C.sealed, "rgba(14,122,107,.11)", "ok")}${node(t.gLeak, "bell", C.leak, "rgba(210,63,42,.10)", "bad")}</div>
+    </div></div>
+  </div>
+  <div class="foot">${ico("lock", C.sealed, "rgba(14,122,107,.11)")}<span>${t.gFoot}</span></div>
+</div></body></html>`;
+}
+
+function tested(t, lang) {
+  return base(1280, 640, lang) + `<style>
+  .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
+  h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
+  .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
+  .grid { margin-top: 30px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .tile { background: rgba(255,255,255,.7); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px 18px;
+    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); position: relative; overflow: hidden; }
+  .tile::before { content: ""; position: absolute; left: 22px; top: 0; width: 34px; height: 3px; border-radius: 0 0 3px 3px; background: ${C.sealed}; }
+  .num { font: 700 40px/1 ${SANS}; letter-spacing: -.03em; color: ${C.ink}; font-variant-numeric: tabular-nums; }
+  .what { margin-top: 10px; font-size: 15.5px; font-weight: 650; }
+  .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: ${C.muted}; }
+  .foot { margin-top: auto; font-size: 14px; line-height: 1.55; color: ${C.muted};
+    border-top: 1px solid ${C.seam}; padding-top: 16px; }
+</style></head><body><div class="wrap">
+  <div><span class="eyebrow"><i></i>${t.tEyebrow}</span></div>
+  <h1>${t.tHead}</h1>
+  <p class="sub">${t.tSub}</p>
+  <div class="grid">${t.tiles.map(([n, a, b]) => `<div class="tile"><div class="num">${n}</div><div class="what">${a}</div><div class="why">${b}</div></div>`).join("")}</div>
+  <p class="foot">${t.tFoot}</p>
+</div></body></html>`;
+}
+
+async function render(browser, html, w, h, file) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  await page.setContent(html, { waitUntil: "load" });
+  await page.evaluate(() => document.fonts.ready);
+  // nothing may run past the picture's edge
+  const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest(".view")).filter((e) => {
+    const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
+  }).map((e) => e.className || e.tagName));
+  if (over.length) throw new Error(`${file}: runs past the edge: ${over.join(", ")}`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await page.screenshot({ path: file });
+  await ctx.close();
+  console.log(`wrote ${path.relative(process.cwd(), file)}`);
+}
+
+const browser = await chromium.launch();
+for (const lang of ["en", "zh"]) {
+  const t = T[lang];
+  await render(browser, hero(t, lang, await protectShot(browser, lang)), 1280, 720, path.join(out, lang, "app-protect.png"));
+  await render(browser, guard(t, lang), 1280, 720, path.join(out, lang, "guard.png"));
+  await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
+}
+await browser.close();

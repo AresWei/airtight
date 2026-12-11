@@ -162,13 +162,16 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 |---|---|---|
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
-| 🖥️ | [桌面应用](docs/zh-CN/app.md) | Windows / macOS / Linux：生成、体检、检测集成在一个窗口，可离线使用；一键导入 FlClash、Clash Verge Rev、Clash Party，扫码发送到 iPhone |
-| 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：逐项列出泄漏风险和修法 |
+| 🖥️ | [桌面应用](docs/zh-CN/app.md) | Windows / macOS / Linux：生成、体检、检测集成在一个窗口，可离线使用；一键导入 FlClash、Clash Verge Rev、Clash Party，扫码发送到 iPhone；保护页可开关 kill switch、实测泄漏，自检发现漏出时弹系统通知，可开机自启常驻托盘，并通过签名的应用内更新升级 |
+| 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：53 项检查，逐项列出泄漏风险和修法，可一键修复 |
 | 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对）、时区与语言是否与出口一致 |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
 | 🧭 | [场景方案](docs/zh-CN/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
+
+<p align="center"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></p>
+<p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
 
 三端 kill switch 提供相同的子命令：
 
@@ -182,15 +185,25 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | `pause 120` | 临时放行（Wi-Fi 认证页），到时或 Ctrl-C 自动恢复 |
 | `refresh` / `status` / `down` | 节点变更后重新加载 / 查看状态 / 关闭 |
 | `install` | 开机兜底（Linux systemd、macOS LaunchDaemon；Windows 防火墙规则本身就会持久保存） |
+| `selftest` | 开启后绕开 TUN、直接从网卡往外连，数一数漏出去几次；不改任何东西 |
+| `guard-install` | 安装一个系统服务，每 5 秒检查一次规则，被删或被改就恢复成你上次开启的那套；换网络或唤醒后还会自己跑一遍 `selftest`。它不会自行开启防护 |
+| `helper-install --user 用户名` | 默认关闭。允许这一个用户免密码开关防护、暂停、刷新和查看状态（桌面应用会用它） |
+| `trust` / `untrust` / `networks` | 把当前网络标为可信（按路由器的 MAC 地址）、取消、列出；配合 `--trusted-lan` 使用 |
+| `policy set KEY VALUE --apply` | 每次 `up` 都会加上的选项（`trusted-lan`、`allow-vpn`，Linux / macOS 还有 `any-tun`、`tun`），存在只有 root 能改的文件里；应用的「网络与其他 VPN」卡片设置的就是它 |
 
 <p align="center"><img src="docs/images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
 <p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
+
+`up` 的选项：`--allow-vpn HOST` 只放行另一个 VPN 连它自己的服务器；`--trusted-lan` 只在用 `trust` 标记过的网络上开放局域网；Linux 和 macOS 上只放行配置里开启的那张 TUN 网卡，`--any-tun` 放行任意 TUN 网卡。Windows 上对应的新命令是 `Selftest`、`InstallGuard`、`InstallHelper -User 用户名`、`Trust` / `Untrust` / `Networks` 和 `Policy -Key K -Value V -Apply`，选项是 `-AllowVpn` 和 `-TrustedLan`。
+
+<p align="center"><img src="docs/images/zh/guard.png" alt="守护的工作方式：规则被删或被放宽，5 秒内恢复；换网络或唤醒后自动实测，有漏出就弹通知" width="100%"></p>
+<p align="center"><sub><b>守护做什么</b>：执行 <code>guard-install</code>（Windows 上是 <code>InstallGuard</code>）之后。上：恢复规则。下：自动实测和它的两种结果。</sub></p>
 
 ## 快速开始
 
 ### 1. 应用防泄漏配置
 
-已经有配置了？用[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)检查它：机场给的、自己写的 mihomo / Clash YAML 或 Shadowrocket `.conf` 都行，逐项列出泄漏风险和修法。在浏览器里完成，电脑上也可以运行 `python3 check/airtight_audit.py config.yaml`。
+已经有配置了？用[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)检查它：机场给的、自己写的 mihomo / Clash YAML 或 Shadowrocket `.conf` 都行，逐项列出泄漏风险和修法。在浏览器里完成，电脑上也可以运行 `python3 check/airtight_audit.py config.yaml`。加 `--fix fixed.yaml`（或点页面上的修复按钮）会得到一份改好的副本，所有不需要猜测的修法都已应用。
 
 最省事的方式：用[网页配置生成器](https://areswei.github.io/airtight/generate/?lang=zh)回答四个问题（你在哪里、希望网站看到哪个国家、有没有落地、用哪个 App），直接在浏览器里生成 Shadowrocket、FlClash、Clash Verge Rev、Clash Party 或 mihomo 的配置。订阅链接和落地密码都留在你的设备上。
 
@@ -253,23 +266,32 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 
 ## 如何验证
 
+<p align="center"><img src="docs/images/zh/tested.png" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"></p>
+<p align="center"><sub><b>下面这些检查背后的数字。</b></sub></p>
+
 每次推送都会在 GitHub 的真实运行环境里跑这些检查（[`ci.yml`](.github/workflows/ci.yml)）：
 
 | 检查 | 证明了什么 |
 |---|---|
 | **Linux 端到端**（[`tests/e2e_linux.sh`](tests/e2e_linux.sh)） | 在两个网络命名空间里运行真实的 mihomo 内核、TUN 和 nftables，并放置会记录每个来访者的「运营商 DNS」、DoT 服务器和 STUN 服务器。先证明泄漏途径确实存在，且没有 kill switch 时杀掉内核会泄漏；再开启 kill switch 验证：网站经中转访问，域名在远端解析；运营商 DNS 收不到你的任何查询，直接发给它的也不行；DoT 连不到任何地方；STUN（WebRTC 用的就是它）看到的是中转而不是你；不支持 UDP 的落地，其 UDP 被拒绝而不是绕路发出；直连网站能打开；绑定物理网卡的程序被拦截；任何程序（包括内核）都无法直连落地。内核被杀后，TCP、UDP、DNS 和直连网站全部断开 |
-| Windows 防火墙 | 在真实 Windows 环境中验证：kill switch 的主规则拦住普通用户，放行 SYSTEM（代理内核） |
-| macOS pf | 生成的规则能被 `pfctl` 加载；脚本能在 macOS 自带的 bash 3.2 上运行 |
+| **Windows 和 macOS 的 kill switch 实战演练**（[`tests/e2e_windows.ps1`](tests/e2e_windows.ps1)、[`tests/e2e_macos.sh`](tests/e2e_macos.sh)） | 真实 mihomo 内核以 SYSTEM / root 运行，挡在真实的 Windows 防火墙或 pf 后面。程序无法从网卡直接出去（TCP、UDP DNS、STUN、DoT）；连续杀内核 20 次，内核停着时什么都出不去；Refresh 反复重建规则时发起数千次连接；TunnelVision 的 /32 恶意路由（CVE-2024-3661）和 TunnelCrack LocalNet 的伪装子网都打不开出口；规则被删或被放宽后守护会恢复；助手只能运行允许的命令；`--allow-vpn` 和可信网络只放开该放开的；故意打开一条出口时，`selftest` 和守护的自动实测都会报出来。Linux 演练也跑同样的混沌测试，每次演练都给出泄漏概率上界 |
+| 脚本 | `airtight.ps1` 能被 Windows PowerShell 5.1 解析并通过单元测试；生成的 pf 规则能被 `pfctl` 加载；macOS 脚本能在 bash 3.2 上运行 |
+| 桌面应用 | 保护页在 Chromium 和 WebKit 中检查，并在 Linux（WebKitGTK）和 Windows（WebView2）的真实应用窗口里检查，包括漏出通知和开机自启；更新用的 `latest.json` 和签名也会检查 |
 | 配置 | 每个预设都能被 mihomo 加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |
 | 网页生成器 | 与命令行生成的文件完全一致，并在 Pyodide（浏览器里的 Python）中实际运行 |
-| 配置体检 | 故意埋入的每个泄漏都能查出，Airtight 自己的预设零风险；同样在 Pyodide 中运行 |
+| 配置体检 | 每种格式 5000 份埋了泄漏的配置全部查出，2500 份安全配置和 Airtight 自己的预设零误报；每次 20000 份随机和损坏的配置都不会让体检或修复崩溃；同样在 Pyodide 中运行 |
+
+此外，[验收流程](.github/workflows/accept.yml)会在 GitHub 托管的 macOS 和 Windows 上安装真实的 `.dmg` 和 `setup.exe`，逐项跑发布验收清单；[每晚的长时间运行](.github/workflows/nightly.yml)会杀内核 200 次。
 
 ## 须知
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
 - **直连网站要求内核可被识别**：macOS 上内核以 root 运行、Windows 上内核在服务模式下以 SYSTEM 运行、Linux 上配置设置了 `routing-mark`（生成的配置已包含）时，kill switch 会放行代理内核自己的连接，所在国家的网站照常可用。做不到时 `doctor` 会提示。加 `--no-core-direct` / `-NoCoreDirect` 可连这些也一并拦截。
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
-- **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`。
+- **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`，或用 `--trusted-lan` / `-TrustedLan` 只在用 `trust` 标记过的网络上开放局域网。
+- **其他 VPN 也会被拦**：kill switch 开启时，公司 VPN 等连不上自己的服务器。用 `--allow-vpn HOST` / `-AllowVpn HOST` 放行它；落地节点不会因此被放行。
+- **`down` 不会卸载守护和助手**：守护不会自行开启防护。用 `guard-uninstall` / `helper-uninstall`（`UninstallGuard` / `UninstallHelper`）卸载它们。
+- **应用内更新有签名**：桌面应用只安装签名与应用内置公钥一致的新版本。
 - **系统 DNS 不要指向路由器**：这类查询不进 TUN，会被封锁导致解析失败。`doctor` 会检测到并给出修改方法。
 - **WebRTC 本机地址**由网页直接读取，任何代理都挡不住。检测页如果显示公网地址，请关闭网卡的 IPv6，或在浏览器里限制 WebRTC（Firefox：`media.peerconnection.ice.default_address_only`；Chrome：WebRTC Network Limiter 扩展；也可用 uBlock Origin 的「防止 WebRTC 泄露本地 IP」）。
 - **DNS「注意」**：没有解析器位于你所在的国家，但有的不在出口所在地。按解析器判断访客位置的网站会看到那个国家，解析器的运营方也能看到你查询的域名。可能的原因之一：机场的国内中转节点替你解析了域名。
@@ -287,6 +309,9 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 - [x] 网页配置生成器
 - [x] 任意 mihomo / Clash 与 Shadowrocket 配置的体检
 - [x] 桌面应用与一键导入
+- [x] 能自己恢复的 kill switch（守护），带泄漏自检和漏出通知
+- [x] CI 中 Windows 和 macOS 的 kill switch 实战演练
+- [x] 签名的应用内更新
 - [ ] 节点名识别正则 + 真实样本测试集
 - [x] 分系统方案与 detect / doctor / pause
 - [ ] OpenWrt 网关模式

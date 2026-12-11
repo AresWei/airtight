@@ -1,0 +1,41 @@
+name: readme-shots
+
+# Renders the README's 2.0 pictures (docs/images/{en,zh}/app-protect.png, guard.png, tested.png) with
+# tools/readme_shots.mjs and commits them to the branch that changed the script. Never runs on main.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["tools/readme_shots.mjs", ".github/workflows/readme-shots.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # to commit the pictures to this branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: "22"}
+      - name: fonts
+        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-inter fonts-noto-cjk fonts-jetbrains-mono
+      - name: the app's pages
+        working-directory: app
+        run: npm ci && node build-ui.mjs
+      - name: playwright (pinned) and Chromium
+        working-directory: tools
+        run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium
+      - name: render
+        run: node tools/readme_shots.mjs app/ui-dist docs/images
+      - name: commit the pictures
+        run: |
+          git add docs/images/en docs/images/zh
+          if git diff --cached --quiet; then echo "no change"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "README pictures: render with tools/readme_shots.mjs"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
