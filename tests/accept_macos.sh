@@ -38,7 +38,7 @@ KS="$W/airtight-macos.sh"
 ks() { sudo AIRTIGHT_LANG=en bash "$KS" "$@" > "$W/ks.log" 2>&1 || { cat "$W/ks.log"; echo "airtight.sh $* failed"; return 1; }; }
 auto_is() { local j; j=$(cat "$STATE/selftest.json" 2>/dev/null) || return 1; [[ $j =~ \"why\":\"$1\",\"blocked\":[0-9]+,\"out\":$2 ]]; }
 show_auto() { sed 's/^/    selftest.json: /' "$STATE/selftest.json" 2>/dev/null; echo; }
-guard_pid() { pgrep -f 'airtight.sh guard --loop' | head -1; }
+guard_pid() { local g; g=$(pgrep -f 'airtight.sh guard --loop' | head -1); [[ -n $g ]] && echo "$g"; }
 app_pids() { pgrep -f "$APP/Contents/MacOS/" ; }
 quit_app() { local q; for q in $(app_pids); do kill "$q" 2>/dev/null; done; wait_until 10 not quiet app_pids || pkill -9 -f "$APP/Contents/MacOS/"; }
 # the app's windows, from the window server: "layer onscreen" per window (0: a normal window, 25: a menu-bar item)
@@ -197,7 +197,14 @@ sleep 5; PID=$(app_pids | head -1)
 check "  … with --background" bash -c "ps -o args= -p $PID | grep -q -- --background"
 check "  … no window on screen" not has_window "$PID"
 check "  … but its menu-bar icon" wait_until 10 has_menubar_item "$PID"
-has_menubar_item "$PID" || { echo "    its windows:"; wins "$PID" | sed 's/^/      /'; echo "    windows at levels 24-25:"; wins 0 | grep -E '^2[45] ' | sed 's/^/      /'; }
+if ! has_menubar_item "$PID"; then
+  echo "    its windows:"; wins "$PID" | sed 's/^/      /'
+  echo "    windows at levels 24-25:"; wins 0 | grep -E '^2[45] ' | sed 's/^/      /'
+  echo "    System Events, menu bar 2 of the app: $(osascript -e "tell application \"System Events\" to get description of every menu bar item of menu bar 2 of (first process whose unix id is $PID)" 2>&1)"
+  launchctl bootout "gui/$(id -u)/Airtight" >/dev/null 2>&1; quit_app
+  open -n "$APP" --args --background; wait_until 20 quiet app_pids; sleep 8; PID=$(app_pids | head -1)
+  echo "    started with open --args --background instead: its windows:"; wins "$PID" | sed 's/^/      /'
+fi
 launchctl bootout "gui/$(id -u)/Airtight" >/dev/null 2>&1; rm -f "$AGENT"; quit_app
 real "the box on the Protect page writes ~/Library/LaunchAgents/Airtight.plist (the same crate's entry is checked on Windows and Linux), a real log out and in, the menu-bar icon's menu"
 

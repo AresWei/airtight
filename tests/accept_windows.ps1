@@ -65,7 +65,9 @@ function VisibleWindows {
     $wp = [uint32]0; $null = [At.Nt]::GetWindowThreadProcessId($h, [ref]$wp)
     if ($ids -contains [int]$wp -and [At.Nt]::IsWindowVisible($h) -and [At.Nt]::GetWindow($h, 4) -eq [IntPtr]::Zero) {
       $c = [Text.StringBuilder]::new(256); $t = [Text.StringBuilder]::new(256)
-      $null = [At.Nt]::GetClassName($h, $c, 256); $null = [At.Nt]::GetWindowText($h, $t, 256); $out.Add("$c | $t")
+      $null = [At.Nt]::GetClassName($h, $c, 256); $null = [At.Nt]::GetWindowText($h, $t, 256)
+      # tao's own message window (no size, never drawn) is not a window anyone sees
+      if ("$c" -ne 'Tao Thread Event Target') { $out.Add("$c | $t") }
     }; $true }.GetNewClosure(), [IntPtr]::Zero)
   $out
 }
