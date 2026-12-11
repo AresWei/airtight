@@ -358,7 +358,7 @@
   // -- kill switch --
   let ks = { on: false, recover: "" }, busy = false;
   async function refresh() {
-    try { ks = await invoke("ks_status"); } catch { ks = { on: false, recover: "" }; }
+    try { ks = await invoke("ks_status", { lang }); } catch { ks = { on: false, recover: "" }; }
     $("#lamp").className = "lamp" + (ks.on ? " on" : "");
     $("#ks-state").textContent = ks.on ? L.on : L.off;
     $("#ks-since").textContent = ks.on ? (ks.since ? L.since(ks.since) : "") : L.offSub;

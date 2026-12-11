@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alert;
 mod killswitch;
 mod update;
 
@@ -175,7 +176,8 @@ struct KsStatus {
 
 /// On or off, from the marker the scripts keep: no administrator rights needed
 #[tauri::command]
-fn ks_status() -> KsStatus {
+fn ks_status(lang: Option<String>) -> KsStatus {
+    alert::set_lang(lang.as_deref());
     let os = killswitch::this_os();
     let since = fs::read_to_string(killswitch::marker(os)).ok().map(|s| s.trim().to_string());
     let recover = match os {
@@ -270,6 +272,9 @@ pub fn run() {
             window.build()?;
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
+            // a system notification when the guard's automatic leak test finds a way out
+            app.handle().plugin(tauri_plugin_notification::init())?;
+            alert::watch(app.handle().clone());
             // in-app updates only in a build that was given the updater's public key
             if update::pubkey(app.handle()).is_some() {
                 app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
