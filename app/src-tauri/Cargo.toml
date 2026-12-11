@@ -27,7 +27,7 @@ tauri-plugin-notification = "2"
 auto-launch = "0.6"
 
 [dev-dependencies]
-minisign = "0.7"
+minisign = "0.10"
 
 [profile.release]
 opt-level = "s"
