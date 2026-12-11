@@ -61,6 +61,7 @@ GUARD_PLIST=/Library/LaunchDaemons/dev.airtight.guard.plist
 COPY="$STATE/bin/airtight.sh"
 SUDOERS=/etc/sudoers.d/airtight
 GUARD_ON=no; HELPER_ON=no; U1=""; U2=""
+LEAK_ANCHOR=""
 TN_STATE=""                  # the trusted-network list before section 10: "" untouched, none, or saved
 POL_STATE=""                 # the policy file before the drill: "" untouched, none, or saved (set aside meanwhile)
 
@@ -207,6 +208,7 @@ cleanup() {
   fi
   [[ -n $U1 ]] && drop_user "$U1"
   [[ -n $U2 ]] && drop_user "$U2"
+  [[ -n $LEAK_ANCHOR ]] && sudo pfctl -a "$LEAK_ANCHOR" -F all >/dev/null 2>&1
   remove_localnet
   sudo route -n delete -host "$EVIL" >/dev/null 2>&1
   sudo AIRTIGHT_LANG=en bash "$KS" down >/dev/null 2>&1
@@ -377,6 +379,20 @@ else
   check "TCP to $FIRST still blocked" blocked p tcp "$FIRST" 443
   check "guard.json says rearmed, ok" ok guard_says '"action":"rearmed"' '"ok":true'
   check "guard.json is world-readable, root-owned" ok test "$(stat -f '%Su %Lp' "$STATE/guard.json")" = "root 644"
+  # after the rearm the guard tests by itself (1.1.1.1 and 1.0.0.1 on port 80, as nobody, from the card)
+  auto_is() { local j; j=$(cat "$STATE/selftest.json" 2>/dev/null) || return 1; [[ $j =~ \"why\":\"$1\",\"blocked\":[0-9]+,\"out\":$2 ]]; }
+  check "after the rearm the guard runs a leak test by itself: nothing gets out" ok wait_until 40 auto_is rearm 0
+  cat "$STATE/selftest.json" 2>/dev/null | sed 's/^/    selftest.json: /'
+  check "  … its result is world-readable" ok test "$(stat -f '%Lp' "$STATE/selftest.json" 2>/dev/null)" = "644"
+  # the other side: another anchor that lets port 80 out first; the guard's own anchor stays as it was
+  LEAK_ANCHOR=com.apple/200.AtLeak
+  printf 'pass out quick proto tcp from any to { 1.1.1.1 1.0.0.1 } port 80\n' | sudo pfctl -a "$LEAK_ANCHOR" -f - >/dev/null 2>&1
+  sudo rm -f "$STATE/selftest.json"
+  sudo pfctl -a com.apple/250.Airtight -F all >/dev/null 2>&1   # a rearm, so the guard tests again
+  check "with another anchor letting port 80 out, the guard's own test reports it (out > 0)" ok wait_until 60 auto_is rearm '[1-9]'
+  cat "$STATE/selftest.json" 2>/dev/null | sed 's/^/    selftest.json: /'
+  sudo pfctl -a "$LEAK_ANCHOR" -F all >/dev/null 2>&1; LEAK_ANCHOR=""
+  wait_until 40 rules_loaded >/dev/null 2>&1 || true
   # widen a table instead: the first site goes into the node table, which lets it out
   sudo pfctl -a com.apple/250.Airtight -t airtight_nodes -T add "$FIRST" >/dev/null 2>&1
   if wait_until 40 fp_is "$FP0"; then TIGHT=$WAITED; else TIGHT=""; fi

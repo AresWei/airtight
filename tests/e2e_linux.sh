@@ -326,6 +326,20 @@ in_c ip addr add 192.0.2.99/32 dev at-c0
 check "after a network change the guard runs a leak test by itself: nothing gets out" ok auto_test network
 echo "    tested about $((SECONDS - t0)) s after the change"
 check "  … status shows it" ok bash -c "ip netns exec at-client bash killswitch/linux/airtight.sh status 2>&1 | grep -q 'Last automatic leak test'"
+# The other side: a way out the guard has nothing to put back, so only a test can see it. Another table gives
+# the web site's packets the core's own mark, which the kill switch lets out (the airtight table stays as it was).
+in_c nft add table inet at-leak
+in_c nft add chain inet at-leak o '{ type filter hook output priority -150; policy accept; }'
+in_c nft add rule inet at-leak o ip daddr 11.0.0.20 tcp dport 80 meta mark set 6666
+check "a program that borrows the core's mark gets out around the switch (the leak to find)" ok c_get http://11.0.0.20/
+sleep 6; rm -f "$AIRTIGHT_STATE_DIR/selftest.json"
+in_c ip addr add 192.0.2.98/32 dev at-c0
+auto_leak() { local i; for i in $(seq 120); do grep -q '"why":"network","blocked":[0-9]*,"out":[1-9]' "$AIRTIGHT_STATE_DIR/selftest.json" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+check "the guard's own test after the next network change reports it (out > 0)" ok auto_leak
+check "  … and the guard log warns about it" ok bash -c "grep -q 'way(s) out around the TUN' '$W/guard.log'"
+in_c nft delete table inet at-leak
+in_c ip addr del 192.0.2.98/32 dev at-c0
+check "with that table gone, the next test finds nothing getting out again" ok auto_test network
 in_c ip addr del 192.0.2.99/32 dev at-c0
 sleep 6
 ks down

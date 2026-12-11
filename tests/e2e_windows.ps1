@@ -403,6 +403,26 @@ try {
   Check '  ... and says why it ran' ok { $auto -and $auto.why -in 'rearm', 'network', 'wake' }
   Check '  ... the one-off LOCAL SERVICE task is gone again' ok { -not @(Get-AirtightTasks | Where-Object TaskName -eq 'Probe').Count }
   Check '  ... Status shows the result' ok { [string](& $ks Status *>&1 | Out-String) -match 'last automatic leak test' }
+  # the other side: the firewall itself turned off. The rules stay as they were, so the guard has nothing to put back
+  # and only a test can see it; a rule removed brings a rearm, and with it the next test
+  $cut2 = [datetime]::UtcNow
+  Set-NetFirewallProfile -All -Enabled False
+  $auto2 = $null
+  try {
+    Start-Sleep 1
+    Remove-NetFirewallRule -Group Airtight
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt 60) {
+      $a = $null; try { $a = Get-Content -LiteralPath $stJson -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+      if ($a -and (Get-StatusTime $a) -ge $cut2.AddSeconds(-1)) { $auto2 = $a; break }
+      Start-Sleep -Milliseconds 500
+    }
+  } finally { Set-NetFirewallProfile -All -Enabled True }
+  Write-Host ("    selftest.json with the firewall off: " + $(if ($auto2) { "why=$($auto2.why) blocked=$($auto2.blocked) out=$($auto2.out)" } else { 'none' }))
+  Check 'with the firewall turned off, the guard''s own test reports the way out (out > 0)' ok { $auto2 -and [int]$auto2.out -ge 1 }
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt 30 -and @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count -lt $nRules) { Start-Sleep -Milliseconds 250 }
+  foreach ($s in $tcpSites) { Check "firewall back on, rules back: TCP to $s blocked" blocked { P tcp $s 443 } }
   Ks Down
   Start-Sleep 8
   Check 'Down clears the last automatic leak test' ok { -not (Test-Path -LiteralPath $stJson) }
