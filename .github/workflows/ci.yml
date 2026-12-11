@@ -197,7 +197,7 @@ jobs:
             tauri-driver > tauri-driver.log 2>&1 &
             node tests/ui/app_window.mjs app/src-tauri/target/debug/airtight ui-shots; rc=$?
             kill %1 2>/dev/null; exit $rc'
-      - name: a leak in the guard's last test brings one system notification
+      - name: a leak in the guard's last test brings one system notification, in the language the page last used
         # the guard's result as it writes it (root-owned, world-readable); a stand-in notification service on
         # a private session bus records what the app sends. The app looks every 10 s: one notification, not two.
         # Started as the login entry starts it (--background, no window): the notification needs no window
@@ -211,8 +211,9 @@ jobs:
             kill %2 %1 2>/dev/null; true'
           sudo rm -f /etc/airtight/selftest.json
           echo "notifications sent:"; cat notes.jsonl || true
-          test "$(grep -c 'a leak was found' notes.jsonl)" = 1
-          grep -q 'after the rules were put back' notes.jsonl && grep -q '规则恢复后' notes.jsonl
+          # the window check above ends on the Chinese page, and the app remembers that language across starts
+          test "$(grep -c '发现泄漏' notes.jsonl)" = 1
+          grep -q '规则恢复后' notes.jsonl && ! grep -q 'a leak was found' notes.jsonl
       - name: tauri-driver's log
         if: failure()
         run: cat tauri-driver.log || true
