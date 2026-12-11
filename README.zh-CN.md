@@ -170,6 +170,9 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
 | 🧭 | [场景方案](docs/zh-CN/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
 
+<p align="center"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></p>
+<p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
+
 三端 kill switch 提供相同的子命令：
 
 | 子命令 | 作用 |
@@ -192,6 +195,9 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 <p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
 
 `up` 的选项：`--allow-vpn HOST` 只放行另一个 VPN 连它自己的服务器；`--trusted-lan` 只在用 `trust` 标记过的网络上开放局域网；Linux 和 macOS 上只放行配置里开启的那张 TUN 网卡，`--any-tun` 放行任意 TUN 网卡。Windows 上对应的新命令是 `Selftest`、`InstallGuard`、`InstallHelper -User 用户名`、`Trust` / `Untrust` / `Networks` 和 `Policy -Key K -Value V -Apply`，选项是 `-AllowVpn` 和 `-TrustedLan`。
+
+<p align="center"><img src="docs/images/zh/guard.png" alt="守护的工作方式：规则被删或被放宽，5 秒内恢复；换网络或唤醒后自动实测，有漏出就弹通知" width="100%"></p>
+<p align="center"><sub><b>守护做什么</b>：执行 <code>guard-install</code>（Windows 上是 <code>InstallGuard</code>）之后。上：恢复规则。下：自动实测和它的两种结果。</sub></p>
 
 ## 快速开始
 
@@ -259,6 +265,9 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 结论只有三种：**密封**（所有检测都运行并通过）、**有泄漏**（至少一项发现泄漏）、**证据不足**（没发现泄漏，但有检测没能完成，因此不算通过）。退出码分别是 0、1、3。
 
 ## 如何验证
+
+<p align="center"><img src="docs/images/zh/tested.png" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"></p>
+<p align="center"><sub><b>下面这些检查背后的数字。</b></sub></p>
 
 每次推送都会在 GitHub 的真实运行环境里跑这些检查（[`ci.yml`](.github/workflows/ci.yml)）：
 

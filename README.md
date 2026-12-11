@@ -40,6 +40,9 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 
 Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer. Its Protect page turns the kill switch on and off, runs a leak test, sends a system notification if the kill switch's own check finds a way out, can start at login and stay in the tray, and updates itself from signed releases.
 
+<p align="center"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></p>
+<p align="center"><sub><b>The Protect page</b>, switched on, right after a leak test (simulated status). Rendered by <code>tools/readme_shots.mjs</code>.</sub></p>
+
 Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
 
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
@@ -184,6 +187,9 @@ The same commands on Linux, macOS and Windows:
 
 Options for `up`: `--allow-vpn HOST` lets another VPN reach its own server and nothing else; `--trusted-lan` opens the LAN only on networks marked with `trust`; on Linux and macOS only the TUN your config turns on is let out, and `--any-tun` lets out any TUN card. On Windows the new commands are `Selftest`, `InstallGuard`, `InstallHelper -User NAME`, `Trust` / `Untrust` / `Networks` and `Policy -Key K -Value V -Apply`, and the options `-AllowVpn` and `-TrustedLan`.
 
+<p align="center"><img src="docs/images/en/guard.png" alt="How the guard works: rules removed or widened are put back within 5 seconds; after a network change or a wake it runs the leak test and notifies you if anything got out" width="100%"></p>
+<p align="center"><sub><b>What the guard does</b> once <code>guard-install</code> (<code>InstallGuard</code>) is run. Top: the rules are put back. Bottom: the automatic leak test and its two outcomes.</sub></p>
+
 ```bash
 # Linux / macOS (replace linux with macos on a Mac)
 sudo ./killswitch/linux/airtight.sh detect
@@ -237,6 +243,9 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 ```
 
 ## How it's tested
+
+<p align="center"><img src="docs/images/en/tested.png" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"></p>
+<p align="center"><sub><b>The numbers behind the checks below.</b></sub></p>
 
 Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.yml)):
 
