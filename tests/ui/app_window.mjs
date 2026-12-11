@@ -57,7 +57,8 @@ const waitFor = async (script, what, ms = 15000) => {
 const shot = async (name) => fs.writeFileSync(path.join(shots, name), Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64"));
 
 try {
-  await waitFor("return document.readyState === 'complete' && !!document.body", "the start page");
+  // WebView2 is on about:blank, already "complete", for a moment before it opens the app's page
+  await waitFor("return location.protocol !== 'about:' && document.readyState === 'complete' && !!document.body", "the start page");
   const start = await run("return { url: location.href, title: document.title }");
   console.log(`  start page: ${start.url}`);
   check("the app window opens its start page", /\/index\.html$|\/$/.test(new URL(start.url).pathname), start.url);
