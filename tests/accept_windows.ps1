@@ -50,7 +50,25 @@ function HelperRun([string]$n) {
 Add-Type -Namespace At -Name Nt -MemberDefinition @'
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);
+public delegate bool EnumProc(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
 '@
+# The app's visible top-level windows (not owned by another window): "class | title" each
+function VisibleWindows {
+  $ids = @(AppProcs | ForEach-Object Id); $out = [Collections.Generic.List[string]]::new()
+  $null = [At.Nt]::EnumWindows({ param($h, $l)
+    $wp = [uint32]0; $null = [At.Nt]::GetWindowThreadProcessId($h, [ref]$wp)
+    if ($ids -contains [int]$wp -and [At.Nt]::IsWindowVisible($h) -and [At.Nt]::GetWindow($h, 4) -eq [IntPtr]::Zero) {
+      $c = [Text.StringBuilder]::new(256); $t = [Text.StringBuilder]::new(256)
+      $null = [At.Nt]::GetClassName($h, $c, 256); $null = [At.Nt]::GetWindowText($h, $t, 256); $out.Add("$c | $t")
+    }; $true }.GetNewClosure(), [IntPtr]::Zero)
+  $out
+}
 
 New-Item -ItemType Directory -Force -Path $W | Out-Null
 Copy-Item $env:MIHOMO (Join-Path $W 'mihomo.exe')
@@ -80,7 +98,8 @@ try {
   Copy-Item $src $ks
   Start-Process -FilePath $script:exe
   Check 'it opens and keeps running' { WaitUntil 20 { AppProcs } }
-  Check '  ... with a window on screen' { WaitUntil 20 { (AppProcs | Where-Object { $_.Refresh(); $_.MainWindowHandle -ne 0 }) } }
+  Check '  ... with a window on screen' { WaitUntil 20 { @(VisibleWindows).Count -gt 0 } }
+  VisibleWindows | ForEach-Object { Write-Host "    visible: $_" }
   QuitApp
   Real 'SmartScreen (More info, Run anyway) for an unsigned installer'
   Real 'the Protect page as it looks (it is checked in the real Windows window by the app-window-windows job)'
@@ -165,7 +184,9 @@ try {
   Start-Process -FilePath $script:exe -ArgumentList '--background'
   Check 'the app starts with --background' { WaitUntil 20 { AppProcs } }
   Start-Sleep 5
-  Check '  ... no window on screen' { -not (AppProcs | Where-Object { $_.Refresh(); $_.MainWindowHandle -ne 0 }) }
+  $vis = @(VisibleWindows)
+  Check '  ... no window on screen' { $vis.Count -eq 0 }
+  $vis | ForEach-Object { Write-Host "    visible: $_" }
   Check '  ... and it keeps running in the background' { Start-Sleep 5; AppProcs }
   $icons = @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { [string](Get-ItemProperty $_.PSPath).ExecutablePath -like '*Airtight*' })
   if ($icons) { Pass 'Windows lists its tray icon (NotifyIconSettings)' } else { Real 'the tray icon itself and its menu (this Windows keeps no tray list to read)' }

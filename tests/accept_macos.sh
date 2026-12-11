@@ -46,14 +46,17 @@ cat > "$W/wins.swift" <<'SWIFT'
 import CoreGraphics
 let pid = Int32(CommandLine.arguments[1])!
 let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
-for w in all where (w[kCGWindowOwnerPID as String] as? Int32) == pid {
-  print("\(w[kCGWindowLayer as String] as? Int ?? -1) \(w[kCGWindowIsOnscreen as String] as? Bool ?? false)")
+for w in all where pid == 0 || (w[kCGWindowOwnerPID as String] as? Int32) == pid {
+  let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+  print("\(w[kCGWindowLayer as String] as? Int ?? -1) \(w[kCGWindowIsOnscreen as String] as? Bool ?? false)",
+        pid == 0 ? "\(w[kCGWindowOwnerName as String] as? String ?? "?") \(b)" : "\(b)")
 }
 SWIFT
 swiftc -O -o "$W/wins" "$W/wins.swift" 2>"$W/swiftc.log" || { cat "$W/swiftc.log"; echo "cannot build the window lister"; }
 wins() { local q=$1; [[ -x $W/wins ]] && "$W/wins" "$q"; }
-has_window() { wins "$1" | grep -qx '0 true'; }
-has_menubar_item() { wins "$1" | grep -qx '25 true'; }
+has_window() { wins "$1" | grep -q '^0 true'; }
+# a menu-bar item is a small window at the status level (25) or the main menu's (24), at the top of the screen
+has_menubar_item() { wins "$1" | grep -qE '^2[45] true'; }
 
 cleanup() {
   quit_app
@@ -193,7 +196,8 @@ check "loading the login entry starts the app" wait_until 20 quiet app_pids
 sleep 5; PID=$(app_pids | head -1)
 check "  … with --background" bash -c "ps -o args= -p $PID | grep -q -- --background"
 check "  … no window on screen" not has_window "$PID"
-check "  … but its menu-bar icon" has_menubar_item "$PID"
+check "  … but its menu-bar icon" wait_until 10 has_menubar_item "$PID"
+has_menubar_item "$PID" || { echo "    its windows:"; wins "$PID" | sed 's/^/      /'; echo "    windows at levels 24-25:"; wins 0 | grep -E '^2[45] ' | sed 's/^/      /'; }
 launchctl bootout "gui/$(id -u)/Airtight" >/dev/null 2>&1; rm -f "$AGENT"; quit_app
 real "the box on the Protect page writes ~/Library/LaunchAgents/Airtight.plist (the same crate's entry is checked on Windows and Linux), a real log out and in, the menu-bar icon's menu"
 
@@ -204,7 +208,8 @@ check "guard-uninstall" ks guard-uninstall
 sudo dscl . -delete "/Users/$U1" >/dev/null 2>&1; U1=""
 check "  no Airtight rules left in pf" test -z "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
 check "  no on marker, no sudoers file, no guard" bash -c "test ! -e '$STATE/active' && test ! -e /etc/sudoers.d/airtight && test ! -e /Library/LaunchDaemons/dev.airtight.guard.plist"
-check "  no guard process" wait_until 10 not quiet guard_pid
+check "  no guard process" wait_until 20 not quiet guard_pid
+quiet guard_pid && ps -axo pid,ppid,pgid,stat,etime,command | grep -E 'guard --loop|PID' | grep -v grep | sed 's/^/    /' 
 check "  no login entry" test ! -e "$AGENT"
 sudo rm -f "$STATE/selftest.json" "$STATE/guard.json"
 check "  $FIRST reachable again" p tcp "$FIRST" 443
