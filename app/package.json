@@ -9,7 +9,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",
-    "js-yaml": "5.5.0",
+    "js-yaml": "5.5.1",
     "pyodide": "314.0.8",
     "qrcode-generator": "^1.4.4"
   }
