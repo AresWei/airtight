@@ -55,8 +55,10 @@ SWIFT
 swiftc -O -o "$W/wins" "$W/wins.swift" 2>"$W/swiftc.log" || { cat "$W/swiftc.log"; echo "cannot build the window lister"; }
 wins() { local q=$1; [[ -x $W/wins ]] && "$W/wins" "$q"; }
 has_window() { wins "$1" | grep -q '^0 true'; }
-# a menu-bar item is a small window at the status level (25) or the main menu's (24), at the top of the screen
-has_menubar_item() { wins "$1" | grep -qE '^2[45] true'; }
+# the app's menu-bar items, as accessibility lists them (menu bar 2 of its process). On macOS 26 the system draws
+# them, so the window list above holds no window of the app's own for one.
+menubar_items() { osascript -e "tell application \"System Events\" to get count of menu bar items of menu bar 2 of (first process whose unix id is $1)" 2>/dev/null; }
+has_menubar_item() { [[ $(menubar_items "$1") =~ ^[1-9] ]]; }
 
 cleanup() {
   quit_app
@@ -197,14 +199,7 @@ sleep 5; PID=$(app_pids | head -1)
 check "  … with --background" bash -c "ps -o args= -p $PID | grep -q -- --background"
 check "  … no window on screen" not has_window "$PID"
 check "  … but its menu-bar icon" wait_until 10 has_menubar_item "$PID"
-if ! has_menubar_item "$PID"; then
-  echo "    its windows:"; wins "$PID" | sed 's/^/      /'
-  echo "    windows at levels 24-25:"; wins 0 | grep -E '^2[45] ' | sed 's/^/      /'
-  echo "    System Events, menu bar 2 of the app: $(osascript -e "tell application \"System Events\" to get description of every menu bar item of menu bar 2 of (first process whose unix id is $PID)" 2>&1)"
-  launchctl bootout "gui/$(id -u)/Airtight" >/dev/null 2>&1; quit_app
-  open -n "$APP" --args --background; wait_until 20 quiet app_pids; sleep 8; PID=$(app_pids | head -1)
-  echo "    started with open --args --background instead: its windows:"; wins "$PID" | sed 's/^/      /'
-fi
+has_menubar_item "$PID" && echo "    System Events: $(menubar_items "$PID") item(s) in the app's menu bar"
 launchctl bootout "gui/$(id -u)/Airtight" >/dev/null 2>&1; rm -f "$AGENT"; quit_app
 real "the box on the Protect page writes ~/Library/LaunchAgents/Airtight.plist (the same crate's entry is checked on Windows and Linux), a real log out and in, the menu-bar icon's menu"
 
