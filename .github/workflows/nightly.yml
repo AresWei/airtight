@@ -26,7 +26,7 @@ jobs:
       ROUNDS: ${{ inputs.rounds || 200 }}
       RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: mihomo
         shell: pwsh
         run: |
@@ -58,7 +58,7 @@ jobs:
       ROUNDS: ${{ inputs.rounds || 200 }}
       RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: mihomo
         run: |
           base=https://github.com/MetaCubeX/mihomo/releases/latest/download
@@ -89,7 +89,7 @@ jobs:
       ROUNDS: ${{ inputs.rounds || 200 }}
       RACE_SECONDS: ${{ inputs.race_seconds || 300 }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: tools
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables
       - name: mihomo and geodata
