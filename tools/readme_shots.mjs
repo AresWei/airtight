@@ -35,7 +35,7 @@ const T = {
     g1: [["Rules removed or widened", "by another app, a script or an update"],
       ["Checked every 5 seconds", "against the saved rule set"],
       ["The same rules put back", "no looser than before"]],
-    g2: [["Network change, wake or re-arm", "new Wi-Fi, lid opened, rules restored"],
+    g2: [["Network change or wake", "new Wi-Fi, lid opened, rules restored"],
       ["Leak test runs by itself", "straight out of the network card"]],
     gPass: ["Nothing got out", "shown on the Protect page"],
     gLeak: ["Something got out", "one system notification"],
