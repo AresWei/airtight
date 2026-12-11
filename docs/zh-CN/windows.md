@@ -41,7 +41,7 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 
 **在自己电脑上实测。** 开启 kill switch 后运行 `.\killswitch\windows\airtight.ps1 Selftest`，它会绕开 TUN、直接从网卡往外连，数一数漏出去几次，不改任何东西。结果为 0 说明保护有效；有连出去的会逐条列出。默认试 1.1.1.1 和 1.0.0.1 的 80 端口，可用 `-To IP:端口` 指定；故意放行的地址（节点、局域网、引导 DNS）会跳过。kill switch 关着时它拒绝运行，因为连通了就会暴露真实地址。
 
-**守护会自己实测。** 装了守护（`InstallGuard`）以后，每当网络变了、电脑唤醒、或守护刚把规则恢复，它会跑同样的探测，结果写在 `guard.json` 旁边的 `selftest.json`；`Status` 会显示，应用里也能看到。守护以 SYSTEM 运行，而规则默认放行 SYSTEM（好让服务模式的客户端照常工作），所以它自己去探测总会连出去：只有 SYSTEM 也被拦（`-NoCoreDirect`）时它才做这项实测。其他情况请用 `Selftest` 或应用里的“实测泄漏”按钮。
+**守护会自己实测。** 装了守护（`InstallGuard`）以后，每当网络变了、电脑唤醒、或守护刚把规则恢复，它会跑同样的探测，结果写在 `guard.json` 旁边的 `selftest.json`；`Status` 会显示，应用里也能看到。守护以 SYSTEM 运行，而规则默认放行 SYSTEM（好让服务模式的客户端照常工作），所以它改用 LOCAL SERVICE 账户去连，所有拦截规则对这个账户都生效：在 `\Airtight\` 下建一个脚本固定的一次性任务，拿到结果就删掉，结果只写进 SYSTEM、管理员和 LOCAL SERVICE 才能改的文件夹。
 
 ## kill switch 放行什么、拦什么
 

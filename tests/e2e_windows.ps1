@@ -390,8 +390,22 @@ try {
   Check 'the rule set after the rearm is the one applied before (nothing loosened)' ok { $snapAfter -eq $snapBefore }
   foreach ($s in $tcpSites) { Check "TCP to $s blocked after the rearm" blocked { P tcp $s 443 } }
   Check 'guard.json reports the rearm' ok { $after -and ($after.action -eq 'rearmed' -or $after.ok) }
+  # after the rearm the guard tests by itself; SYSTEM is let out on purpose, so the attempts are made as LOCAL SERVICE
+  $stJson = Join-Path $adir 'selftest.json'
+  $auto = $null; $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt 60) {
+    $a = $null; try { $a = Get-Content -LiteralPath $stJson -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+    if ($a -and (Get-StatusTime $a) -ge $cut.AddSeconds(-1)) { $auto = $a; break }
+    Start-Sleep -Milliseconds 500
+  }
+  Write-Host ("    selftest.json after the rearm: " + $(if ($auto) { "why=$($auto.why) blocked=$($auto.blocked) out=$($auto.out), about $([int]$sw.Elapsed.TotalSeconds) s after the rearm was seen" } else { 'none' }))
+  Check 'after the rearm the guard runs a leak test by itself (as LOCAL SERVICE): nothing gets out' ok { $auto -and [int]$auto.blocked -ge 1 -and [int]$auto.out -eq 0 }
+  Check '  ... and says why it ran' ok { $auto -and $auto.why -in 'rearm', 'network', 'wake' }
+  Check '  ... the one-off LOCAL SERVICE task is gone again' ok { -not @(Get-AirtightTasks | Where-Object TaskName -eq 'Probe').Count }
+  Check '  ... Status shows the result' ok { [string](& $ks Status *>&1 | Out-String) -match 'last automatic leak test' }
   Ks Down
   Start-Sleep 8
+  Check 'Down clears the last automatic leak test' ok { -not (Test-Path -LiteralPath $stJson) }
   $offSt = Read-GuardStatus
   Write-Host "    guard.json 8 s after Down: $(Show-GuardStatus $offSt)"
   Check 'with the switch off the guard does not turn the rules back on' ok { -not (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) }

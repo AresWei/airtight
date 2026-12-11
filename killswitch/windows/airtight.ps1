@@ -1020,8 +1020,75 @@ function Invoke-Selftest {
   if ($r.Blocked -eq 0) { exit 2 }
 }
 
+# The guard runs as SYSTEM, which the rules let out on purpose (a client in service mode keeps working), so its own
+# attempt would always get out. This makes the same attempts as LOCAL SERVICE, which every Block rule covers: a one-off
+# task, its whole script fixed here (only the card index and IPv4:PORT targets, checked, go in), its answer written to a
+# folder only SYSTEM, Administrators and LOCAL SERVICE may write. Target -> $true (it answered) or $false; $null on failure.
+function Invoke-LowRightsProbe([int]$IfIndex, [string[]]$Targets) {
+  foreach ($t in $Targets) { if ($t -notmatch '^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$') { return $null } }
+  $dir = Join-Path $StateDir 'probe'
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  $r = Invoke-Native 'icacls.exe' @($dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-19:(OI)(CI)M', '/Q')
+  if ($r.Code -ne 0) { return $null }
+  $outFile = Join-Path $dir 'result.txt'
+  Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  $list = ($Targets | ForEach-Object { "'$_'" }) -join ','
+  $code = @"
+`$res = foreach (`$t in @($list)) {
+  `$ip, `$port = `$t -split ':'
+  `$s = [System.Net.Sockets.Socket]::new([System.Net.Sockets.AddressFamily]::InterNetwork, [System.Net.Sockets.SocketType]::Stream, [System.Net.Sockets.ProtocolType]::Tcp)
+  `$ok = `$false
+  try {
+    `$s.SetSocketOption([System.Net.Sockets.SocketOptionLevel]::IP, [System.Net.Sockets.SocketOptionName]31, [System.Net.IPAddress]::HostToNetworkOrder([int]$IfIndex))
+    `$ar = `$s.BeginConnect([System.Net.IPAddress]::Parse(`$ip), [int]`$port, `$null, `$null)
+    if (`$ar.AsyncWaitHandle.WaitOne(3000)) { `$s.EndConnect(`$ar); `$ok = `$s.Connected }
+  } catch { } finally { `$s.Close() }
+  "`$t `$(if (`$ok) { 'open' } else { 'shut' })"
+}
+[System.IO.File]::WriteAllText('$outFile.tmp', ((@(`$res) -join "``n") + "``n"))
+Move-Item -LiteralPath '$outFile.tmp' -Destination '$outFile' -Force
+"@
+  $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($code))
+  $svc = Get-TaskService
+  $folder = Get-AirtightTaskFolder $svc
+  if (-not $folder) { Set-TaskFolderSecurity; $folder = Get-AirtightTaskFolder $svc }
+  $def = $svc.NewTask(0)
+  $def.RegistrationInfo.Author = 'Airtight'
+  $def.RegistrationInfo.Description = 'Airtight kill switch: the guard''s leak test, as LOCAL SERVICE'
+  $def.Principal.UserId = 'S-1-5-19'
+  $def.Principal.LogonType = 5            # TASK_LOGON_SERVICE_ACCOUNT
+  $def.Principal.RunLevel = 0             # TASK_RUNLEVEL_LUA
+  $def.Settings.Enabled = $true
+  $def.Settings.DisallowStartIfOnBatteries = $false
+  $def.Settings.StopIfGoingOnBatteries = $false
+  $def.Settings.ExecutionTimeLimit = 'PT2M'
+  $def.Settings.MultipleInstances = 2     # TASK_INSTANCES_IGNORE_NEW
+  $act = $def.Actions.Create(0)
+  $act.Path = $PsExe
+  $act.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+  $ls = ([System.Security.Principal.SecurityIdentifier]'S-1-5-19').Translate([System.Security.Principal.NTAccount]).Value
+  try {
+    $task = $folder.RegisterTaskDefinition('Probe', $def, 6, $ls, $null, 5, $AdminSddl)
+    $null = $task.Run($null)
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath $outFile) -and $sw.Elapsed.TotalSeconds -lt (10 + 4 * $Targets.Count)) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path -LiteralPath $outFile)) { return $null }
+    $ans = @{}
+    foreach ($line in @(Get-Content -LiteralPath $outFile -Encoding UTF8)) {
+      if ($line -match '^(\S+) (open|shut)$' -and $Targets -contains $Matches[1]) { $ans[$Matches[1]] = ($Matches[2] -eq 'open') }
+    }
+    foreach ($t in $Targets) { if (-not $ans.ContainsKey($t)) { return $null } }
+    return $ans
+  } catch { return $null }
+  finally {
+    Remove-AirtightTask 'Probe'
+    Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  }
+}
+
 # The probe itself: TCP out of the physical card to each target. @{ Blocked; Out }, or $null when there is no card to test.
-function Measure-Leaks([string[]]$targets) {
+# -LowRights: the attempts are made by LOCAL SERVICE (Invoke-LowRightsProbe), for a caller the rules let out (SYSTEM).
+function Measure-Leaks([string[]]$targets, [switch]$LowRights) {
   # the physical card with the lowest-metric IPv4 default route
   $phys = @{}
   foreach ($a in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -notmatch "$TunRe|TAP|WireGuard" })) {
@@ -1043,7 +1110,7 @@ function Measure-Leaks([string[]]$targets) {
       $pf = $_ | Get-NetFirewallPortFilter
       [pscustomobject]@{ Addr = @(($_ | Get-NetFirewallAddressFilter).RemoteAddress); Proto = [string]$pf.Protocol; Ports = @($pf.RemotePort | ForEach-Object { [string]$_ }) } })
   Write-Host ('== ' + (L "Leak self-test: TCP straight out of $card, around the TUN" "防泄漏实测：TCP 绕开 TUN，直接从 $card 出去"))
-  $out = 0; $shut = 0
+  $out = 0; $shut = 0; $probe = @()
   foreach ($t in $targets) {
     $ip, $port = $t -split ':'
     $n = ConvertTo-UInt32 $ip
@@ -1068,7 +1135,16 @@ function Measure-Leaks([string[]]$targets) {
     if ($blocked.Count -and -not $covered) {
       Write-Host "  [SKIP] $t $(L 'is let out on purpose (a proxy node or bootstrap DNS); give another with -To' '是有意放行的地址（代理节点或引导 DNS），请用 -To 换一个')"; continue
     }
-    if (Test-CardTcp $idx $ip ([int]$port)) { Write-Host "  [LEAK] $t $(L 'answered: this way out is open' '有回应：这条路是通的')"; $out++ }
+    $probe += $t
+  }
+  $open = @{}
+  if ($LowRights) {
+    if ($probe.Count) { $open = Invoke-LowRightsProbe $idx $probe; if ($null -eq $open) { return $null } }
+  } else {
+    foreach ($t in $probe) { $ip, $port = $t -split ':'; $open[$t] = [bool](Test-CardTcp $idx $ip ([int]$port)) }
+  }
+  foreach ($t in $probe) {
+    if ($open[$t]) { Write-Host "  [LEAK] $t $(L 'answered: this way out is open' '有回应：这条路是通的')"; $out++ }
     else { Write-Host "  [OK]   $t $(L 'blocked' '已拦截')"; $shut++ }
   }
   Write-Host ('== ' + (L "Result: $shut blocked, $out got out" "结果：$shut 次被拦截，$out 次出去了"))
@@ -1312,14 +1388,12 @@ function Get-NetFp {
 }
 
 # After a network change, a wake or a re-arm: test that the rules hold, from the physical card, around the TUN.
-# Changes nothing; writes selftest.json for Status and the app. Skipped while off or paused, and while the rules let
-# SYSTEM out on purpose (client service mode): this guard runs as SYSTEM, so its own probe would get out.
+# Changes nothing; writes selftest.json for Status and the app. Skipped while off or paused. The attempts are made as
+# LOCAL SERVICE: this guard runs as SYSTEM, which the rules let out on purpose (client service mode).
 function Invoke-GuardSelftest([string]$Why) {
   if (-not (Test-Path -LiteralPath $ActiveFile) -or (Get-PausedUntil)) { return }
-  $skip = @(Get-NetFirewallRule -Group $Group -Action Block -ErrorAction SilentlyContinue | Get-NetFirewallSecurityFilter -ErrorAction SilentlyContinue | Where-Object { [string]$_.LocalUser -eq $SkipSystemSddl })
-  if ($skip.Count) { return }
   $targets = @(if ($env:AIRTIGHT_GUARD_SELFTEST_TO) { $env:AIRTIGHT_GUARD_SELFTEST_TO -split '\s+' | Where-Object { $_ } } else { '1.1.1.1:80', '1.0.0.1:80' })
-  $r = Measure-Leaks $targets 6>$null 3>$null
+  $r = Measure-Leaks $targets -LowRights 6>$null 3>$null
   if (-not $r -or ($r.Blocked + $r.Out) -eq 0) { return }
   $st = [pscustomobject][ordered]@{
     time    = [datetime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
@@ -1522,6 +1596,8 @@ function Invoke-InstallGuard {
 function Invoke-UninstallGuard {
   Remove-AirtightTask 'Guard'
   Stop-GuardProcesses
+  Remove-AirtightTask 'Probe'
+  Remove-Item -LiteralPath (Join-Path $StateDir 'probe') -Recurse -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $GuardFile -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $SelftestFile -Force -ErrorAction SilentlyContinue
   if (-not (Test-HelperInstalled)) { Remove-ScriptCopy; Remove-AirtightTaskFolderIfEmpty }
