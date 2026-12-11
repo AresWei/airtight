@@ -82,7 +82,7 @@ const T = {
       ["2", "种已公开的攻击", "TunnelVision（CVE-2024-3661）与 TunnelCrack LocalNet"],
       ["53", "项配置体检", "每种格式 5000 份埋了泄漏的配置全部查出"],
       ["2 万", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
-    tFoot: "每次推送还会在 Chromium 和 WebKit 中检查保护页，并在 Linux 和 Windows 的真实应用窗口里检查。发布前在托管的 macOS 和 Windows 上安装真实安装包；每晚再杀 200 次内核。",
+    tFoot: "每次推送还会在 Chromium、WebKit 以及 Linux、Windows 的真实应用窗口里检查保护页；发布前在托管的 macOS 和 Windows 上安装真实安装包，每晚再杀 200 次内核。",
     win: "Airtight",
   },
 };
@@ -197,7 +197,7 @@ function hero(t, lang, shot) {
 function guard(t, lang) {
   const node = ([a, b], name, color = C.ink, bg = "rgba(19,40,59,.06)", cls = "") =>
     `<div class="node ${cls}">${ico(name, color, bg)}<div><strong>${a}</strong><small>${b}</small></div></div>`;
-  return base(1280, 700, lang) + `<style>
+  return base(1280, 720, lang) + `<style>
   .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
   h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
   .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
@@ -208,6 +208,7 @@ function guard(t, lang) {
   .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${C.muted}; }
   .flow { display: flex; align-items: center; gap: 10px; }
   .flow > .node, .flow > .split { flex: 1 1 0; min-width: 0; }
+  .flow > svg { flex: none; }
   .split .node { width: auto; }
   .node { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid ${C.seam}; border-radius: 14px;
     padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
@@ -218,7 +219,7 @@ function guard(t, lang) {
   .ok { border-color: rgba(14,122,107,.35); background: linear-gradient(#fff, #F3FAF8); }
   .bad { border-color: rgba(210,63,42,.32); background: linear-gradient(#fff, #FDF5F3); }
   .fork { width: 48px; height: 132px; flex: none; }
-  .foot { margin-top: auto; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${C.ink}; font-weight: 500; }
+  .foot { margin-top: 26px; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${C.ink}; font-weight: 500; }
 </style></head><body><div class="wrap">
   <div><span class="eyebrow"><i></i>${t.gEyebrow}</span></div>
   <h1>${t.gHead}</h1>
@@ -283,7 +284,7 @@ const browser = await chromium.launch();
 for (const lang of ["en", "zh"]) {
   const t = T[lang];
   await render(browser, hero(t, lang, await protectShot(browser, lang)), 1280, 720, path.join(out, lang, "app-protect.png"));
-  await render(browser, guard(t, lang), 1280, 700, path.join(out, lang, "guard.png"));
+  await render(browser, guard(t, lang), 1280, 720, path.join(out, lang, "guard.png"));
   await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
 }
 await browser.close();
