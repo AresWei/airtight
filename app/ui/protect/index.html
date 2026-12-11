@@ -51,6 +51,14 @@
     font: 12px/1.55 var(--mono); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   }
   .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
+  label.field { display: block; font-size: 14px; margin: 18px 0 8px; }
+  label.field small { display: block; color: var(--muted); font-size: 13px; }
+  #pol-card .row input[type=text] { flex: 1 1 260px; width: auto; font-family: var(--mono); font-size: 14px; }
+  #net-box { margin: 10px 0 0 26px; }
+  ul.nets { margin: 8px 0 10px; padding: 0; list-style: none; font-size: 14px; display: grid; gap: 4px; }
+  ul.nets li { display: flex; gap: 10px; align-items: baseline; }
+  ul.nets code { font: 12px var(--mono); color: var(--muted); }
+  #net-box button, #pol-vpn-save { padding: 9px 13px; font-size: 14px; }
   .warn { color: var(--amber); }
 
   /* -- self-test -- */
@@ -114,10 +122,45 @@
       <button type="button" id="ks-down"></button>
       <button type="button" id="ks-pause"></button>
       <button type="button" id="ks-doctor"></button>
+      <button type="button" id="ks-selftest"></button>
     </div>
     <label class="opt"><input type="checkbox" id="ks-strict"><span><span data-t="strict"></span><small data-t="strictSub"></small></span></label>
     <p class="note" id="ks-busy" hidden></p>
     <pre class="log" id="ks-log" hidden></pre>
+    <p class="note" id="ks-guard" hidden></p>
+    <p class="note" id="ks-auto" hidden></p>
+    <p class="note" id="ks-helper" hidden></p>
+    <label class="opt" id="bg-row"><input type="checkbox" id="bg-on"><span><span data-t="bg"></span><small data-t="bgSub"></small></span></label>
+    <p class="note" id="bg-note" hidden></p>
+  </section>
+
+  <section class="card" aria-labelledby="pol-title" id="pol-card">
+    <h2 id="pol-title" data-t="polTitle"></h2>
+    <p class="sub" data-t="polWhat"></p>
+    <label class="opt"><input type="checkbox" id="pol-lan"><span><span data-t="polLan"></span><small data-t="polLanSub"></small></span></label>
+    <div id="net-box">
+      <p class="note" id="net-here" aria-live="polite"></p>
+      <ul class="nets" id="net-list"></ul>
+      <div class="row">
+        <button type="button" id="net-trust" data-t="netTrust"></button>
+        <button type="button" id="net-untrust" data-t="netUntrust"></button>
+      </div>
+    </div>
+    <label class="field" for="pol-vpn"><span data-t="polVpn"></span><small data-t="polVpnSub"></small></label>
+    <div class="row">
+      <input type="text" id="pol-vpn" spellcheck="false" autocomplete="off" placeholder="vpn.example.com 203.0.113.0/24">
+      <button type="button" id="pol-vpn-save" data-t="polSave"></button>
+    </div>
+    <label class="opt" id="pol-anytun-row"><input type="checkbox" id="pol-anytun"><span><span data-t="polAnyTun"></span><small data-t="polAnyTunSub"></small></span></label>
+    <p class="note" data-t="polNote"></p>
+    <p class="note" id="pol-busy" hidden></p>
+    <pre class="log" id="pol-log" hidden></pre>
+  </section>
+
+  <section class="card" aria-labelledby="up-title" id="up-card" hidden>
+    <h2 id="up-title" data-t="upTitle"></h2>
+    <p class="sub" id="up-state" aria-live="polite"></p>
+    <div class="row"><button type="button" id="up-check" data-t="upCheck"></button><button type="button" class="primary" id="up-install" hidden></button></div>
   </section>
 
   <section class="card" aria-labelledby="st-title">
@@ -159,21 +202,49 @@
     lede: "kill switch 让代理一停就断网；自检在开启后、换网、休眠和代理重启之后各测一遍，确认任何时候都不漏。",
     ksWhat: "开启后，只有代理程序能联网。代理停止或崩溃时，其他程序一个包也发不出去。",
     on: "已开启", off: "未开启", since: (t) => `开启于 ${new Date(t).toLocaleString()}`, offSub: "代理停止时，程序会直接用你的网络联网。",
-    up: "开启", down: "关闭", pause: "暂停 2 分钟", doctor: "诊断",
+    up: "开启", down: "关闭", pause: "暂停 2 分钟", doctor: "诊断", selftest: "实测泄漏",
+    stPass: (n) => `实测通过：绕开代理往外连了 ${n} 次，全部被拦截，0 次漏出。`,
+    stLeak: (n) => `实测发现泄漏：有 ${n} 次绕开代理连出去了，详见下面的输出。请关闭再开启一次；还漏就运行诊断。`,
+    stNone: "这次没测成（目标都是有意放行的地址，或者没找到网卡），下面是输出：",
+    bg: "开机自动启动，关窗口后留在托盘",
+    bgSub: "这样不开窗口，自动实测发现泄漏时也能收到系统通知。开机时不弹窗口，点托盘图标打开；托盘菜单里可以退出。",
+    bgFail: (e) => `没能更改开机启动：${e}`,
     strict: "代理程序自己也不许直连",
     strictSub: "更严格：配置里的直连网站（比如本地网站）也会打不开。一般不需要。",
-    busy: { up: "正在开启，请在系统弹出的窗口里输入密码或同意…", down: "正在关闭…", pause: "已暂停 2 分钟：请完成 Wi-Fi 登录等操作，到时自动恢复保护。", doctor: "正在诊断…" },
+    busy: { refresh: "正在按新设置重建规则…", trust: "正在信任当前网络…", untrust: "正在取消信任当前网络…", up: "正在开启，请在系统弹出的窗口里输入密码或同意…", down: "正在关闭…", pause: "已暂停 2 分钟：请完成 Wi-Fi 登录等操作，到时自动恢复保护。", doctor: "正在诊断…", selftest: "正在实测：绕开代理直接从网卡往外连，数一数漏出去几次…" },
     cancelled: "已取消：没有获得管理员权限，什么都没有改动。",
     failed: "没有成功，下面是输出：",
+    guard: (g) => g.action === "rearmed" ? `守护：规则曾被改动，已于 ${new Date(g.time).toLocaleString()} 恢复。` : g.ok ? `守护：在运行，最近检查 ${new Date(g.time).toLocaleTimeString()}（${g.detail}）。` : `守护：无法恢复规则（${g.detail}）。请关闭再开启一次。`,
+    autoWhy: { network: "换网络后", wake: "唤醒后", rearm: "规则恢复后" },
+    autoPass: (w, t, n) => `自动实测（${w}，${new Date(t).toLocaleString()}）：绕开代理连了 ${n} 次，全部被拦截，0 次漏出。`,
+    autoLeak: (w, t, n) => `自动实测发现泄漏（${w}，${new Date(t).toLocaleString()}）：有 ${n} 次绕开代理连出去了。请关闭再开启一次，再点“实测泄漏”确认。`,
+    helper: "助手已开启：开启、关闭和暂停不再弹出密码框。",
+    upTitle: "更新", upCheck: "检查更新", upNone: (v) => `已是最新版本（${v}）。`, upChecking: "正在检查…",
+    upAvail: (v, c) => `有新版本 ${v}（当前 ${c}）。安装包的签名会先校验，签名不对就不会安装。`, upInstall: (v) => `安装 ${v} 并重启`,
+    upInstalling: "正在下载并校验签名…", upFail: (e) => `更新没有成功：${e}`,
     cTitle: "开启 kill switch 之前",
     cList: [
       "开启后，<b>只有代理程序能联网</b>。代理停止、退出或崩溃时，<b>整台电脑断网</b>。",
       "<b>重启电脑后仍然有效</b>：开机后到代理连上之前，也是断网的。",
-      "<b>其他 VPN 会被拦住</b>（比如公司 VPN）。用它们之前先在这里关闭 kill switch。",
+      "<b>其他 VPN 会被拦住</b>（比如公司 VPN），除非你在下方「网络与其他 VPN」里填了它的服务器。",
       "请先确认<b>代理客户端正在运行并已连上</b>：kill switch 要从它的配置里读取节点地址。",
     ],
     cRecover: (c) => `恢复方法：在本页点「关闭」。如果本应用打不开，以管理员身份运行：<br><code>${esc(c)}</code>`,
     cOk: "我已了解：代理停止时会断网", cCancel: "取消", cGo: "开启",
+    polTitle: "网络与其他 VPN",
+    polWhat: "每次开启都会带上这里的设置。修改需要管理员权限；保护开着时，规则会立即按新设置重建。",
+    polLan: "只在我信任的网络里放行局域网",
+    polLanSub: "在咖啡馆、酒店等其他网络里，连不到同一网络里的打印机、NAS 等设备；在你标记为可信的网络（比如家里）照常可以。",
+    netTrust: "信任当前网络", netUntrust: "不再信任当前网络",
+    netNone: "还没有可信网络。连上家里的网络后，点「信任当前网络」。",
+    netHere: (p) => p === "lan" ? "当前网络：可信，局域网已放行。" : "当前网络：未标记为可信，局域网已拦住。",
+    polVpn: "允许连接的其他 VPN 服务器",
+    polVpnSub: "比如公司 VPN：填它的服务器域名或地址，用空格分隔。kill switch 开着时它也能连上。留空表示不放行。",
+    polSave: "保存",
+    polAnyTun: "放行任意 TUN 网卡",
+    polAnyTunSub: "更宽松：其他程序的 TUN 网卡也能联网。只有在你的代理的 TUN 没被识别出来时才需要。",
+    polNote: "这些设置保存在系统里，免密助手和命令行开启时也会用到。",
+    polBusy: "正在修改设置，请在系统对话框里输入密码或确认…", polSaved: "已保存。",
     stTitle: "完整自检",
     stWhat: "按顺序做五步，每一步完成后点「运行」。不方便做的可以跳过，但跳过的步骤会让结论变成「证据不足」。",
     home: "你在哪里", expect: "预期出口（可选）：国家代码或落地 IP",
@@ -205,21 +276,49 @@
     lede: "The kill switch cuts the network the moment the proxy stops. The self-test checks again after a network change, sleep and a proxy restart, so you know nothing leaks at any of those moments.",
     ksWhat: "When it is on, only the proxy can reach the internet. If the proxy stops or crashes, no other program can send a single packet.",
     on: "On", off: "Off", since: (t) => `On since ${new Date(t).toLocaleString()}`, offSub: "If the proxy stops, programs go online through your own connection.",
-    up: "Turn on", down: "Turn off", pause: "Pause 2 minutes", doctor: "Diagnose",
+    up: "Turn on", down: "Turn off", pause: "Pause 2 minutes", doctor: "Diagnose", selftest: "Leak test",
+    stPass: (n) => `Leak test passed: ${n} attempts to leave around the proxy, all blocked, 0 got out.`,
+    stLeak: (n) => `Leak test found a leak: ${n} attempt(s) got out around the proxy (see the output below). Turn protection off and on again; if it still leaks, run Diagnose.`,
+    stNone: "Nothing was tested this time (every target is let out on purpose, or no network card was found). The output:",
+    bg: "Start at login and keep running in the tray",
+    bgSub: "So a leak found by the automatic test reaches you as a system notification without the window open. No window at login: open it from the tray icon, and quit from its menu.",
+    bgFail: (e) => `Could not change starting at login: ${e}`,
     strict: "Don’t let the proxy itself go direct either",
     strictSub: "Stricter: sites your config sends direct (such as local sites) stop working too. Rarely needed.",
-    busy: { up: "Turning on. Enter your password or approve in the system dialog…", down: "Turning off…", pause: "Paused for 2 minutes: finish a Wi-Fi sign-in now. Protection returns on its own.", doctor: "Diagnosing…" },
+    busy: { refresh: "Rebuilding the rules with the new settings…", trust: "Trusting this network…", untrust: "No longer trusting this network…", up: "Turning on. Enter your password or approve in the system dialog…", down: "Turning off…", pause: "Paused for 2 minutes: finish a Wi-Fi sign-in now. Protection returns on its own.", doctor: "Diagnosing…", selftest: "Testing: connecting straight from the network card, around the proxy, and counting what gets out…" },
     cancelled: "Cancelled: no administrator rights were given, and nothing changed.",
     failed: "That didn’t work. The output:",
+    guard: (g) => g.action === "rearmed" ? `Guard: the rules were changed and put back at ${new Date(g.time).toLocaleString()}.` : g.ok ? `Guard: running, last check ${new Date(g.time).toLocaleTimeString()} (${g.detail}).` : `Guard: could not put the rules back (${g.detail}). Turn the kill switch off and on again.`,
+    autoWhy: { network: "after a network change", wake: "after a wake", rearm: "after the rules were put back" },
+    autoPass: (w, t, n) => `Automatic leak test (${w}, ${new Date(t).toLocaleString()}): ${n} attempts around the proxy, all blocked, 0 got out.`,
+    autoLeak: (w, t, n) => `Automatic leak test found a leak (${w}, ${new Date(t).toLocaleString()}): ${n} attempt(s) got out around the proxy. Turn protection off and on again, then run Leak test to check.`,
+    helper: "Helper on: turning on, off and pausing no longer ask for your password.",
+    upTitle: "Updates", upCheck: "Check for updates", upNone: (v) => `You have the latest version (${v}).`, upChecking: "Checking…",
+    upAvail: (v, c) => `Version ${v} is out (you have ${c}). Its signature is checked first; a file that fails is not installed.`, upInstall: (v) => `Install ${v} and restart`,
+    upInstalling: "Downloading and checking the signature…", upFail: (e) => `The update didn’t work: ${e}`,
     cTitle: "Before you turn the kill switch on",
     cList: [
       "Only the proxy can reach the internet. <b>When the proxy stops, quits or crashes, the whole computer goes offline.</b>",
       "<b>It stays on after a restart</b>: from startup until the proxy connects, you are offline too.",
-      "<b>Other VPNs are blocked</b> (a work VPN, for example). Turn the kill switch off here before you use one.",
+      "<b>Other VPNs are blocked</b> (a work VPN, for example), unless you add its servers under “Networks and other VPNs” below.",
       "Make sure <b>your proxy app is running and connected</b>: the kill switch reads the node addresses from its config.",
     ],
     cRecover: (c) => `To undo it: press “Turn off” on this page. If this app won’t open, run this as administrator:<br><code>${esc(c)}</code>`,
     cOk: "I understand: when the proxy stops, I will be offline", cCancel: "Cancel", cGo: "Turn on",
+    polTitle: "Networks and other VPNs",
+    polWhat: "Every time protection turns on, it uses these settings. Changing them asks for administrator rights; when protection is on, the rules are rebuilt with the new settings at once.",
+    polLan: "Only open the local network on networks I trust",
+    polLanSub: "On other networks, such as a café or a hotel, printers, NAS boxes and other devices there can’t be reached. On networks you mark as trusted, such as home, they can.",
+    netTrust: "Trust this network", netUntrust: "Stop trusting this network",
+    netNone: "No trusted networks yet. When you are on your home network, press “Trust this network”.",
+    netHere: (p) => p === "lan" ? "This network: trusted, the local network is open." : "This network: not marked as trusted, the local network is closed.",
+    polVpn: "Another VPN’s servers to allow",
+    polVpnSub: "For a work VPN, say: its server names or addresses, separated by spaces. It can connect while the kill switch is on. Leave it empty to allow none.",
+    polSave: "Save",
+    polAnyTun: "Allow any TUN card",
+    polAnyTunSub: "Looser: other programs’ TUN cards can go online too. Only needed when your proxy’s TUN card isn’t recognised.",
+    polNote: "These settings are kept by the system, so the helper and the command line use them too.",
+    polBusy: "Changing the settings. Enter your password or approve in the system dialog…", polSaved: "Saved.",
     stTitle: "Full self-test",
     stWhat: "Five steps in order; press Run after each. You can skip one, but a skipped step makes the result “not proven”.",
     home: "You are in", expect: "Expected exit (optional): country code or landing IP",
@@ -262,18 +361,85 @@
   $("#expect").value = localStorage.getItem("airtight.expect") || "";
   $("#home").addEventListener("change", () => localStorage.setItem("airtight.home", $("#home").value));
   $("#expect").addEventListener("change", () => localStorage.setItem("airtight.expect", $("#expect").value.trim()));
-  ["up", "down", "pause", "doctor"].forEach((a) => { $("#ks-" + a).textContent = L[a]; });
+  ["up", "down", "pause", "doctor", "selftest"].forEach((a) => { $("#ks-" + a).textContent = L[a]; });
 
   // -- kill switch --
   let ks = { on: false, recover: "" }, busy = false;
   async function refresh() {
-    try { ks = await invoke("ks_status"); } catch { ks = { on: false, recover: "" }; }
+    try { ks = await invoke("ks_status", { lang }); } catch { ks = { on: false, recover: "" }; }
     $("#lamp").className = "lamp" + (ks.on ? " on" : "");
     $("#ks-state").textContent = ks.on ? L.on : L.off;
     $("#ks-since").textContent = ks.on ? (ks.since ? L.since(ks.since) : "") : L.offSub;
-    $("#ks-up").hidden = ks.on; $("#ks-down").hidden = !ks.on; $("#ks-pause").hidden = !ks.on;
+    $("#ks-up").hidden = ks.on; $("#ks-down").hidden = !ks.on; $("#ks-pause").hidden = !ks.on; $("#ks-selftest").hidden = !ks.on;
     $("#ks-strict").closest("label").hidden = ks.on;
-    ["up", "down", "pause", "doctor"].forEach((a) => { $("#ks-" + a).disabled = busy; });
+    ["up", "down", "pause", "doctor", "selftest"].forEach((a) => { $("#ks-" + a).disabled = busy; });
+    $("#ks-guard").hidden = !(ks.on && ks.guard);
+    if (ks.on && ks.guard) $("#ks-guard").textContent = L.guard(ks.guard);
+    const st = ks.on && ks.selftest && Number.isInteger(ks.selftest.out) && Number.isInteger(ks.selftest.blocked) ? ks.selftest : null;
+    const au = $("#ks-auto");
+    au.hidden = !st;
+    if (st) {
+      const why = Object.prototype.hasOwnProperty.call(L.autoWhy, st.why) ? L.autoWhy[st.why] : L.autoWhy.network;
+      au.textContent = st.out > 0 ? L.autoLeak(why, st.time, st.out) : L.autoPass(why, st.time, st.blocked);
+      au.className = "note" + (st.out > 0 ? " warn" : "");
+      au.setAttribute("role", st.out > 0 ? "alert" : "status");
+    }
+    $("#ks-helper").hidden = !ks.helper;
+    if (ks.helper) $("#ks-helper").textContent = L.helper;
+    showPolicy();
+  }
+
+  // -- start at login, in the tray: the login entry is the only record, so the box shows what the system says --
+  async function showBg() {
+    try { $("#bg-on").checked = !!(await invoke("bg_status")); $("#bg-row").hidden = false; }
+    catch { $("#bg-row").hidden = true; }
+  }
+  $("#bg-on").addEventListener("change", async () => {
+    const want = $("#bg-on").checked, note = $("#bg-note");
+    $("#bg-on").disabled = true; note.hidden = true;
+    try { $("#bg-on").checked = !!(await invoke("bg_set", { on: want })); }
+    catch (e) { $("#bg-on").checked = !want; note.textContent = L.bgFail(e); note.className = "note warn"; note.hidden = false; }
+    $("#bg-on").disabled = false;
+  });
+  showBg();
+
+  // -- the policy: trusted networks, another VPN, any TUN --
+  function showPolicy() {
+    const pol = ks.policy || {}, keys = ks.policy_keys || [], nets = ks.networks || [];
+    $("#pol-card").hidden = !keys.length;
+    $("#pol-lan").checked = pol["trusted-lan"] === "on";
+    $("#net-box").hidden = !$("#pol-lan").checked && !nets.length;
+    $("#net-list").replaceChildren(...nets.map((n) => {
+      const li = document.createElement("li"), b = document.createElement("span"), c = document.createElement("code");
+      b.textContent = n.label || "—"; c.textContent = n.mac; li.append(b, c); return li;
+    }));
+    $("#net-here").textContent = ks.on && $("#pol-lan").checked && ks.profile ? L.netHere(ks.profile) : nets.length ? "" : L.netNone;
+    if (document.activeElement !== $("#pol-vpn")) $("#pol-vpn").value = pol["allow-vpn"] || "";
+    $("#pol-anytun-row").hidden = !keys.includes("any-tun");
+    $("#pol-anytun").checked = pol["any-tun"] === "on";
+    ["#pol-lan", "#pol-vpn", "#pol-vpn-save", "#pol-anytun", "#net-trust", "#net-untrust"].forEach((id) => { $(id).disabled = busy; });
+  }
+  async function setPolicy(key, value) {
+    busy = true; await refresh();
+    $("#pol-busy").hidden = false; $("#pol-busy").textContent = L.polBusy;
+    $("#pol-log").hidden = true;
+    try {
+      const r = await invoke("ks_policy", { key, value, lang });
+      $("#pol-busy").textContent = r.cancelled ? L.cancelled : r.ok ? L.polSaved : L.failed;
+      if (!r.ok && r.output) { $("#pol-log").hidden = false; $("#pol-log").textContent = r.output; }
+    } catch (e) {
+      $("#pol-busy").textContent = String(e);
+    } finally {
+      busy = false; await refresh();
+    }
+  }
+  // The script's last line counts the attempts, in either language: "Result: 5 blocked, 0 got out"
+  function selftestVerdict(r) {
+    const m = /Result: (\d+) blocked, (\d+) got out|结果：(\d+) 次被拦截，(\d+) 次出去了/.exec(r.output || "");
+    const shut = m ? Number(m[1] ?? m[3]) : 0, out = m ? Number(m[2] ?? m[4]) : 0;
+    if (out > 0) return L.stLeak(out);
+    if (r.ok && shut > 0) return L.stPass(shut);
+    return L.stNone;
   }
   async function act(action) {
     busy = true; await refresh();
@@ -281,8 +447,9 @@
     $("#ks-log").hidden = true;
     try {
       const r = await invoke("ks_run", { action, lang, noCoreDirect: $("#ks-strict").checked });
-      $("#ks-busy").textContent = r.cancelled ? L.cancelled : r.ok ? "" : L.failed;
-      $("#ks-busy").hidden = r.ok;
+      const v = action === "selftest" && !r.cancelled ? selftestVerdict(r) : "";
+      $("#ks-busy").textContent = v || (r.cancelled ? L.cancelled : r.ok ? "" : L.failed);
+      $("#ks-busy").hidden = r.ok && !v;
       if (r.output) { $("#ks-log").hidden = false; $("#ks-log").textContent = r.output; }
     } catch (e) {
       $("#ks-busy").textContent = String(e);
@@ -305,6 +472,34 @@
   $("#ks-down").addEventListener("click", () => act("down"));
   $("#ks-pause").addEventListener("click", () => act("pause"));
   $("#ks-doctor").addEventListener("click", () => act("doctor"));
+  $("#ks-selftest").addEventListener("click", () => act("selftest"));
+  $("#pol-lan").addEventListener("change", (e) => setPolicy("trusted-lan", e.target.checked ? "on" : "off"));
+  $("#pol-anytun").addEventListener("change", (e) => setPolicy("any-tun", e.target.checked ? "on" : "off"));
+  $("#pol-vpn-save").addEventListener("click", () => setPolicy("allow-vpn", $("#pol-vpn").value.trim()));
+  $("#pol-vpn").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#pol-vpn-save").click(); });
+  $("#net-trust").addEventListener("click", () => act("trust"));
+  $("#net-untrust").addEventListener("click", () => act("untrust"));
+  setInterval(() => { if (!busy) refresh(); }, 10000);   // the guard may change things while the page is open
+
+  // -- updates (only in a build with the updater's public key) --
+  async function checkUpdate(quiet) {
+    $("#up-state").textContent = L.upChecking; $("#up-install").hidden = true;
+    try {
+      const u = await invoke("check_update");
+      if (!u.configured) { $("#up-card").hidden = true; return; }
+      $("#up-card").hidden = false;
+      if (u.available) {
+        $("#up-state").textContent = L.upAvail(u.version, u.current);
+        $("#up-install").textContent = L.upInstall(u.version); $("#up-install").hidden = false;
+      } else $("#up-state").textContent = L.upNone(u.current);
+    } catch (e) { if (!quiet) { $("#up-card").hidden = false; $("#up-state").textContent = L.upFail(e); } else $("#up-state").textContent = ""; }
+  }
+  $("#up-check").addEventListener("click", () => checkUpdate(false));
+  $("#up-install").addEventListener("click", async () => {
+    $("#up-install").disabled = true; $("#up-state").textContent = L.upInstalling;
+    try { await invoke("install_update"); } catch (e) { $("#up-state").textContent = L.upFail(e); $("#up-install").disabled = false; }
+  });
+  checkUpdate(true);
 
   // -- self-test --
   // The checks are the leak check page's own, run in a hidden frame: one source for both.

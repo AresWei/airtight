@@ -41,3 +41,11 @@ for os in ${TEST_OS:-linux macos}; do
   [[ $got == "203.0.113.50 203.0.113.90 " ]] || { echo "FAIL [$os]: landings <$got>"; exit 1; }
   echo "PASS [$os] landings"
 done
+
+# bash 3.2 (macOS) reads a byte of 。or：right after $NAME as part of the name, so "$X：" is an
+# unbound variable under set -u. Every variable directly before a non-ASCII character needs braces.
+for os in linux macos; do
+  bad=$(LC_ALL=C grep -nE '\$[A-Za-z_][A-Za-z0-9_]*[^ -~[:space:]]' "killswitch/$os/airtight.sh" || true)
+  [[ -z $bad ]] || { echo "FAIL [$os]: write \${NAME} before a non-ASCII character:"; echo "$bad"; exit 1; }
+  echo "PASS [$os] braces before non-ASCII"
+done

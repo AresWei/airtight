@@ -12,10 +12,10 @@ import airtight_audit as audit  # noqa: E402
 EXPECT = {
     "leaky.yaml": {"tun-off", "dns-not-fakeip", "dns-plain-direct", "dns-cn-default", "dns-fallback", "dot-open",
                    "match-direct", "group-direct-auto", "group-direct-select", "group-empty-direct", "landing-udp",
-                   "ipv6-on", "controller-open", "allow-lan", "no-routing-mark"},
+                   "ipv6-on", "controller-open", "allow-lan", "no-routing-mark", "node-domain", "ip-rule-resolve", "lan-no-auth"},
     "loose-tun.yaml": {"tun-loose", "dns-not-hijacked", "dns-direct", "dot-open", "no-match"},
     "leaky.conf": {"sr-udp", "sr-ipv6", "sr-dns-system", "sr-dns-cn", "sr-dns-plain", "sr-final-direct", "sr-dot",
-                   "sr-on-demand"},
+                   "sr-on-demand", "sr-fallback-system"},
 }
 failed = 0
 for name, want in EXPECT.items():
@@ -25,6 +25,20 @@ for name, want in EXPECT.items():
     print(("PASS " if ok else "FAIL ") + f"{name}: grade {r['grade']}" +
           ("" if ok else f"\n  missing {sorted(want - got)}\n  unexpected {sorted(got - want)}"))
     failed += not ok
+
+# A node written as a domain is high risk, and medium once its lookups are encrypted
+base = {"tun": {"enable": True, "auto-route": True, "strict-route": True, "dns-hijack": ["any:53"]},
+        "proxies": [{"name": "a", "type": "ss", "server": "a.example.com"}, {"name": "b", "type": "ss", "server": "[2001:db8::1]"}]}
+for psn, want in ((None, audit.HIGH), (["223.5.5.5"], audit.HIGH), (["https://1.12.12.12/dns-query", "tls://dns.alidns.com"], audit.MEDIUM)):
+    c = {**base, "dns": {"proxy-server-nameserver": psn} if psn else {}}
+    got = [f["level"] for f in audit.audit_mihomo(c) if f["id"] == "node-domain"]
+    ok = got == [want]
+    print(("PASS " if ok else "FAIL ") + f"node-domain with proxy-server-nameserver {psn}: {got}")
+    failed += not ok
+c = {**base, "proxies": [{"name": "ip", "type": "ss", "server": "198.51.100.1"}]}
+ok = not [f for f in audit.audit_mihomo(c) if f["id"] == "node-domain"]
+print(("PASS " if ok else "FAIL ") + "node-domain: nodes written as IPs are fine")
+failed += not ok
 
 own = sorted(ROOT.glob("config/**/*.yaml")) + sorted(ROOT.glob("config/**/*.conf"))
 own_failed = 0

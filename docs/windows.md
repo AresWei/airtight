@@ -39,6 +39,10 @@ Firewall rules **survive reboots**, so the time between boot and the proxy start
 <p align="center"><img src="images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
 
+**Test it on your own machine.** With the switch on, `.\killswitch\windows\airtight.ps1 Selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `-To IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
+
+**The guard tests by itself.** With the guard installed (`InstallGuard`), after the network changes, after a wake and after it puts the rules back, it runs the same probe and writes `selftest.json` next to `guard.json`; `Status` prints it and the app shows it. The guard runs as SYSTEM, which the rules let out by default so a client in service mode keeps working, so it makes these attempts as LOCAL SERVICE instead, which every block rule covers: a one-off task under `\Airtight\` with a fixed script, removed as soon as it answers, writing only to a folder that SYSTEM, Administrators and LOCAL SERVICE may change.
+
 ## What the kill switch lets out
 
 <p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
@@ -93,6 +97,38 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 | Hotel or airport Wi-Fi sign-in page | `.\airtight.ps1 Pause -Seconds 120` (restores itself, also on Ctrl-C) |
 | Turn it off for now | `.\airtight.ps1 Down` |
 | Status | `.\airtight.ps1 Status` |
+
+## Other VPNs and trusted networks
+
+**Another VPN alongside.** TUN, TAP and WireGuard cards are never blocked, but another VPN's traffic to its own server leaves over your network card, so it is blocked. `-AllowVpn HOST` (several allowed) lets it reach that server; everything else stays blocked, and a landing node stays blocked even if you name it.
+
+**The LAN only at home.** With `-TrustedLan` the LAN (printers, NAS, the router's page) is open only on networks you marked; a network is told by its router's MAC address. Elsewhere the LAN is closed too. Guard switches between the two when you change networks, using only the two rule sets saved at Up.
+
+```powershell
+.\airtight.ps1 Up -Config auto -TrustedLan
+.\airtight.ps1 Trust -Label home       # mark this network; Untrust removes it, Networks lists them
+```
+
+**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off` and `allow-vpn "HOST HOST"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `Up` or `Refresh`; add `-Apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
+
+```powershell
+.\airtight.ps1 Policy -Key trusted-lan -Value on
+.\airtight.ps1 Refresh                 # apply now when the kill switch is on
+```
+
+## Guard and helper (optional)
+
+**Guard: the rules are put back if something changes them.** SYSTEM scheduled task `\Airtight\Guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `%ProgramData%\Airtight\guard.json`, which the desktop app shows.
+
+```powershell
+.\airtight.ps1 InstallGuard      # remove with .\airtight.ps1 UninstallGuard
+```
+
+**Helper: on, off and pause without a password prompt.** Off by default. SYSTEM scheduled tasks `\Airtight\Up`, `UpNoCoreDirect`, `Down`, `Pause`, `Refresh`, `Status`, `Trust` and `Untrust` (this network only) that only this one user may start (not change); each runs a fixed command line from the copy in `%ProgramFiles%\Airtight`, takes no arguments, and writes its output to `helper-<Name>.txt`. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+
+```powershell
+.\airtight.ps1 InstallHelper -User $env:USERNAME      # remove with .\airtight.ps1 UninstallHelper
+```
 
 ## Getting your connection back
 

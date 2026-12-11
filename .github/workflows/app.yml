@@ -1,7 +1,7 @@
 name: app
 
 # Builds the desktop app for Windows, macOS and Linux. On a version tag it also publishes the release:
-# installers, the scripts, SHA256SUMS and a build provenance attestation for every file.
+# installers, the scripts, a CycloneDX SBOM, SHA256SUMS and a build provenance attestation for every file.
 on:
   push:
     tags: ["v*"]
@@ -33,8 +33,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: {node-version: "22"}
       - name: Linux libraries
         if: matrix.name == 'linux'
@@ -42,7 +42,7 @@ jobs:
       - name: macOS Intel target
         if: matrix.name == 'macos'
         run: rustup target add x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {workspaces: app/src-tauri}
       - name: install
         working-directory: app
@@ -55,18 +55,36 @@ jobs:
         working-directory: app
         shell: bash
         run: node build-ui.mjs && cd src-tauri && cargo test
+      # In-app updates are built in only when the updater's key pair is set up: the public key as the
+      # repository variable AIRTIGHT_UPDATER_PUBKEY, the private key and its password as the secrets
+      # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Then every updater file is signed.
       - name: build
         working-directory: app
-        run: npx tauri build ${{ matrix.args }}
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATER_PUBKEY: ${{ vars.AIRTIGHT_UPDATER_PUBKEY }}
+        run: |
+          if [ -n "$UPDATER_PUBKEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            conf=$(node -e 'console.log(JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.env.UPDATER_PUBKEY,
+              endpoints: ["https://github.com/" + process.env.GITHUB_REPOSITORY + "/releases/latest/download/latest.json"]}}}))')
+            npx tauri build ${{ matrix.args }} --config "$conf"
+          else
+            echo "::notice::The updater key is not set up: building without in-app updates"
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            npx tauri build ${{ matrix.args }}
+          fi
       - name: collect installers
         shell: bash
         run: |
           mkdir out
           find app/src-tauri/target -path '*/release/bundle/*' -type f -name 'Airtight*' \
-            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            \( -name '*.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \
+               -o -name '*.app.tar.gz' -o -name '*.sig' \) \
             -exec cp {} out/ \;
           ls -la out && test -n "$(ls out)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: airtight-${{ matrix.name }}
           path: out/*
@@ -81,9 +99,19 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: {path: dist, merge-multiple: true}
+      # What the app is built from: the Rust crates (Cargo.lock) and the npm packages (package-lock.json),
+      # dev dependencies included, since Pyodide, js-yaml and qrcode-generator are shipped inside the app
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        env: {SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES: "true"}
+        with:
+          path: app
+          format: cyclonedx-json
+          output-file: dist/airtight-sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
       - name: scripts and checksums
         run: |
           cp killswitch/linux/airtight.sh dist/airtight-killswitch-linux.sh
@@ -91,14 +119,22 @@ jobs:
           cp killswitch/windows/airtight.ps1 dist/airtight-killswitch-windows.ps1
           cp check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py dist/
           cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with: {subject-path: "dist/*"}
       - name: release notes from CHANGELOG.md
         run: |
           V="${TAG#v}"; V="${V%%-*}"
           awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md
-          printf '\n---\nVerify a download: `gh attestation verify <file> -R %s`, or compare it with `SHA256SUMS`.\n' "$GITHUB_REPOSITORY" >> notes.md
+          printf '\n---\nVerify a download: `gh attestation verify <file> -R %s`, or compare it with `SHA256SUMS`. The dependencies the app is built from are listed in `airtight-sbom.cdx.json` (CycloneDX).\n' "$GITHUB_REPOSITORY" >> notes.md
+      - name: latest.json for in-app updates (only when the files are signed)
+        run: |
+          if ls dist/*.sig >/dev/null 2>&1; then
+            python3 tools/updater_manifest.py dist "$TAG" "$GITHUB_REPOSITORY" notes.md > latest.json
+            mv latest.json dist/ && cat dist/latest.json
+          else
+            echo "no signed updater files: the release has no latest.json, so the app offers no in-app update"
+          fi
       - name: publish
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
@@ -116,7 +152,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: install.sh
         if: runner.os != 'Windows'
         run: |

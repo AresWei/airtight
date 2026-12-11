@@ -83,6 +83,9 @@
   .finding .fix b { font-weight: 600; }
   .finding .detail { color: var(--muted); }
   .clean { background: var(--plate); border-radius: 14px; padding: 14px 16px; margin-top: 14px; font-size: 15px; }
+  .fixbar { margin: 18px 4px 0; display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+  .fixbar a { font-size: 14px; }
+  #fixnote { margin: 10px 4px 0; }
   .next { font-size: 14px; color: var(--muted); margin: 16px 4px 0; }
   .fine { font-size: 13px; color: var(--muted); margin: 24px 4px 0; }
   .fine a { color: inherit; }
@@ -130,6 +133,8 @@
     </div>
     <ol class="findings" id="findings"></ol>
     <p class="clean" id="clean" hidden></p>
+    <p class="fixbar" id="fixbar" hidden><button type="button" class="primary" id="fixbtn"></button> <a id="dl" download hidden></a></p>
+    <p class="hint" id="fixnote" hidden></p>
     <p class="next" id="next"></p>
   </section>
 
@@ -159,6 +164,10 @@
       empty: "Paste a config first.", parseError: (e) => `This isn't valid YAML: ${e}`,
       level: { high: "High risk", medium: "Medium", low: "Low", info: "Note" },
       fix: "Fix:",
+      fixAll: "Fix what can be fixed",
+      fixed: (n, m) => `Fixed ${n} ${n === 1 ? "risk" : "risks"}${m ? `; ${m} left for you (marked below)` : ""}. The box now holds the fixed config, checked again below. Comments from the original are not kept; if a controller secret was added, it is in the config.`,
+      nothingToFix: "Nothing here can be fixed automatically; each fix below needs your choice.",
+      download: "Download the fixed config",
       kind: { mihomo: "mihomo / Clash config", shadowrocket: "Shadowrocket config" },
       verdict: { A: "Sealed", B: "Mostly sealed", C: "Leaks in places", D: "Leaky", F: "Wide open" },
       summary: (k, n, s) => `${k} · ${n} · score ${s}/100`,
@@ -176,6 +185,10 @@
       empty: "请先粘贴配置。", parseError: (e) => `不是有效的 YAML：${e}`,
       level: { high: "高风险", medium: "中风险", low: "低风险", info: "提示" },
       fix: "修复：",
+      fixAll: "一键修复能修的",
+      fixed: (n, m) => `已修好 ${n} 项${m ? `，还有 ${m} 项需要你处理（见下方）` : ""}。输入框里现在是修复后的配置，下方是重新体检的结果。原配置里的注释不会保留；如果新加了控制接口密钥，它就写在配置里。`,
+      nothingToFix: "这里没有能自动修复的项，下面每一项都需要你自己决定。",
+      download: "下载修复后的配置",
       kind: { mihomo: "mihomo / Clash 配置", shadowrocket: "Shadowrocket 配置" },
       verdict: { A: "密不透风", B: "基本密封", C: "局部泄漏", D: "多处泄漏", F: "几乎不设防" },
       summary: (k, n, s) => `${k} · ${n} · ${s}/100 分`,
@@ -213,7 +226,34 @@
   });
   $("#form").addEventListener("submit", (e) => { e.preventDefault(); run(); });
 
+  function parse(text) {
+    const isConf = /^\s*\[(General|Rule|Proxy Group)\]\s*$/im.test(text);
+    return { isConf, input: isConf ? text : JSON.stringify(jsyaml.load(text) || {}) };
+  }
+
+  $("#fixbtn").addEventListener("click", () => {
+    const { isConf, input } = parse($("#text").value);
+    py.globals.set("_input", input);
+    py.globals.set("_home", $("#home").value || null);
+    py.globals.set("_conf", isConf);
+    const fx = JSON.parse(py.runPython(`
+import json, airtight_audit as A
+json.dumps(A.fix(_input if _conf else json.loads(_input), _home, "shadowrocket" if _conf else "mihomo"), ensure_ascii=False)`));
+    const manual = fx.manual.filter((id) => !/on-demand/.test(id)).length;
+    if (!fx.fixed.length) { $("#fixnote").textContent = L.nothingToFix; $("#fixnote").hidden = false; return; }
+    const out = isConf ? fx.config : jsyaml.dump(fx.config, { lineWidth: -1, noRefs: true });
+    $("#text").value = out;
+    const dl = $("#dl");
+    if (dl.href) URL.revokeObjectURL(dl.href);
+    dl.href = URL.createObjectURL(new Blob([out], { type: "text/plain" }));
+    dl.download = isConf ? "airtight-fixed.conf" : "airtight-fixed.yaml";
+    dl.textContent = L.download; dl.hidden = !!APP;
+    run();
+    $("#fixnote").textContent = L.fixed(fx.fixed.length, manual); $("#fixnote").hidden = false;
+  });
+
   function run() {
+    $("#fixnote").hidden = true;
     const text = $("#text").value;
     if (!text.trim()) { status(L.empty, "bad"); return; }
     let input = text, isConf = /^\s*\[(General|Rule|Proxy Group)\]\s*$/im.test(text);
@@ -247,6 +287,7 @@ json.dumps(A.audit(_input if _conf else json.loads(_input), _home), ensure_ascii
         <p class="fix"><b>${L.fix}</b> ${esc(f.fix)}</p>
       </li>`).join("");
     const risky = r.findings.some((f) => f.level !== "info");
+    $("#fixbar").hidden = !risky; $("#fixbtn").textContent = L.fixAll;
     $("#clean").hidden = risky; $("#clean").textContent = L.clean;
     $("#next").innerHTML = risky ? L.next("../generate/" + suffix, "../check/" + suffix) : "";
     $("#result").hidden = false;

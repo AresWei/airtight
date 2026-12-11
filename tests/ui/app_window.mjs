@@ -1,0 +1,133 @@
+// The real desktop app, in its own window (Linux: WebKitGTK; Windows: WebView2), driven over WebDriver by
+// tauri-driver.
+// Unlike tests/ui/protect.mjs, nothing is stood in: the page runs under the app's real Content Security
+// Policy and talks to the app's real commands. It never presses a button that would ask for a password or
+// change the system; the one switch it flips is the user's own start-at-login entry, turned off again after.
+//
+//   tauri-driver &   (Windows: msedgedriver --port=4444)   then   node tests/ui/app_window.mjs path/to/airtight [shots]
+// No packages needed: WebDriver is plain HTTP.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+const app = path.resolve(process.argv[2] || "app/src-tauri/target/debug/airtight");
+const shots = path.resolve(process.argv[3] || "ui-shots");
+fs.mkdirSync(shots, { recursive: true });
+const WD = "http://127.0.0.1:4444";
+const win = process.platform === "win32";  // Windows takes no any-tun key (the firewall has no per-interface TUN pin)
+
+let failed = 0, passed = 0;
+const check = (desc, ok, extra = "") => {
+  if (ok) { passed++; console.log(`  PASS  ${desc}`); }
+  else { failed++; console.log(`  FAIL  ${desc}${extra ? ` (${extra})` : ""}`); }
+};
+const wd = async (method, url, body) => {
+  const r = await fetch(WD + url, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`${method} ${url}: ${r.status} ${JSON.stringify(j.value || j).slice(0, 300)}`);
+  return j.value;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// tauri-driver may take a moment to listen
+for (let i = 0; ; i++) {
+  try { await fetch(WD + "/status"); break; } catch { if (i > 50) throw new Error("tauri-driver is not listening"); await sleep(200); }
+}
+// Linux: tauri-driver in front of WebKit's driver. Windows: Microsoft's Edge WebDriver straight, which drives
+// the app's WebView2 (the same capabilities tauri-driver would send, and the driver's own log to read)
+const caps = win
+  ? { browserName: "webview2", "ms:edgeOptions": { binary: app, args: [], webviewOptions: {} } }
+  : { "tauri:options": { application: app } };
+const session = await wd("POST", "/session", { capabilities: { alwaysMatch: caps } });
+const id = session.sessionId;
+const run = (script, args = []) => wd("POST", `/session/${id}/execute/sync`, { script, args });
+const waitFor = async (script, what, ms = 15000) => {
+  const end = Date.now() + ms;
+  for (;;) {
+    let v; try { v = await run(script); } catch { v = false; }
+    if (v) return v;
+    if (Date.now() > end) {
+      let at = "?"; try { at = await run("return location.href"); } catch {}
+      throw new Error(`timed out waiting for ${what} (the window shows ${at})`);
+    }
+    await sleep(250);
+  }
+};
+const shot = async (name) => fs.writeFileSync(path.join(shots, name), Buffer.from(await wd("GET", `/session/${id}/screenshot`), "base64"));
+
+try {
+  await waitFor("return document.readyState === 'complete' && !!document.body", "the start page");
+  const start = await run("return { url: location.href, title: document.title }");
+  console.log(`  start page: ${start.url}`);
+  check("the app window opens its start page", /\/index\.html$|\/$/.test(new URL(start.url).pathname), start.url);
+  await shot("app-window-start.png");
+
+  for (const lang of ["en", "zh"]) {
+    // collect script errors and CSP refusals from the moment the page starts
+    await run(`location.href = new URL("/protect/index.html?lang=${lang}", location.href).href`);
+    await waitFor("return location.pathname.endsWith('/protect/index.html') && document.readyState === 'complete'", "the Protect page");
+    await run(`window.__errs = []; addEventListener("error", (e) => __errs.push(String(e.message || e)));
+               document.addEventListener("securitypolicyviolation", (e) => __errs.push("CSP " + e.violatedDirective + " " + e.blockedURI));`);
+    // the page asks ks_status as it starts; once it has answered, the card is shown or hidden for good
+    const st = await waitFor(`const t = document.querySelector("#ks-state").textContent.trim();
+      return t ? { state: t, title: document.title, lang: document.documentElement.lang,
+        card: !document.querySelector("#pol-card").hidden, anytun: !document.querySelector("#pol-anytun-row").hidden,
+        cardTitle: document.querySelector("#pol-title").textContent, lan: document.querySelector("#pol-lan").checked,
+        vpn: document.querySelector("#pol-vpn").value, here: document.querySelector("#net-here").textContent,
+        selftest: document.querySelector("#ks-selftest").textContent, selftestShown: !document.querySelector("#ks-selftest").hidden } : null`,
+      "the kill switch state from the app");
+    console.log(`  [${lang}] ${JSON.stringify(st)}`);
+    check(`[${lang}] the page script runs under the app's real CSP (it filled in the kill switch state)`, !!st.state);
+    check(`[${lang}] the page is in ${lang === "zh" ? "Chinese" : "English"}`, st.lang === (lang === "zh" ? "zh-CN" : "en"));
+    check(`[${lang}] the real ks_status says the kill switch is off on this runner`, st.state === (lang === "zh" ? "未开启" : "Off"), st.state);
+    check(`[${lang}] the leak test button is named and, with the switch off, hidden`, st.selftest === (lang === "zh" ? "实测泄漏" : "Leak test") && !st.selftestShown, st.selftest);
+    check(`[${lang}] the Networks and other VPNs card is shown (the app gave this system's policy keys)`, st.card);
+    check(`[${lang}]   … with its title`, st.cardTitle === (lang === "zh" ? "网络与其他 VPN" : "Networks and other VPNs"), st.cardTitle);
+    if (win) check(`[${lang}]   … the any-TUN switch, which Windows does not take, is hidden`, !st.anytun);
+    else check(`[${lang}]   … the any-TUN switch, a Linux key, is there`, st.anytun);
+    check(`[${lang}]   … nothing set yet: trusted networks off, no VPN hosts`, !st.lan && st.vpn === "");
+    const spill = await run(`const card = document.querySelector("#pol-card"), r = card.getBoundingClientRect(), out = [];
+      if (document.documentElement.scrollWidth > document.documentElement.clientWidth + 1) out.push("the page scrolls sideways");
+      for (const el of card.querySelectorAll("*")) { const b = el.getBoundingClientRect();
+        if (b.width && (b.right > r.right + 1 || b.left < r.left - 1)) out.push(el.tagName + "#" + el.id); }
+      return out`);
+    check(`[${lang}] nothing spills out of the card in the app's window`, spill.length === 0, spill.join(", "));
+    await run(`document.querySelector("#pol-card").scrollIntoView()`);
+    await sleep(300);
+    await shot(`app-window-protect-${lang}.png`);
+    if (lang === "en") {
+      // start at login: the box reads the login entry; flipping it writes and removes the real one
+      const entry = () => {
+        if (win) {
+          try { return execFileSync("reg", ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Airtight"], { encoding: "utf8" }); }
+          catch { return ""; }
+        }
+        const d = path.join(os.homedir(), ".config", "autostart");
+        const f = fs.existsSync(d) ? fs.readdirSync(d).filter((n) => /airtight.*\.desktop$/i.test(n)) : [];
+        return f.map((n) => fs.readFileSync(path.join(d, n), "utf8")).join("\n");
+      };
+      const box = () => run(`const b = document.querySelector("#bg-on"); return { shown: !document.querySelector("#bg-row").hidden, on: b.checked, busy: b.disabled }`);
+      let b = await waitFor(`return !document.querySelector("#bg-row").hidden`, "the start-at-login box") && await box();
+      check("[en] the start-at-login box is shown and unticked (no login entry on this runner)", b.shown && !b.on && !entry());
+      await run(`document.querySelector("#bg-on").click()`);
+      await waitFor(`const b = document.querySelector("#bg-on"); return !b.disabled && b.checked`, "start at login to turn on");
+      const e = entry();
+      check("[en] ticking it makes a real login entry that starts the app in the background", e.includes("--background"), e.trim().split("\n").slice(-3).join(" | "));
+      await run(`document.querySelector("#bg-on").click()`);
+      await waitFor(`const b = document.querySelector("#bg-on"); return !b.disabled && !b.checked`, "start at login to turn off");
+      check("[en] unticking it removes the login entry again", !entry());
+    }
+    // the 10-second refresh asks ks_status again: wait for one round, and see that nothing broke
+    await sleep(11000);
+    const errs = await run("return window.__errs");
+    check(`[${lang}] no script errors or CSP refusals, also after a refresh round`, errs.length === 0, errs.join(" | "));
+  }
+} catch (e) {
+  check("every step ran", false, String(e).split("\n")[0]);
+  try { await shot("app-window-failure.png"); } catch {}
+} finally {
+  await wd("DELETE", `/session/${id}`).catch(() => {});
+}
+console.log(`${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

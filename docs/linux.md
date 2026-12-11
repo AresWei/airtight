@@ -34,6 +34,10 @@ sudo python3 check/airtight_check.py --kill-cmd "pkill -9 -f mihomo"
 <p align="center"><img src="images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
 
+**Test it on your own machine.** With the switch on, `sudo ./killswitch/linux/airtight.sh selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `--to IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
+
+**The guard tests by itself.** With the guard installed (`guard-install`), after the network changes (another Wi-Fi, a new address or default route), after the machine wakes, and after it puts the rules back, it waits one check (5 s) and runs the same `selftest` quietly. The result goes to `selftest.json` next to `guard.json` (`{"time","why","blocked","out"}`), `status` prints it, and the app shows it; anything that got out is logged as a warning. It runs only while the switch is on and not paused, changes nothing, and `down` clears it.
+
 ## What the kill switch lets out
 
 <p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
@@ -93,6 +97,41 @@ Messages are in English. For Chinese, use a `zh_*` locale or run `sudo AIRTIGHT_
 | Turn it off for now | `sudo ./airtight.sh down` |
 | Status and drop counters | `sudo ./airtight.sh status` |
 | See blocked connections | `journalctl -k \| grep airtight-` |
+
+## Only your core's TUN, other VPNs, trusted networks
+
+**Only the core's own TUN is let out.** When your config turns TUN on, `up` reads it and lets out only that one TUN (by its name), so another VPN or a stray TUN card can't carry traffic around your proxy. If the config has no `tun:` section, any TUN name is accepted, as before, and `up` says so. `--tun NAME` adds a card, `--any-tun` goes back to the old behaviour.
+
+**Another VPN alongside.** `--allow-vpn HOST` (repeat for more) lets that VPN reach its server; add `--tun NAME` for its own card. Everything else stays blocked, and a landing node stays blocked even if you name it.
+
+**The LAN only at home.** With `--trusted-lan` the LAN (printers, NAS, the router's page) is open only on networks you marked; a network is told by its router's MAC address. Elsewhere, in a café or a hotel, the LAN is closed too. Guard switches between the two when you change networks, using only the two rule sets saved at Up.
+
+```bash
+sudo ./airtight.sh up --config auto --trusted-lan
+sudo ./airtight.sh trust home          # mark this network; untrust removes it, networks lists them
+```
+
+**Settings every Up uses: the policy file.** `policy set KEY VALUE` keeps a setting in `/etc/airtight/policy` (root-owned, readable by everyone), and every `up`, `refresh` and boot adds it to the options you typed. Keys: `trusted-lan on|off`, `any-tun on|off`, `allow-vpn "HOST HOST"`, `tun "NAME NAME"`; `off` or an empty value removes a key, `policy` shows them, `policy reset` removes the file. A policy file that isn't root's, or that others can write, is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `up` or `refresh`; add `--apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
+
+```bash
+sudo ./airtight.sh policy set trusted-lan on
+sudo ./airtight.sh policy set allow-vpn "vpn.example.com"
+sudo ./airtight.sh refresh             # apply now when the kill switch is on
+```
+
+## Guard and helper (optional)
+
+**Guard: the rules are put back if something changes them.** systemd service `airtight-guard` checks the kill switch every 5 seconds and re-applies the last rules you turned on when they are missing or were changed, by another program, a firewall tool or a typo. It uses only what was saved at Up or Refresh: no DNS lookup, no new address, so it can only restore or tighten, never widen. It never turns the kill switch on by itself: after Down it does nothing. A Pause ends on time even if the pause itself was killed. Its last result is in `/etc/airtight/guard.json`, which the desktop app shows.
+
+```bash
+sudo ./airtight.sh guard-install      # remove with sudo ./airtight.sh guard-uninstall
+```
+
+**Helper: on, off and pause without a password prompt.** Off by default. a sudoers file, `/etc/sudoers.d/airtight` (checked with `visudo`), lets that one user run `sudo -n /usr/local/sbin/airtight` with exactly `up --config auto`, `up --config auto --no-core-direct`, `down`, `pause 120`, `refresh`, `status`, `guard`, `trust` or `untrust` (this network, with no label or address), nothing else. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+
+```bash
+sudo ./airtight.sh helper-install --user "$USER"      # remove with sudo ./airtight.sh helper-uninstall
+```
 
 ## Getting your connection back
 

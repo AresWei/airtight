@@ -1,0 +1,52 @@
+# OpenSSF Scorecard: grades this repository's supply-chain practices every week and on each push to main,
+# shows the findings under Security > Code scanning and publishes the score (the badge at api.scorecard.dev).
+# Follows the official example of ossf/scorecard-action v2.6.0. publish_results only works while the job
+# keeps to it: no run steps, no env, and only these actions.
+name: scorecard
+
+on:
+  # for the Branch-Protection check; only the default branch is supported
+  branch_protection_rule:
+  # keeps the Maintained check up to date
+  schedule:
+    - cron: "15 14 * * 0"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+# Blocks all cache access (a key GitHub Actions added in September 2026; actionlint 1.7.12 and older don't know it)
+cache-mode: none
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    # Scorecard only supports the default branch
+    if: ${{ github.event.repository.default_branch == github.ref_name }}
+    permissions:
+      security-events: write  # upload SARIF to code scanning
+      id-token: write         # sign the results published to api.scorecard.dev
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ always() }}
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+        if: ${{ always() }}
+        with:
+          sarif_file: results.sarif

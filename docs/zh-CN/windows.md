@@ -39,6 +39,10 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 <p align="center"><img src="../images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
 <p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
 
+**在自己电脑上实测。** 开启 kill switch 后运行 `.\killswitch\windows\airtight.ps1 Selftest`，它会绕开 TUN、直接从网卡往外连，数一数漏出去几次，不改任何东西。结果为 0 说明保护有效；有连出去的会逐条列出。默认试 1.1.1.1 和 1.0.0.1 的 80 端口，可用 `-To IP:端口` 指定；故意放行的地址（节点、局域网、引导 DNS）会跳过。kill switch 关着时它拒绝运行，因为连通了就会暴露真实地址。
+
+**守护会自己实测。** 装了守护（`InstallGuard`）以后，每当网络变了、电脑唤醒、或守护刚把规则恢复，它会跑同样的探测，结果写在 `guard.json` 旁边的 `selftest.json`；`Status` 会显示，应用里也能看到。守护以 SYSTEM 运行，而规则默认放行 SYSTEM（好让服务模式的客户端照常工作），所以它改用 LOCAL SERVICE 账户去连，所有拦截规则对这个账户都生效：在 `\Airtight\` 下建一个脚本固定的一次性任务，拿到结果就删掉，结果只写进 SYSTEM、管理员和 LOCAL SERVICE 才能改的文件夹。
+
 ## kill switch 放行什么、拦什么
 
 <p align="center"><img src="../images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
@@ -93,6 +97,38 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 | 酒店 / 机场 Wi-Fi 需要网页认证 | `.\airtight.ps1 Pause -Seconds 120`（到时或按 Ctrl-C 自动恢复） |
 | 暂时完全关闭 | `.\airtight.ps1 Down` |
 | 查看状态 | `.\airtight.ps1 Status` |
+
+## 其他 VPN 与可信网络
+
+**和其他 VPN 共存。** TUN、TAP、WireGuard 网卡本来就不拦截，但其他 VPN 连自己服务器的流量走的是物理网卡，所以会被拦。`-AllowVpn 主机`（可多个）让它连上那台服务器；其余流量仍被拦截，落地节点即使写进去也照样拦截。
+
+**只在家里放行局域网。** 加 `-TrustedLan` 后，局域网（打印机、NAS、路由器管理页）只在你标记过的网络上放行；网络按路由器的 MAC 地址识别。其他网络上局域网也会被封锁。换网络时，守护只在 Up 时保存的两套规则之间切换。
+
+```powershell
+.\airtight.ps1 Up -Config auto -TrustedLan
+.\airtight.ps1 Trust -Label 家里       # 标记当前网络；Untrust 取消，Networks 列出
+```
+
+**每次 Up 都会用的设置：策略文件。** `Policy -Key 键 -Value 值` 把设置存进 `%ProgramData%\Airtight\policy`（只有 SYSTEM 和管理员能改，所有人可读），之后每次 `Up` 和 `Refresh` 都会把它加到你输入的参数上。键：`trusted-lan on|off` 和 `allow-vpn "主机 主机"`；值为 `off` 或空表示删除该键，`Policy` 查看，`Policy -Reset` 删除整个文件。其他人能改的策略文件会被忽略。桌面应用的开关和助手用的是同一个文件。修改从下次 `Up` 或 `Refresh` 起生效；加上 `-Apply`，保护开着时会立即重建规则（桌面应用就是这样做的，所以改一次设置只输一次密码）。
+
+```powershell
+.\airtight.ps1 Policy -Key trusted-lan -Value on
+.\airtight.ps1 Refresh                 # kill switch 开着时立即生效
+```
+
+## 守护与助手（可选）
+
+**守护：规则被改动时自动恢复。** SYSTEM 计划任务 `\Airtight\Guard` 每 5 秒检查一次 kill switch：规则缺失或被其他程序、防火墙工具改动时，重新应用你上次开启时的规则。它只用 Up 或 Refresh 时保存的内容，不做 DNS 查询、不加新地址，所以只会恢复或收紧，不会放宽。它不会自行开启 kill switch：执行 Down 之后它什么都不做。Pause 即使进程被结束，也会按时恢复。最近一次结果写在 `%ProgramData%\Airtight\guard.json`，桌面应用会显示。
+
+```powershell
+.\airtight.ps1 InstallGuard      # 卸载：.\airtight.ps1 UninstallGuard
+```
+
+**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一组 SYSTEM 计划任务 `\Airtight\Up`、`UpNoCoreDirect`、`Down`、`Pause`、`Refresh`、`Status`、`Trust`、`Untrust`（仅当前网络），只有这一个用户可以启动（不能修改）；每个任务运行 `%ProgramFiles%\Airtight` 里副本的固定命令，不接受参数，输出写到 `helper-<名称>.txt`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
+
+```powershell
+.\airtight.ps1 InstallHelper -User $env:USERNAME      # 卸载：.\airtight.ps1 UninstallHelper
+```
 
 ## 断网后如何恢复
 

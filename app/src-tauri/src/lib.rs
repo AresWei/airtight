@@ -13,7 +13,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod alert;
+mod bg;
 mod killswitch;
+mod update;
 
 use serde::Serialize;
 use tauri::Manager;
@@ -156,11 +159,31 @@ struct KsStatus {
     since: Option<String>,
     os: &'static str,
     recover: String,
+    /// the guard's last result, when the guard is installed: {"time","ok","action","detail"}
+    guard: Option<serde_json::Value>,
+    /// the guard's last automatic leak test: {"time","why","blocked","out"}
+    selftest: Option<serde_json::Value>,
+    /// on, off and pause run through the helper, without a password prompt
+    helper: bool,
+    /// the policy file: the options every "on" adds (trusted-lan, any-tun, allow-vpn, tun)
+    policy: std::collections::BTreeMap<String, String>,
+    /// the networks where the LAN stays open with trusted-lan
+    networks: Vec<killswitch::Network>,
+    /// "lan" or "nolan": which rule set is up now (Linux and macOS)
+    profile: Option<String>,
+    /// the policy keys this system takes
+    policy_keys: &'static [&'static str],
 }
 
 /// On or off, from the marker the scripts keep: no administrator rights needed
 #[tauri::command]
-fn ks_status() -> KsStatus {
+fn ks_status(app: tauri::AppHandle, lang: Option<String>) -> KsStatus {
+    if alert::set_lang(lang.as_deref()) {
+        // kept for a start at login, when no page has said yet
+        if let (Ok(dir), Some(l)) = (app.path().app_data_dir(), lang.as_deref()) {
+            let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(dir.join("lang"), l));
+        }
+    }
     let os = killswitch::this_os();
     let since = fs::read_to_string(killswitch::marker(os)).ok().map(|s| s.trim().to_string());
     let recover = match os {
@@ -173,7 +196,23 @@ fn ks_status() -> KsStatus {
         since,
         os: match os { killswitch::Os::Windows => "windows", killswitch::Os::MacOs => "macos", killswitch::Os::Linux => "linux" },
         recover: recover.into(),
+        guard: fs::read_to_string(killswitch::guard_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
+        selftest: fs::read_to_string(killswitch::selftest_file(os)).ok().and_then(|t| serde_json::from_str(&t).ok()),
+        helper: killswitch::helper_ready(os),
+        policy: killswitch::read_policy(os),
+        networks: killswitch::networks(os),
+        profile: killswitch::profile(os),
+        policy_keys: killswitch::policy_keys(os),
     }
+}
+
+/// Change one key of the policy file (administrator rights; refreshes the rules when protection is on)
+#[tauri::command]
+async fn ks_policy(app: tauri::AppHandle, key: String, value: String, lang: String) -> Result<killswitch::Outcome, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || killswitch::set_policy(&dir, &key, &value, &lang))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Turn the kill switch on or off, pause it, or diagnose: asks the system for administrator rights
@@ -214,22 +253,97 @@ fn start_local(dir: PathBuf) -> Result<Local, String> {
     Ok(Local { dir, token, port })
 }
 
+/// WebView2 skips WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the app passes its own arguments, and wry always
+/// does, so WebDriver's debugging port never opens. Debug builds only: the arguments wry would have used, plus
+/// that variable's. A release build never reads it.
+#[cfg(any(test, all(windows, debug_assertions)))]
+fn webview2_test_args(env: Option<String>) -> Option<String> {
+    let extra = env?.trim().to_string();
+    (!extra.is_empty()).then(|| format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            // the window is made here, not from the config alone, so a debug build on Windows can be driven by
+            // Edge WebDriver (tests/ui/app_window.mjs); a release build makes exactly the configured window
+            let cfg = app.config().app.windows.first().cloned().ok_or("no window in tauri.conf.json")?;
+            #[allow(unused_mut)]
+            let mut window = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+            #[cfg(all(windows, debug_assertions))]
+            if let Some(args) = webview2_test_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
+                window = window.additional_browser_args(&args);
+            }
+            // started at login (the tray choice): no window until the tray icon is clicked
+            let window = window.visible(!bg::started_in_background());
+            window.build()?;
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
+            // a system notification when the guard's automatic leak test finds a way out
+            app.handle().plugin(tauri_plugin_notification::init())?;
+            alert::watch(app.handle().clone());
+            // the language the page last said, for the tray and the notification before any page has loaded
+            if let Ok(l) = fs::read_to_string(app.path().app_data_dir()?.join("lang")) {
+                alert::set_lang(Some(l.trim()));
+            }
+            if bg::started_in_background() || bg::is_on(app.handle()) {
+                // no tray on this desktop is no reason not to start: the window and the notifications still work
+                if bg::tray(app.handle()).is_err() {
+                    bg::show_main(app.handle());
+                }
+            }
+            // in-app updates only in a build that was given the updater's public key
+            if update::pubkey(app.handle()).is_some() {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![publish, share_lan, open_link, ks_status, ks_run])
-        .run(tauri::generate_context!())
-        .expect("error while running Airtight");
+        .invoke_handler(tauri::generate_handler![
+            publish,
+            share_lan,
+            open_link,
+            ks_status,
+            ks_run,
+            ks_policy,
+            update::check_update,
+            update::install_update,
+            bg::bg_status,
+            bg::bg_set
+        ])
+        // with the tray choice on, closing the window hides it; the app keeps watching for leaks
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if bg::is_on(w.app_handle()) {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Airtight")
+        .run(|_app, _e| {
+            // macOS: a click on the Dock icon brings the hidden window back
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _e {
+                bg::show_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webview2_test_args_keep_wry_defaults() {
+        assert_eq!(webview2_test_args(None), None);
+        assert_eq!(webview2_test_args(Some("  ".into())), None);
+        assert_eq!(
+            webview2_test_args(Some("--remote-debugging-port=0".into())).as_deref(),
+            Some("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=0")
+        );
+    }
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
