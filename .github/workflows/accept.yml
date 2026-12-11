@@ -1,0 +1,86 @@
+name: accept
+
+# The real-machine checklist ("airtight 2.0 真机验收清单"), as far as a hosted runner can go: the installers that one
+# run of the app workflow built are installed and used on macOS and Windows: the run named when started by hand, or
+# else this branch's newest successful one. Its scripts must be this commit's (step M1/W1 checks the copy inside).
+# What only a real machine can show is listed at the end of each job as REAL.
+on:
+  push:
+    paths: ["tests/accept_macos.sh", "tests/accept_windows.ps1", ".github/workflows/accept.yml"]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "The app workflow run whose installers are tested (empty: this branch's newest successful one)"
+        default: ""
+
+permissions:
+  contents: read
+  actions: read   # to download the installers of that run
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: the installer from that run
+        env: {GH_TOKEN: "${{ github.token }}", RUN_ID: "${{ inputs.run_id }}", BRANCH: "${{ github.ref_name }}"}
+        run: |
+          [ -n "$RUN_ID" ] || RUN_ID=$(gh run list -R "$GITHUB_REPOSITORY" -w app.yml -b "$BRANCH" -s success -L 1 --json databaseId -q '.[0].databaseId')
+          echo "installers from app run $RUN_ID"
+          gh run download "$RUN_ID" -R "$GITHUB_REPOSITORY" -n airtight-macos -D inst && ls -l inst
+      - name: mihomo
+        run: |
+          base=https://github.com/MetaCubeX/mihomo/releases/latest/download
+          V=$(curl -fsSL --retry 5 --retry-all-errors "$base/version.txt")
+          A=$(uname -m | sed 's/x86_64/amd64/')
+          curl -fsSL --retry 5 --retry-all-errors -o m.gz "$base/mihomo-darwin-$A-$V.gz"
+          gunzip m.gz && chmod +x m
+      - name: the checklist, M1 to M11
+        run: MIHOMO=./m DMG="$(ls inst/*.dmg | head -1)" bash tests/accept_macos.sh
+      - name: the host is as it was
+        if: always()
+        run: |
+          if [ -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)" ]; then sudo pfctl -a com.apple/250.Airtight -F all; exit 1; fi
+          if [ -e /Library/LaunchDaemons/dev.airtight.guard.plist ]; then sudo launchctl bootout system/dev.airtight.guard 2>/dev/null; sudo rm -f /Library/LaunchDaemons/dev.airtight.guard.plist; exit 1; fi
+          if [ -e /etc/sudoers.d/airtight ]; then sudo rm -f /etc/sudoers.d/airtight; exit 1; fi
+          if [ -e ~/Library/LaunchAgents/Airtight.plist ]; then rm -f ~/Library/LaunchAgents/Airtight.plist; exit 1; fi
+          if ifconfig lo0 | grep -qF 'inet 127.0.0.77 '; then sudo ifconfig lo0 -alias 127.0.0.77; exit 1; fi
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: the installer from that run
+        shell: pwsh
+        env: {GH_TOKEN: "${{ github.token }}", RUN_ID: "${{ inputs.run_id }}", BRANCH: "${{ github.ref_name }}"}
+        run: |
+          $id = $env:RUN_ID
+          if (-not $id) { $id = gh run list -R $env:GITHUB_REPOSITORY -w app.yml -b $env:BRANCH -s success -L 1 --json databaseId -q '.[0].databaseId' }
+          "installers from app run $id"
+          gh run download $id -R $env:GITHUB_REPOSITORY -n airtight-windows -D inst; if ($LASTEXITCODE) { throw 'download failed' }
+          Get-ChildItem -Recurse inst | Select-Object FullName, Length
+      - name: mihomo
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/MetaCubeX/mihomo/releases/latest/download'
+          $v = (Invoke-RestMethod "$base/version.txt").Trim()
+          Invoke-WebRequest "$base/mihomo-windows-amd64-$v.zip" -OutFile m.zip
+          Expand-Archive m.zip -DestinationPath m
+          Get-ChildItem m -Filter *.exe | Select-Object -First 1 | Copy-Item -Destination mihomo.exe
+      - name: the checklist, W1 to W11
+        shell: pwsh
+        run: |
+          $env:MIHOMO = "$PWD\mihomo.exe"
+          $env:SETUP = (Get-ChildItem -Recurse inst -Filter *setup*.exe | Select-Object -First 1).FullName
+          ./tests/accept_windows.ps1
+      - name: the host is as it was
+        if: always()
+        shell: pwsh
+        run: |
+          if (Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue) { Remove-NetFirewallRule -Group Airtight; throw 'rules left behind' }
+          if (Get-ScheduledTask -TaskPath '\Airtight\' -ErrorAction SilentlyContinue) { Get-ScheduledTask -TaskPath '\Airtight\' | Unregister-ScheduledTask -Confirm:$false; throw 'Airtight tasks left behind' }
+          if (Get-Process mihomo -ErrorAction SilentlyContinue) { Stop-Process -Name mihomo -Force; throw 'core left running' }
+          $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
