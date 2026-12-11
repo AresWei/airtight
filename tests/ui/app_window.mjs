@@ -72,12 +72,14 @@ try {
       return t ? { state: t, title: document.title, lang: document.documentElement.lang,
         card: !document.querySelector("#pol-card").hidden, anytun: !document.querySelector("#pol-anytun-row").hidden,
         cardTitle: document.querySelector("#pol-title").textContent, lan: document.querySelector("#pol-lan").checked,
-        vpn: document.querySelector("#pol-vpn").value, here: document.querySelector("#net-here").textContent } : null`,
+        vpn: document.querySelector("#pol-vpn").value, here: document.querySelector("#net-here").textContent,
+        selftest: document.querySelector("#ks-selftest").textContent, selftestShown: !document.querySelector("#ks-selftest").hidden } : null`,
       "the kill switch state from the app");
     console.log(`  [${lang}] ${JSON.stringify(st)}`);
     check(`[${lang}] the page script runs under the app's real CSP (it filled in the kill switch state)`, !!st.state);
     check(`[${lang}] the page is in ${lang === "zh" ? "Chinese" : "English"}`, st.lang === (lang === "zh" ? "zh-CN" : "en"));
     check(`[${lang}] the real ks_status says the kill switch is off on this runner`, st.state === (lang === "zh" ? "未开启" : "Off"), st.state);
+    check(`[${lang}] the leak test button is named and, with the switch off, hidden`, st.selftest === (lang === "zh" ? "实测泄漏" : "Leak test") && !st.selftestShown, st.selftest);
     check(`[${lang}] the Networks and other VPNs card is shown (the app gave this system's policy keys)`, st.card);
     check(`[${lang}]   … with its title`, st.cardTitle === (lang === "zh" ? "网络与其他 VPN" : "Networks and other VPNs"), st.cardTitle);
     if (win) check(`[${lang}]   … the any-TUN switch, which Windows does not take, is hidden`, !st.anytun);

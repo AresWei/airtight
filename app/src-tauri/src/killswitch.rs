@@ -86,7 +86,8 @@ pub fn helper_copy(os: Os) -> std::path::PathBuf {
 /// What the helper may run: the same fixed commands the scripts allow, nothing else
 pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<String>> {
     match action {
-        Action::Doctor => None,
+        // read-only checks: always with the password prompt, never through the helper's fixed list
+        Action::Doctor | Action::Selftest => None,
         _ if os == Os::Windows => Some(vec![match (action, no_core_direct) {
             (Action::Up, false) => "Up",
             (Action::Up, true) => "UpNoCoreDirect",
@@ -95,7 +96,7 @@ pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<S
             (Action::Refresh, _) => "Refresh",
             (Action::Trust, _) => "Trust",
             (Action::Untrust, _) => "Untrust",
-            (Action::Doctor, _) => return None,
+            (Action::Doctor | Action::Selftest, _) => return None,
         }
         .into()]),
         _ => Some(args(os, action, no_core_direct)),
@@ -198,6 +199,8 @@ pub enum Action {
     Down,
     Pause,
     Doctor,
+    /// with the switch on, try to leave around the TUN and count what gets out (changes nothing)
+    Selftest,
     /// rebuild the rules with the saved options and the policy (after a policy change)
     Refresh,
     /// trust the network this computer is on now: the LAN opens here (with trusted-lan)
@@ -213,6 +216,7 @@ impl Action {
             "down" => Self::Down,
             "pause" => Self::Pause,
             "doctor" => Self::Doctor,
+            "selftest" => Self::Selftest,
             "refresh" => Self::Refresh,
             "trust" => Self::Trust,
             "untrust" => Self::Untrust,
@@ -231,6 +235,7 @@ pub fn args(os: Os, action: Action, no_core_direct: bool) -> Vec<String> {
         Action::Pause if w => vec!["Pause".into(), "-Seconds".into(), PAUSE_SECONDS.to_string()],
         Action::Pause => vec!["pause".into(), PAUSE_SECONDS.to_string()],
         Action::Doctor => vec![if w { "Doctor" } else { "doctor" }.into()],
+        Action::Selftest => vec![if w { "Selftest" } else { "selftest" }.into()],
         Action::Refresh => vec![if w { "Refresh" } else { "refresh" }.into()],
         Action::Trust => vec![if w { "Trust" } else { "trust" }.into()],
         Action::Untrust => vec![if w { "Untrust" } else { "untrust" }.into()],
@@ -614,6 +619,12 @@ mod tests {
             assert!(unix.contains(&format!("\"{h}\"")), "{h} is one of HELPER_CMDS");
         }
         assert_eq!(helper_args(Os::Linux, Action::Doctor, false), None);
+        for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            assert_eq!(helper_args(os, Action::Selftest, false), None, "the self-test is never one of the helper's commands");
+        }
+        assert_eq!(Action::parse("selftest"), Some(Action::Selftest));
+        assert_eq!(args(Os::Windows, Action::Selftest, true), ["Selftest"]);
+        assert_eq!(args(Os::MacOs, Action::Selftest, false), ["selftest"]);
         let win = String::from_utf8_lossy(WINDOWS);
         for a in [Action::Refresh, Action::Trust, Action::Untrust] {
             let h = helper_args(Os::Linux, a, false).unwrap().join(" ");

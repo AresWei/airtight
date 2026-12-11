@@ -4,7 +4,7 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
-- **Kill switch: `selftest`, a leak test you run on your own machine.** With the switch on, `selftest` (`Selftest` on Windows) tries to connect straight from the network card, around the TUN, and counts what gets out; it changes nothing, skips addresses the switch lets out on purpose, and refuses to run while the switch is off (a successful attempt would show your address). Exit code 0 means nothing got out, 1 means something did. The drills on all three systems run it both ways.
+- **Kill switch: `selftest`, a leak test you run on your own machine.** With the switch on, `selftest` (`Selftest` on Windows) tries to connect straight from the network card, around the TUN, and counts what gets out; it changes nothing, skips addresses the switch lets out on purpose, and refuses to run while the switch is off (a successful attempt would show your address). Exit code 0 means nothing got out, 1 means something did. The drills on all three systems run it both ways. In the app, the Protect page has a Leak test button for it while the switch is on, and says in one line how many attempts were blocked and how many got out.
 - **Kill switch: only your core's own TUN, other VPNs, trusted networks.** On Linux and macOS, `up` now lets out only the TUN your config turns on (by name on Linux, by its address on macOS), not every TUN-like card; `--any-tun` keeps the old behaviour. `--allow-vpn HOST` (`-AllowVpn` on Windows) lets another VPN reach its server and nothing else. `--trusted-lan` (`-TrustedLan`) opens the LAN only on networks marked with `trust`, told by the router's MAC address; guard switches between the two saved rule sets when the network changes, and never loads a set whose checksum is off. Drills on all three systems.
 - **Settings every Up uses, and switches for them in the app.** `policy set KEY VALUE` (`Policy -Key K -Value V` on Windows) keeps trusted-lan, allow-vpn (and on macOS and Linux any-tun, tun) in a root-owned policy file that every up, refresh and boot adds to; a file others can write is ignored. The Protect page has a Networks and other VPNs card for them, with Trust this network and Stop trusting this network, and rebuilds the rules at once when protection is on, in the same run, so a change asks for the password once (`policy … --apply`, `Policy … -Apply`). The helper may trust and forget the current network, never change the policy.
 - **Windows kill switch: no gap on Refresh.** Refresh used to remove the old firewall rules before creating the new ones, which left a short moment with no protection. It now creates the new rules first and removes the old ones after.
@@ -29,7 +29,7 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 中文说明：
 
-- **kill switch 新增 `selftest`，在自己电脑上实测是否泄漏**：开启后 `selftest`（Windows 上是 `Selftest`）绕开 TUN、直接从网卡往外连，数一数漏出去几次；不改任何东西，跳过故意放行的地址，kill switch 关着时拒绝运行（连通就会暴露真实地址）。退出码 0 表示没有漏出，1 表示有漏出。三个系统的演练都会开着、关着各跑一遍。
+- **kill switch 新增 `selftest`，在自己电脑上实测是否泄漏**：开启后 `selftest`（Windows 上是 `Selftest`）绕开 TUN、直接从网卡往外连，数一数漏出去几次；不改任何东西，跳过故意放行的地址，kill switch 关着时拒绝运行（连通就会暴露真实地址）。退出码 0 表示没有漏出，1 表示有漏出。三个系统的演练都会开着、关着各跑一遍。应用的保护页在 kill switch 开启时有「实测泄漏」按钮，用一句话告诉你拦住了几次、漏出去几次。
 - **Windows kill switch 刷新不再有空窗**：以前 Refresh 先删旧防火墙规则再建新规则，中间有一小段时间完全不设防；现在先建新规则，再删旧规则。
 - **Linux kill switch 刷新同样不再有空窗**：以前 Refresh 先删除 nftables 表再载入新表，分两步完成；现在在同一个事务里一次替换。
 - **Windows：停用的网卡不再导致开启失败**：以前有网卡停用或没有 IP 时，Up 会报“找不到指定的接口”；现在会跳过这类网卡并给出提示，启用后执行 Refresh 即可纳入。

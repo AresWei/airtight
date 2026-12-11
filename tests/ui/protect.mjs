@@ -37,7 +37,7 @@ const scenes = {
     on: true, since: "2026-12-10T08:00:00Z", recover: "sudo airtight down",
     policy: { "trusted-lan": "on", "allow-vpn": Array.from({ length: 30 }, (_, i) => `vpn${i}.corp-gateway.example.com`).join(" ") },
     networks: [{ mac: "aa:bb:cc:dd:ee:03", label: "A very long network label that someone typed for the office on floor seven" }],
-    profile: "nolan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"],
+    profile: "nolan", policy_keys: ["trusted-lan", "any-tun", "allow-vpn", "tun"], selftest_leaks: 1,
   },
   // An app older than the policy file (no keys): the card stays hidden
   no_policy: { on: false, recover: "" },
@@ -59,6 +59,12 @@ async function open(browser, scene, lang, width) {
         status.policy = { ...(status.policy || {}) };
         if (!args.value || args.value === "off") delete status.policy[args.key]; else status.policy[args.key] = args.value;
         return { ok: true, cancelled: false, helper: false, output: "" };
+      }
+      if (cmd === "ks_run" && args.action === "selftest") {
+        // the script's own last line; a scene can make it a leak
+        const out = status.selftest_leaks || 0;
+        return { ok: out === 0, cancelled: false, helper: false,
+          output: `  [OK]   1.1.1.1:80 blocked\n== Result: ${2 - out} blocked, ${out} got out\n` };
       }
       if (cmd === "ks_run") return { ok: true, cancelled: false, helper: false, output: "" };
       if (cmd === "check_update") return null;
@@ -100,6 +106,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       // Windows, off
       let { ctx, page, errors } = await open(browser, "windows_off", lang, width);
       check(`[${tag}] Windows: the card is shown`, await visible(page, "#pol-card"));
+      check(`[${tag}] off: no leak test button (it only runs with the switch on)`, !(await visible(page, "#ks-selftest")));
       check(`[${tag}] Windows: no any-TUN switch (Windows has no such key)`, !(await visible(page, "#pol-anytun-row")));
       check(`[${tag}] Windows: trusted networks off and none listed: the network box is hidden`, !(await visible(page, "#net-box")));
       check(`[${tag}] Windows: the VPN field is empty`, (await page.inputValue("#pol-vpn")) === "");
@@ -143,11 +150,25 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       await page.waitForFunction(() => !document.querySelector("#pol-anytun").disabled);
       check(`[${tag}]   … and, read back, it stays unticked`, !(await page.isChecked("#pol-anytun")));
       check(`[${tag}] unticking any TUN sends any-tun off`, (await calls(page, "ks_policy"))[0].key === "any-tun" && (await calls(page, "ks_policy"))[0].value === "off");
+      await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);
+      check(`[${tag}] on: the leak test button is shown`, await visible(page, "#ks-selftest"));
+      await page.click("#ks-selftest");
+      await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run" && c[1].action === "selftest"));
+      await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);
+      const verdict = await page.textContent("#ks-busy");
+      check(`[${tag}] the leak test says it passed, with the count`, (await visible(page, "#ks-busy")) && /2/.test(verdict) && /0/.test(verdict), verdict);
+      check(`[${tag}]   … and shows the script's output`, (await page.textContent("#ks-log")).includes("Result: 2 blocked"));
+      await page.screenshot({ path: path.join(shots, `${tag}-selftest-pass.png`), fullPage: true });
       check(`[${tag}] Linux on: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
 
-      // macOS, long values
+      // macOS, long values; the leak test finds a leak here
       ({ ctx, page, errors } = await open(browser, "macos_long", lang, width));
+      await page.click("#ks-selftest");
+      await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run" && c[1].action === "selftest"));
+      await page.waitForFunction(() => !document.querySelector("#ks-selftest").disabled);
+      const leakText = await page.textContent("#ks-busy");
+      check(`[${tag}] a leak found is said plainly, with the count`, (await visible(page, "#ks-busy")) && /1/.test(leakText) && leakText !== (await page.textContent("#ks-log")), leakText);
       check(`[${tag}] long host list and label: nothing spills out of the card`, (await spills(page)).length === 0, (await spills(page)).join(", "));
       await page.locator("#pol-card").screenshot({ path: path.join(shots, `${tag}-macos-long.png`) });
       check(`[${tag}] long values: no script errors`, errors.length === 0, errors.join(" | "));
