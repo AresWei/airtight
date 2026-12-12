@@ -330,6 +330,39 @@ pub enum KnownFolder {
 
 #[cfg(windows)]
 pub fn known_folder(folder: KnownFolder) -> Option<String> {
+    match folder {
+        KnownFolder::Windows => shell_folder([0xF38BF404, 0x1D43, 0x42F2], [0x93, 0x05, 0x67, 0xDE, 0x0B, 0x28, 0xFC, 0x23]),
+        KnownFolder::ProgramFiles => shell_folder([0x905E63B6, 0xC1BF, 0x494E], [0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A]),
+        // the shell's ProgramData is %SystemDrive%\ProgramData (ProfileList), filled in from this process's environment:
+        // the value as stored, with SystemDrive and SystemRoot from the Windows folder
+        KnownFolder::ProgramData => {
+            let windows = known_folder(KnownFolder::Windows)?;
+            let stored = hklm_string(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", "ProgramData")
+                .unwrap_or_else(|| r"%SystemDrive%\ProgramData".into());
+            let drive = windows.get(..2)?.to_string();
+            let path = [("%systemdrive%", drive.as_str()), ("%systemroot%", windows.as_str()), ("%windir%", windows.as_str())]
+                .iter()
+                .fold(stored, |p, (name, value)| replace_ignoring_case(&p, name, value));
+            (!path.contains('%') && path.len() > 3).then_some(path)
+        }
+    }
+}
+
+/// `text` with every `name` (ASCII, lower case) replaced, whatever its case there
+#[cfg(windows)]
+fn replace_ignoring_case(text: &str, name: &str, value: &str) -> String {
+    let (lower, mut out, mut from) = (text.to_ascii_lowercase(), String::new(), 0);
+    while let Some(i) = lower[from..].find(name) {
+        out.push_str(&text[from..from + i]);
+        out.push_str(value);
+        from += i + name.len();
+    }
+    out + &text[from..]
+}
+
+/// A folder the shell names (SHGetKnownFolderPath), by its FOLDERID
+#[cfg(windows)]
+fn shell_folder(head: [u32; 3], tail: [u8; 8]) -> Option<String> {
     // read by Windows, not by Rust
     #[allow(dead_code)]
     #[repr(C)]
@@ -342,11 +375,7 @@ pub fn known_folder(folder: KnownFolder) -> Option<String> {
     extern "system" {
         fn CoTaskMemFree(p: *mut std::ffi::c_void);
     }
-    let id = match folder {
-        KnownFolder::Windows => Guid(0xF38BF404, 0x1D43, 0x42F2, [0x93, 0x05, 0x67, 0xDE, 0x0B, 0x28, 0xFC, 0x23]),
-        KnownFolder::ProgramData => Guid(0x62AB5D82, 0xFDC1, 0x4DC3, [0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97]),
-        KnownFolder::ProgramFiles => Guid(0x905E63B6, 0xC1BF, 0x494E, [0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A]),
-    };
+    let id = Guid(head[0], head[1] as u16, head[2] as u16, tail);
     let mut p: *mut u16 = std::ptr::null_mut();
     // SAFETY: the out pointer is ours; Windows allocates the string, which is read up to its NUL and freed here, also
     // when the call fails (then it may be null, which CoTaskMemFree accepts)
@@ -359,6 +388,31 @@ pub fn known_folder(folder: KnownFolder) -> Option<String> {
         CoTaskMemFree(p.cast());
         path.filter(|s| !s.is_empty())
     }
+}
+
+/// A string value under HKEY_LOCAL_MACHINE as stored: a REG_EXPAND_SZ is not expanded (that would use this
+/// process's environment)
+#[cfg(windows)]
+fn hklm_string(key: &str, name: &str) -> Option<String> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(key: isize, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut std::ffi::c_void, len: *mut u32) -> i32;
+    }
+    const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    // RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND
+    const FLAGS: u32 = 0x2 | 0x4 | 0x1000_0000;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(key), wide(name));
+    let mut buf = [0u16; 1024];
+    let mut len = (buf.len() * 2) as u32;
+    // SAFETY: both names end in NUL; Windows writes at most len bytes into buf and says how many it wrote
+    let status = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), FLAGS, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+    if status != 0 {
+        return None;
+    }
+    let text = &buf[..(len as usize / 2).min(buf.len())];
+    let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    Some(String::from_utf16_lossy(&text[..end])).filter(|s| !s.is_empty())
 }
 
 #[cfg(not(windows))]
@@ -1236,7 +1290,12 @@ mod tests {
     #[test]
     fn known_folders_do_not_come_from_the_environment() {
         let mine = || [KnownFolder::Windows, KnownFolder::ProgramData, KnownFolder::ProgramFiles].map(|f| known_folder(f).unwrap_or_default()).join("|");
-        let ask = "[Environment]::GetFolderPath('Windows') + '|' + [Environment]::GetFolderPath('CommonApplicationData') + '|' + [Environment]::GetFolderPath('ProgramFiles')";
+        // the script's own ProgramData (Get-CommonDataDir), the others as the launcher and the script ask
+        let script = include_str!("../../../killswitch/windows/airtight.ps1");
+        let f = &script[script.find("function Get-CommonDataDir").unwrap()..];
+        let f = &f[..f.find("\n}").unwrap() + 2];
+        let ask = format!("{f}\n[Environment]::GetFolderPath('Windows') + '|' + (Get-CommonDataDir ([Environment]::GetFolderPath('Windows'))) + '|' + [Environment]::GetFolderPath('ProgramFiles')");
+        let ask = ask.as_str();
         let poison = |c: &mut Command| {
             for (k, v) in [("SystemRoot", r"D:\NotWindows"), ("windir", r"D:\NotWindows"), ("SystemDrive", "D:"), ("ProgramData", r"D:\Evil"), ("ALLUSERSPROFILE", r"D:\Evil"), ("ProgramFiles", r"D:\Evil")] {
                 c.env(k, v);

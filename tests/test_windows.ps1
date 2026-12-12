@@ -66,7 +66,11 @@ $m = try { $null = ConvertTo-ServiceList @('Good', 'bad;name'); 'accepted' } cat
 Assert-Eq 'svc-list-refused' @([bool]($m -match 'not a Windows service name: bad;name')) @('True')
 # Doctor reads a service's program out of its ImagePath the way the service manager does
 $env:SystemRoot = 'D:\NotWindows'; $WindowsDir = 'C:\Windows'   # the folder from Windows, not the environment
-$CommonDataDir = [Environment]::GetFolderPath('CommonApplicationData')
+$CommonDataDir = Get-CommonDataDir 'C:\Windows'
+# ProgramData as stored, filled in from the Windows folder, not from SystemDrive (D:) or ProgramData in the environment
+$sd = $env:SystemDrive; $env:SystemDrive = 'D:'; $pd = $env:ProgramData; $env:ProgramData = 'D:\Evil'
+Assert-Eq 'common-data-dir' @($CommonDataDir, (Get-CommonDataDir 'C:\Windows'), (Get-CommonDataDir 'E:\Win'), [bool](Get-CommonDataDir '')) @('C:\ProgramData', 'C:\ProgramData', 'E:\ProgramData', 'False')
+$env:SystemDrive = $sd; $env:ProgramData = $pd
 Assert-Eq 'svc-image' @((ConvertTo-ServiceImage '"C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe" --service'),
     (ConvertTo-ServiceImage 'C:\Program Files\Foo\foo.exe -k bar'), (ConvertTo-ServiceImage '%SystemRoot%\System32\svchost.exe -k netsvcs'),
     (ConvertTo-ServiceImage '\SystemRoot\System32\x.exe'), (ConvertTo-ServiceImage 'system32\y.exe'), (ConvertTo-ServiceImage '\??\C:\z\z.exe')) `

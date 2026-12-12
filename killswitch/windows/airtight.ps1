@@ -120,7 +120,18 @@ $Group    = 'Airtight'
 # Folders from Windows, not from the environment: an elevated run gets the user's HKCU\Environment, which could point
 # ProgramData or SystemRoot (and so the programs the SYSTEM tasks run) somewhere the user can write
 $WindowsDir = [Environment]::GetFolderPath('Windows')
-$CommonDataDir = [Environment]::GetFolderPath('CommonApplicationData')
+# ProgramData as stored (ProfileList: %SystemDrive%\ProgramData), with SystemDrive and SystemRoot from the Windows
+# folder: the shell fills them in from this process's environment, which an elevated run takes from the user
+function Get-CommonDataDir([string]$Windows) {
+  if ($Windows.Length -lt 3) { return $null }
+  $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue
+  $v = if ($key) { [string]$key.GetValue('ProgramData', $null, 'DoNotExpandEnvironmentNames') }
+  if (-not $v) { $v = '%SystemDrive%\ProgramData' }
+  $v = $v -ireplace '%SystemDrive%', $Windows.Substring(0, 2).Replace('$', '$$') -ireplace '%(SystemRoot|windir)%', $Windows.TrimEnd('\').Replace('$', '$$')
+  if ($v -match '%') { return $null }
+  $v
+}
+$CommonDataDir = Get-CommonDataDir $WindowsDir
 if (-not $WindowsDir -or -not $CommonDataDir) { throw (L 'airtight: Windows did not say where its folders are' 'airtight: Windows 没有给出系统文件夹的位置') }
 $StateDir = Join-Path $CommonDataDir 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
@@ -620,7 +631,7 @@ function Get-LocalSystemServices {
     $ok = Test-ServiceName $name
     $sig = $null
     try { $sig = Get-AuthenticodeSignature -LiteralPath $img -ErrorAction Stop } catch { $sig = [string]$_.Exception.Message }
-    $def = Get-DefenderProblem $name ([string]$p.ImagePath) $sig ([Environment]::GetFolderPath('CommonApplicationData')) ([Environment]::GetFolderPath('ProgramFiles'))
+    $def = Get-DefenderProblem $name ([string]$p.ImagePath) $sig $CommonDataDir ([Environment]::GetFolderPath('ProgramFiles'))
     [pscustomobject]@{ Name = $name; Display = $display[$name]; Image = $img; NameOk = $ok; Sid = ($ok -and [bool](Get-ServiceSidType $name $p))
       Microsoft = (-not (Get-MicrosoftSignerProblem $sig)); Defender = (-not $def); DefenderWhy = $(if ($def -eq 'not a Defender service') { '' } else { $def }) }
   }
