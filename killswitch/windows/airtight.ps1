@@ -23,12 +23,16 @@
   .\airtight.ps1 Up -Config auto -AllowVpn vpn.example.com[,203.0.113.7]
                                              # let another VPN's servers through too (host names or IPv4, /16 to /32);
                                              # resolved at Up and Refresh, never a landing node
+  .\airtight.ps1 Up -Config auto -BlockServices CoworkVMService[,OtherSvc]
+                                             # block these LocalSystem services too: SYSTEM is let out so a core in service
+                                             # mode keeps DIRECT, a service named here is not (Doctor lists candidates)
   .\airtight.ps1 Up -Config auto -TrustedLan # open the LAN only on networks marked with Trust
   .\airtight.ps1 Trust [-Label home] | Untrust [-Mac aa:bb:cc:dd:ee:ff | -All] | Networks
                                              # mark this network (its gateway's MAC address) as trusted, unmark it, list them
-  .\airtight.ps1 Policy [-Key trusted-lan|allow-vpn -Value VALUE | -Reset] [-Apply]
+  .\airtight.ps1 Policy [-Key trusted-lan|allow-vpn|block-services -Value VALUE | -Reset] [-Apply]
                                              # options every Up adds to its own (%ProgramData%\Airtight\policy):
-                                             # trusted-lan on|off, allow-vpn "HOST ..." (an empty value or off clears the key);
+                                             # trusted-lan on|off, allow-vpn "HOST ...", block-services "NAME ..."
+                                             # (an empty value or off clears the key);
                                              # with no options it shows the policy. Takes effect at the next Up or Refresh
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
   # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
@@ -51,12 +55,16 @@
   Up -Config auto                 启用（推荐从运行中的内核读取配置）；Refresh 按上次参数重建；Status 查看；Down 关闭
   Up ... -AllowVpn 主机[,主机]     同时放行另一个 VPN 的服务器（主机名或 IPv4，网段 /16 到 /32）；Up 与 Refresh 时解析，
                                   落地节点不会因此放行
+  Up ... -BlockServices 服务名[,服务名]
+                                  同时封锁这些以 LocalSystem 运行的服务：放行 SYSTEM 是为了让服务模式的内核能直连，
+                                  这里列出的服务不再放行（Doctor 会列出候选）
   Up ... -TrustedLan              只在用 Trust 标记过的网络上放行局域网
   Trust [-Label 备注] | Untrust [-Mac MAC | -All] | Networks
                                   把当前网络（按网关的 MAC 地址）标为可信 / 取消 / 列出
   Policy [-Key 键 -Value 值 | -Reset] [-Apply]
                                   每次 Up 都会加上的选项（%ProgramData%\Airtight\policy）：trusted-lan on|off、
-                                  allow-vpn "主机 ..."（值为空或 off 即清除该键）；不带选项时显示策略；下次 Up 或 Refresh 时生效
+                                  allow-vpn "主机 ..."、block-services "服务名 ..."（值为空或 off 即清除该键）；
+                                  不带选项时显示策略；下次 Up 或 Refresh 时生效
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
   Guard [-Loop]                   守护：规则被删除或改动、或出现新网卡时，只按已保存的规则集恢复（不重新解析 DNS、
                                   不新增放行地址，只会恢复或收紧）；kill switch 关闭时什么也不做，绝不自行开启
@@ -81,6 +89,7 @@ param(
   [switch]$AllowLanDns,
   [switch]$NoCoreDirect,
   [string[]]$AllowVpn = @(),
+  [string[]]$BlockServices = @(),
   [switch]$TrustedLan,
   [string]$Label,
   [string]$Mac,
@@ -137,6 +146,8 @@ $PsExe     = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershe
 $CmdExe    = Join-Path $env:SystemRoot 'System32\cmd.exe'
 $AdminSddl = 'D:P(A;;FA;;;SY)(A;;FA;;;BA)'      # tasks and folders: SYSTEM and Administrators only
 $SelfPath  = $PSCommandPath
+$SelfSha   = $null                                 # the running script's SHA-256, taken once at start
+try { if ($SelfPath) { $SelfSha = (Get-FileHash -LiteralPath $SelfPath -Algorithm SHA256 -ErrorAction Stop).Hash } } catch { }
 # The helper's fixed commands: a task takes no arguments from whoever starts it
 $HelperTasks = [ordered]@{
   Up             = 'Up -Config auto'
@@ -403,6 +414,161 @@ function Resolve-AllowVpn {
   $addrs
 }
 
+# ------------------------------------------------------------------ LocalSystem services (-BlockServices)
+# The egress rule lets every SYSTEM process out so a core in service mode keeps DIRECT, and with it every service that
+# runs as LocalSystem: a third-party one can then go straight out while the core or the TUN is down (reported in #1).
+# -BlockServices names services that get a Block rule of their own, matched by the service's SID. Only a Windows service
+# name: letters, digits and _ . $ -, at most 256 characters, and never "Any" (a firewall rule reads that as no filter).
+function Test-ServiceName([string]$Value) {
+  if (-not $Value -or $Value -eq 'Any') { return $false }
+  return ($Value -cmatch '^[A-Za-z0-9_][A-Za-z0-9_.$-]{0,255}\z')
+}
+
+# -BlockServices as a list: split at commas and spaces, every name checked, each service once whatever its case
+function ConvertTo-ServiceList([string[]]$Names) {
+  $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+  foreach ($n in @(@($Names) | ForEach-Object { ([string]$_) -split '[\s,]+' } | Where-Object { $_ })) {
+    if (-not (Test-ServiceName $n)) { throw (L "-BlockServices: not a Windows service name: $($n -replace '[\x00-\x1f\x7f]', '?')" "-BlockServices：不是 Windows 服务名：$($n -replace '[\x00-\x1f\x7f]', '?')") }
+    if ($seen.Add($n)) { $n }
+  }
+}
+
+# A service's settings from the registry (packaged services too, which Win32_Service may leave out), or $null
+function Get-ServiceKey([string]$Name) {
+  Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$Name" -ErrorAction SilentlyContinue
+}
+
+# A service's SID type as the service manager has it (sc.exe qsidtype, right for packaged services too): 0 none,
+# 1 unrestricted, 3 restricted. The registry's ServiceSidType when sc.exe gives no answer.
+function Get-ServiceSidType([string]$Name, $Key) {
+  $r = Invoke-Native 'sc.exe' @('qsidtype', $Name)
+  if ($r.Code -eq 0 -and $r.Text -match 'SERVICE_SID_TYPE\s*:\s*(NONE|UNRESTRICTED|RESTRICTED)\b') {
+    return @{ NONE = 0; UNRESTRICTED = 1; RESTRICTED = 3 }[$Matches[1]]
+  }
+  if (-not $Key) { $Key = Get-ServiceKey $Name }
+  return [int]$Key.ServiceSidType
+}
+
+# The account a service runs as means SYSTEM: LocalSystem in its usual spellings, or nothing set (the default)
+function Test-LocalSystemAccount([string]$ObjectName) {
+  return (-not $ObjectName -or $ObjectName -eq 'LocalSystem' -or $ObjectName -eq '.\LocalSystem' -or $ObjectName -eq 'NT AUTHORITY\SYSTEM')
+}
+
+# A service that looks like a proxy client's own (Clash Verge Rev, Clash Party, FlClash, mihomo): by its name or its
+# program's name. Blocking it would block the core's DIRECT connections when the core runs under it.
+function Test-ProxyClientService([string]$Name, [string]$Image) {
+  return ("$Name $(([string]$Image -split '\\')[-1])" -match 'clash|mihomo|verge|flclash')
+}
+
+# The services the running proxy core belongs to: the first process, from the core up through its parents, that a
+# service runs in (a client's service mode often starts the core as a child, and the child keeps the service's SID).
+# Running: whether a core process was found at all.
+function Get-CoreServices {
+  $procs = @{}
+  foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) { $procs[[int]$p.ProcessId] = $p }
+  $svcPid = @{}
+  foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.ProcessId })) {
+    $svcPid[[int]$s.ProcessId] = @($svcPid[[int]$s.ProcessId]) + [string]$s.Name
+  }
+  $cores = @($procs.Values | Where-Object { $_.Name -match $CoreRe })
+  $out = foreach ($p in $cores) {
+    $cur = $p
+    for ($i = 0; $cur -and $i -lt 6; $i++) {
+      if ($svcPid.ContainsKey([int]$cur.ProcessId)) { $svcPid[[int]$cur.ProcessId] | Where-Object { $_ }; break }
+      $up = $procs[[int]$cur.ParentProcessId]
+      # a parent's id can be reused once it ends: only a process started before this one can be its parent
+      if (-not $up -or $up.ProcessId -eq $cur.ProcessId -or $up.CreationDate -gt $cur.CreationDate) { break }
+      $cur = $up
+    }
+  }
+  [pscustomobject]@{ Names = @($out | Sort-Object -Unique); Running = [bool]$cores.Count }
+}
+
+# -BlockServices at Up, with SYSTEM let out. Refuses the service the running core belongs to: its rule would block the
+# core's DIRECT connections; warns about one that looks like a proxy client's when no core is running to tell. Warns
+# when a service is not installed (the rule is added anyway and covers it once it is) or has no service SID, which no
+# firewall rule can tell from other SYSTEM processes (the rule is added anyway and works once it has one).
+function Test-BlockServices([string[]]$Names) {
+  if (-not @($Names).Count) { return }
+  $core = Get-CoreServices
+  foreach ($n in @($Names)) {
+    if ($core.Names -contains $n) { throw (L "-BlockServices: $n runs the proxy core, so its rule would block the core's direct connections (DIRECT); leave it out, or use -NoCoreDirect" "-BlockServices：$n 运行着代理内核，封锁它会挡住内核的直连（DIRECT）；请去掉它，或改用 -NoCoreDirect") }
+    $k = Get-ServiceKey $n
+    if (-not $core.Running -and (Test-ProxyClientService $n ([string]$k.ImagePath))) {
+      Write-Warning (L "Service $n looks like a proxy client's service: if your core runs under it, its rule blocks the core's direct connections (DIRECT). No core is running now to tell" "服务 $n 看起来是代理客户端的服务：如果内核在它之下运行，这条规则会挡住内核的直连（DIRECT）。现在没有运行中的内核，无法判断")
+    }
+    if (-not $k) { Write-Warning (L "Service $n is not installed; its rule is added anyway and covers it once it is" "服务 $n 未安装；规则照样加上，安装后即生效"); continue }
+    if (-not (Get-ServiceSidType $n $k)) {
+      Write-Warning (L "Service $n has no service SID, so no firewall rule can tell it from other SYSTEM processes and it can still go direct. The rule is added anyway and works once it has one: sc.exe sidtype $n unrestricted, then restart that service (this changes that service's own configuration); or -NoCoreDirect, which blocks SYSTEM as a whole" "服务 $n 没有服务 SID，防火墙规则无法把它与其他 SYSTEM 进程区分开，它仍可直连。规则照样加上，有了服务 SID 即生效：sc.exe sidtype $n unrestricted，然后重启该服务（这会改动该服务自身的配置）；或用 -NoCoreDirect 封锁全部 SYSTEM 进程")
+    }
+  }
+}
+
+# The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
+# resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
+function ConvertTo-ServiceImage([string]$ImagePath) {
+  $root = ([string]$env:SystemRoot).TrimEnd('\')
+  $t = [Environment]::ExpandEnvironmentVariables(([string]$ImagePath).Trim())
+  if ($t.StartsWith('"')) { $t = ($t.Substring(1) -split '"', 2)[0] }
+  elseif ($t -match '^(.+?\.exe)(\s|$)') { $t = $Matches[1] }
+  if ($t.StartsWith('\??\')) { $t = $t.Substring(4) }
+  if ($t -match '^\\SystemRoot\\(.*)$') { $t = "$root\$($Matches[1])" }
+  elseif ($t -and $t -notmatch '^([A-Za-z]:\\|\\\\)') { $t = "$root\$($t.TrimStart('\'))" }
+  $t
+}
+
+# Third-party services that run as LocalSystem, from the registry: own- or shared-process services (packaged ones,
+# 0x210, too; no drivers, no per-user services) that start automatically or are running, whose program is not under
+# %SystemRoot% (so third-party services hosted in svchost.exe are not listed). Name, Image, Sid (whether a service
+# SID lets a firewall rule match it) and NameOk (whether -BlockServices takes its name).
+function Get-LocalSystemServices {
+  $running = @{}
+  foreach ($s in @(Get-Service -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Running' })) { $running[[string]$s.Name] = $true }
+  $root = ([string]$env:SystemRoot).TrimEnd('\') + '\'
+  foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue)) {
+    $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+    if (-not $p -or -not (Test-LocalSystemAccount ([string]$p.ObjectName))) { continue }
+    $type = [int]$p.Type
+    if (($type -band 0x30) -eq 0 -or ($type -band 0xCF) -ne 0) { continue }
+    $name = [string]$k.PSChildName
+    if ([int]$p.Start -ne 2 -and -not $running.ContainsKey($name)) { continue }
+    $img = ConvertTo-ServiceImage ([string]$p.ImagePath)
+    if (-not $img -or $img.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+    $ok = Test-ServiceName $name
+    [pscustomobject]@{ Name = $name; Image = $img; NameOk = $ok; Sid = ($ok -and [bool](Get-ServiceSidType $name $p)) }
+  }
+}
+
+# How Doctor reports one such service: blocked only when it is listed and has a service SID for the rule to match
+function Get-ServiceVerdict($Service, [string[]]$Listed, [string[]]$CoreLike) {
+  $isListed = @($Listed) -contains $Service.Name
+  $how = L 'no service SID: a rule cannot match it (sc.exe sidtype NAME unrestricted, then restart it; or -NoCoreDirect)' '没有服务 SID：规则无法匹配它（sc.exe sidtype 服务名 unrestricted 后重启该服务；或用 -NoCoreDirect）'
+  if ($Service.Sid) { $how = L 'has a service SID: -BlockServices can block it' '有服务 SID：可用 -BlockServices 封锁' }
+  if ($isListed -and -not $Service.Sid) { $how = L 'listed, but no service SID: the rule cannot match it (sc.exe sidtype NAME unrestricted, then restart it; or -NoCoreDirect)' '已列出，但没有服务 SID：规则无法匹配它（sc.exe sidtype 服务名 unrestricted 后重启该服务；或用 -NoCoreDirect）' }
+  if ($isListed -and $Service.Sid) { $how = L 'blocked' '已封锁' }
+  if (-not $Service.NameOk) { $how = L 'name not supported by -BlockServices (only -NoCoreDirect blocks it)' '名称不受 -BlockServices 支持（只有 -NoCoreDirect 能封锁）' }
+  if (@($CoreLike) -contains $Service.Name) { $how += L "; looks like a proxy client's service: blocking it blocks DIRECT" '；看起来是代理客户端的服务：封锁它会挡住直连' }
+  [pscustomobject]@{ Open = -not ($Service.Sid -and $isListed); Text = $how }
+}
+
+# Whether the kill switch lets SYSTEM out. On: from the rules (a user filter on the egress rule; Windows reports no
+# filter as Any). Off: from the options the last Up saved, which Refresh would use.
+function Test-SkipsSystem([bool]$On, [string[]]$LocalUsers, [bool]$SavedNoCoreDirect) {
+  if ($On) { return [bool]@(@($LocalUsers) | Where-Object { $_ -and $_ -ne 'Any' }).Count }
+  return (-not $SavedNoCoreDirect)
+}
+
+# An installed guard or helper copy that is not this script may be older and not know the service filter: its guard
+# would rebuild the service rules without it (they then block all of SYSTEM, and so DIRECT) and its helper's Up would
+# ignore block-services. Read-only: say so, and leave updating the copy to InstallGuard / InstallHelper.
+function Test-InstalledCopy {
+  if (-not (Test-AirtightTask 'Guard') -and -not (Test-HelperInstalled)) { return }
+  $got = $null
+  try { $got = (Get-FileHash -LiteralPath $InstalledScript -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
+  if ($SelfSha -and $got -eq $SelfSha) { return }
+  Write-Warning (L "The installed guard or helper ($InstalledScript) is not this script, likely an older copy: run InstallGuard / InstallHelper again. Until then the guard may rebuild the -BlockServices rules so that they block all of SYSTEM (DIRECT breaks), and the helper may ignore block-services" "已安装的守护或助手（$InstalledScript）与本脚本不同，可能是旧副本：请重新执行 InstallGuard / InstallHelper。在此之前，守护可能把 -BlockServices 规则重建成封锁全部 SYSTEM（直连会断），助手也可能忽略 block-services")
+}
+
 # A MAC address as aa:bb:cc:dd:ee:ff, or $null when it is not one (Windows writes AA-BB-CC-DD-EE-FF)
 function ConvertTo-MacAddress([string]$Text) {
   if (-not $Text) { return $null }
@@ -556,7 +722,7 @@ function Enter-RuleLock([int]$TimeoutSeconds = 60) {
   }
 }
 
-function New-RuleSpec([string]$DisplayName, [string[]]$RemoteAddress, [string]$Protocol, [string[]]$RemotePort, [string]$LocalUser, [bool]$Bound) {
+function New-RuleSpec([string]$DisplayName, [string[]]$RemoteAddress, [string]$Protocol, [string[]]$RemotePort, [string]$LocalUser, [bool]$Bound, [string]$Service) {
   [pscustomobject]@{
     DisplayName   = $DisplayName
     RemoteAddress = @($RemoteAddress | Where-Object { $_ })
@@ -564,6 +730,7 @@ function New-RuleSpec([string]$DisplayName, [string[]]$RemoteAddress, [string]$P
     RemotePort    = @($RemotePort | Where-Object { $_ })
     LocalUser     = $LocalUser
     Bound         = $Bound         # true: on the physical cards only
+    Service       = $Service       # only that service's processes (by its SID)
   }
 }
 
@@ -580,6 +747,7 @@ function New-AirtightRules([object[]]$Rules, [string[]]$Aliases) {
     $ports = @($r.RemotePort | Where-Object { $_ } | ForEach-Object { [string]$_ })
     if ($ports.Count) { $p.RemotePort = $ports }
     if ($r.LocalUser) { $p.LocalUser = [string]$r.LocalUser }
+    if ($r.Service) { $p.Service = [string]$r.Service }
     New-NetFirewallRule @p | Out-Null
   }
   foreach ($n in $old) { Remove-NetFirewallRule -Name $n -ErrorAction SilentlyContinue }
@@ -592,7 +760,8 @@ function Join-Sorted($Items) {
 }
 
 # The rule set as Windows reports it: a SHA-256 over every rule's name and filters (but not which cards a rule
-# names, only whether it is bound to cards), and for each bound rule the cards it covers.
+# names, only whether it is bound to cards), and for each bound rule the cards it covers. A service filter goes in only
+# when a rule has one, so a rule set without one keeps the fingerprint it always had.
 # Ordinal sorting, so Windows PowerShell 5.1 (the guard) and PowerShell 7 agree.
 function Get-RuleState {
   $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
@@ -603,11 +772,14 @@ function Get-RuleState {
     $pf = $r | Get-NetFirewallPortFilter
     $i = $r | Get-NetFirewallInterfaceFilter
     $sf = $r | Get-NetFirewallSecurityFilter
+    $svc = [string]($r | Get-NetFirewallServiceFilter).Service
     $cards = @($i.InterfaceAlias | Where-Object { $_ } | ForEach-Object { [string]$_ })
     $isBound = $cards.Count -gt 0 -and -not ($cards.Count -eq 1 -and $cards[0] -eq 'Any')
     $where = if ($isBound) { 'cards' } else { 'any' }
-    $lines.Add(([string]$r.DisplayName, [string]$r.Direction, [string]$r.Action, [string]$r.Enabled, [string]$r.Profile,
-        (Join-Sorted $a.RemoteAddress), [string]$pf.Protocol, (Join-Sorted $pf.RemotePort), [string]$sf.LocalUser, $where) -join '|')
+    $line = ([string]$r.DisplayName, [string]$r.Direction, [string]$r.Action, [string]$r.Enabled, [string]$r.Profile,
+        (Join-Sorted $a.RemoteAddress), [string]$pf.Protocol, (Join-Sorted $pf.RemotePort), [string]$sf.LocalUser, $where) -join '|'
+    if ($svc -and $svc -ne 'Any') { $line += "|service=$svc" }
+    $lines.Add($line)
     if ($isBound) { $bound.Add([pscustomobject]@{ Name = [string]$r.DisplayName; Cards = $cards }) }
   }
   [string[]]$sorted = $lines.ToArray()
@@ -635,10 +807,18 @@ function ConvertTo-RuleSetJson([object[]]$Rules) {
 # The proxy core's own connections (to nodes, and DIRECT rules such as your own country's sites) leave on the
 # physical card too. A core running as SYSTEM (client service mode) is skipped by the egress rule, so those keep
 # working; every other process is still blocked. -NoCoreDirect blocks SYSTEM as well.
+# -BlockServices: those services are not let out with SYSTEM. A rule each, on the same cards and ranges as the egress
+# rule, matched by the service's SID. Only while SYSTEM is let out: with -NoCoreDirect the egress rule blocks them already.
 function New-RuleSpecSet([string[]]$Allowed, [bool]$LanDns) {
   $spec = New-Object System.Collections.Generic.List[object]
   $egressUser = if ($NoCoreDirect) { '' } else { $SkipSystemSddl }
-  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block non-TUN egress (IPv4)' -RemoteAddress (Get-BlockRanges $Allowed) -LocalUser $egressUser -Bound $true))
+  $ranges = @(Get-BlockRanges $Allowed)
+  $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block non-TUN egress (IPv4)' -RemoteAddress $ranges -LocalUser $egressUser -Bound $true))
+  if (-not $NoCoreDirect) {
+    foreach ($svc in @($BlockServices | Where-Object { $_ })) {
+      $spec.Add((New-RuleSpec -DisplayName "Airtight · Block service $svc (IPv4)" -RemoteAddress $ranges -Service ([string]$svc) -Bound $true))
+    }
+  }
   # Landings are only ever reached through the front, so nothing, not even the core, may connect to them directly
   if ($script:LandAddrs) {
     $spec.Add((New-RuleSpec -DisplayName 'Airtight · Block direct to landing nodes' -RemoteAddress $script:LandAddrs -Bound $true))
@@ -723,12 +903,14 @@ function Update-LanForTrust {
 }
 
 # ------------------------------------------------------------------ policy
-# What a policy says: TrustedLan, AllowVpn (each host checked by Test-VpnHost), and the lines left out. One "key=value"
-# per line; blank lines and lines starting with # are skipped. Only trusted-lan and allow-vpn mean anything here: the
-# TUN keys of Linux and macOS (tun, any-tun) have nothing to do on Windows, where the rules sit on the physical cards only.
+# What a policy says: TrustedLan, AllowVpn (each host checked by Test-VpnHost), BlockServices (each name checked by
+# Test-ServiceName), and the lines left out. One "key=value" per line; blank lines and lines starting with # are skipped.
+# Only trusted-lan, allow-vpn and block-services mean anything here: the TUN keys of Linux and macOS (tun, any-tun) have
+# nothing to do on Windows, where the rules sit on the physical cards only.
 function ConvertFrom-PolicyText([string[]]$Lines) {
   $tl = $false
   $vpn = New-Object System.Collections.Generic.List[string]
+  $svc = New-Object System.Collections.Generic.List[string]
   $bad = New-Object System.Collections.Generic.List[string]
   foreach ($line in @($Lines)) {
     $t = ([string]$line).Trim()
@@ -742,11 +924,20 @@ function ConvertFrom-PolicyText([string[]]$Lines) {
       }
       continue
     }
+    if ($t -match '^block-services=(.*)$') {
+      $v = $Matches[1].Trim()
+      if (-not $v -or $v -eq 'off') { $svc.Clear(); continue }    # as Policy -Key block-services -Value off writes it
+      foreach ($n in @($Matches[1] -split '[\s,]+' | Where-Object { $_ })) {
+        if (Test-ServiceName $n) { if ($svc -notcontains $n) { $svc.Add($n) } }
+        else { $bad.Add('block-services ' + ($n -replace '[\x00-\x1f\x7f]', '?')) }
+      }
+      continue
+    }
     $shown = $t -replace '[\x00-\x1f\x7f]', '?'
     if ($shown.Length -gt 80) { $shown = $shown.Substring(0, 80) + '...' }
     $bad.Add($shown)
   }
-  [pscustomobject]@{ TrustedLan = $tl; AllowVpn = $vpn.ToArray(); Ignored = $bad.ToArray() }
+  [pscustomobject]@{ TrustedLan = $tl; AllowVpn = $vpn.ToArray(); BlockServices = $svc.ToArray(); Ignored = $bad.ToArray() }
 }
 
 # The options a policy adds, as they would be typed ('' for none)
@@ -754,17 +945,19 @@ function Format-PolicyArgs($Policy) {
   $parts = @()
   if ($Policy.TrustedLan) { $parts += '-TrustedLan' }
   if (@($Policy.AllowVpn).Count) { $parts += ('-AllowVpn ' + (@($Policy.AllowVpn) -join ',')) }
+  if (@($Policy.BlockServices).Count) { $parts += ('-BlockServices ' + (@($Policy.BlockServices) -join ',')) }
   $parts -join ' '
 }
 
 # Policy -Key -Value: the line to write for that key, or '' to remove it (an empty value, or off). Throws, before
-# anything is written, on an unknown key, on a value that is not on or off, and on anything Test-VpnHost refuses.
+# anything is written, on an unknown key, on a value that is not on or off, and on anything Test-VpnHost or
+# Test-ServiceName refuses.
 function ConvertTo-PolicyLine([string]$Key, [string[]]$Value) {
   $k = ([string]$Key).Trim().ToLowerInvariant()
   if ($k -eq 'tun' -or $k -eq 'any-tun') {
     throw (L "Policy: $k is for Linux and macOS only. On Windows the rules sit on the physical cards only, so another VPN's card is never blocked; let its servers through with allow-vpn" "策略：$k 只用于 Linux 和 macOS。Windows 上的规则只作用于物理网卡，另一个 VPN 的网卡本就不受影响；它的服务器请用 allow-vpn 放行")
   }
-  if ($k -ne 'trusted-lan' -and $k -ne 'allow-vpn') { throw (L "Policy keys: trusted-lan, allow-vpn (not '$Key')" "可用的键：trusted-lan、allow-vpn（不是“$Key”）") }
+  if ($k -ne 'trusted-lan' -and $k -ne 'allow-vpn' -and $k -ne 'block-services') { throw (L "Policy keys: trusted-lan, allow-vpn, block-services (not '$Key')" "可用的键：trusted-lan、allow-vpn、block-services（不是“$Key”）") }
   $items = @(@($Value) | ForEach-Object { ([string]$_) -split '[\s,]+' } | Where-Object { $_ })
   $v = $items -join ' '
   if (-not $v -or $v -eq 'off') { return '' }
@@ -774,6 +967,12 @@ function ConvertTo-PolicyLine([string]$Key, [string[]]$Value) {
   }
   $items = @($items | Select-Object -Unique)
   $v = $items -join ' '
+  if ($k -eq 'block-services') {
+    foreach ($n in $items) {
+      if (-not (Test-ServiceName $n)) { throw (L "block-services: not a Windows service name: $n" "block-services：不是 Windows 服务名：$n") }
+    }
+    return "block-services=$v"
+  }
   foreach ($h in $items) {
     if (-not (Test-VpnHost $h)) { throw (L "allow-vpn: not a host name or an IPv4 address or network (/16 to /32): $h" "allow-vpn：不是主机名或 IPv4 地址/网段（/16 到 /32）：$h") }
   }
@@ -835,7 +1034,7 @@ function Invoke-Policy {
     return
   }
   if (-not $Key) {
-    if (@($Value | Where-Object { $_ }).Count) { throw (L 'Give the key too: Policy -Key trusted-lan|allow-vpn -Value VALUE' '请同时给出键：Policy -Key trusted-lan|allow-vpn -Value 值') }
+    if (@($Value | Where-Object { $_ }).Count) { throw (L 'Give the key too: Policy -Key trusted-lan|allow-vpn|block-services -Value VALUE' '请同时给出键：Policy -Key trusted-lan|allow-vpn|block-services -Value 值') }
     if (-not (Test-Path -LiteralPath $PolicyFile)) { Write-Host (L 'airtight: no policy: Up uses only its own options' 'airtight: 没有策略：Up 只用它自己的选项'); return }
     $p = Get-Policy
     if (-not (Test-PolicyFile)) { return }
@@ -862,6 +1061,7 @@ function Invoke-Policy {
     $lines = @($old | Where-Object { ([string]$_).Trim() -and ([string]$_) -notmatch $keyRe }) + @($line | Where-Object { $_ })
     Write-PolicyFile $lines
   } finally { $lock.Dispose() }
+  if ($line -and $k -eq 'block-services') { Test-InstalledCopy }
   if ($line) { Write-Host (L "airtight: policy: $line. It takes effect at the next Up or Refresh." "airtight: 策略：$line，下次 Up 或 Refresh 时生效") }
   else { Write-Host (L "airtight: policy: $k cleared. It takes effect at the next Up or Refresh." "airtight: 策略：已清除 $k，下次 Up 或 Refresh 时生效") }
   if ($Apply) { Invoke-PolicyApply }
@@ -881,8 +1081,10 @@ function Invoke-Up {
   # change to the policy takes effect at the next Up or Refresh (both read it again).
   $cliAllowVpn = @($AllowVpn | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim() })
   $cliTrustedLan = [bool]$TrustedLan
+  $cliBlockServices = @(ConvertTo-ServiceList $BlockServices)    # refuses a bad name before anything is looked up
   $pol = Get-Policy
   $AllowVpn = @(@($cliAllowVpn) + @($pol.AllowVpn) | Where-Object { $_ } | Select-Object -Unique)
+  $BlockServices = @(ConvertTo-ServiceList (@($cliBlockServices) + @($pol.BlockServices)))
   $TrustedLan = [switch]($cliTrustedLan -or $pol.TrustedLan)
   $polArgs = Format-PolicyArgs $pol
   if ($polArgs) { Write-Host (L "airtight: the policy adds: $polArgs" "airtight: 策略附加：$polArgs") }
@@ -893,6 +1095,14 @@ function Invoke-Up {
   }
   $trusted = [bool]$TrustedLan -and -not $NoLan
   if ($TrustedLan -and $NoLan) { Write-Warning (L '-TrustedLan does nothing with -NoLan: the LAN stays blocked on every network' '-TrustedLan 与 -NoLan 同用时无效：局域网在任何网络上都封锁') }
+  if ($BlockServices.Count -and $NoCoreDirect) {
+    Write-Host (L 'airtight: -NoCoreDirect blocks every SYSTEM process, so -BlockServices adds no rule' 'airtight: -NoCoreDirect 已封锁全部 SYSTEM 进程，-BlockServices 不再另加规则')
+  } elseif ($BlockServices.Count) {
+    Test-BlockServices $BlockServices
+    # the rules go in either way: an older guard rebuilding them without their filter only blocks more
+    Test-InstalledCopy
+    Write-Host (L "airtight: services not let out with SYSTEM: $($BlockServices -join ', ')" "airtight: 不随 SYSTEM 放行的服务：$($BlockServices -join ', ')")
+  }
 
   $nodes = @(Get-FirstHopNodes)
   if (-not $nodes) { throw (L 'No IPv4 first-hop node address resolved; refusing to turn on (the proxy itself would be blocked)' '没有解析到任何 IPv4 第一跳节点地址，拒绝启用（否则代理也会被挡住）') }
@@ -951,7 +1161,7 @@ function Invoke-Up {
     Write-AtomicFile $VpnCache $(if ($vpn.Count) { ($vpn -join "`n") + "`n" } else { '' })
     # the command line's options only: the policy is read again at every Up and Refresh
     @{ Config = $Config; NodesFile = $NodesFile; NoLan = [bool]$NoLan; AllowLanDns = [bool]$AllowLanDns; NoCoreDirect = [bool]$NoCoreDirect
-       AllowVpn = $cliAllowVpn; TrustedLan = $cliTrustedLan } |
+       AllowVpn = $cliAllowVpn; TrustedLan = $cliTrustedLan; BlockServices = $cliBlockServices } |
       ConvertTo-Json | Set-Content $ArgsFile
     Remove-Item -LiteralPath $PausedFile -Force -ErrorAction SilentlyContinue
     # read by the desktop app to show on/off without administrator rights
@@ -1193,6 +1403,27 @@ function Invoke-Doctor {
     Warn (L "The proxy core runs as $($nonSystem[0].Owner), not SYSTEM: while the kill switch is on, its direct connections (DIRECT rules, such as your own country's sites) are blocked. Turn on the client's service mode so the core runs as SYSTEM" "代理内核以 $($nonSystem[0].Owner) 身份运行，而不是 SYSTEM：kill switch 开启时，它的直连（DIRECT 规则，例如本国网站）会被拦截。请在客户端中开启服务模式，让内核以 SYSTEM 运行")
   } elseif (Get-CoreProcesses) {
     Pass (L 'The proxy core runs as SYSTEM, so its direct connections keep working with the kill switch on' '代理内核以 SYSTEM 运行，kill switch 开启时直连仍可用')
+  }
+  # SYSTEM is let out unless -NoCoreDirect, and with it every service that runs as LocalSystem
+  $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
+  $saved = $null
+  try { if (Test-Path -LiteralPath $ArgsFile) { $saved = Get-Content -LiteralPath $ArgsFile -Raw | ConvertFrom-Json } } catch { }
+  $users = @($rules | ForEach-Object { [string]($_ | Get-NetFirewallSecurityFilter).LocalUser })
+  if (-not (Test-SkipsSystem ([bool]$rules.Count) $users ([bool]$saved.NoCoreDirect))) {
+    Pass (L 'SYSTEM is blocked too (-NoCoreDirect), so no LocalSystem service can go direct' 'SYSTEM 也被封锁（-NoCoreDirect），以 LocalSystem 运行的服务都无法直连')
+  } else {
+    $listed = @($rules | Get-NetFirewallServiceFilter | ForEach-Object { [string]$_.Service } | Where-Object { $_ -and $_ -ne 'Any' })
+    $core = Get-CoreServices
+    $svcs = @(Get-LocalSystemServices | Where-Object { $core.Names -notcontains $_.Name } | Sort-Object Name)
+    $coreLike = @($svcs | Where-Object { Test-ProxyClientService $_.Name $_.Image } | ForEach-Object Name)
+    $verdicts = @($svcs | ForEach-Object { Get-ServiceVerdict $_ $listed $coreLike })
+    $open = @($verdicts | Where-Object { $_.Open })
+    if (-not $svcs.Count) { Pass (L 'No third-party service runs as LocalSystem (services hosted in svchost.exe are not checked)' '没有以 LocalSystem 运行的第三方服务（不检查寄宿在 svchost.exe 中的服务）') }
+    elseif (-not $open.Count) { Pass (L "Every third-party LocalSystem service is blocked (-BlockServices): $($svcs.Name -join ', ')" "以 LocalSystem 运行的第三方服务都已封锁（-BlockServices）：$($svcs.Name -join ', ')") }
+    else {
+      Warn (L "$($open.Count) third-party service(s) run as LocalSystem, which the kill switch lets out with SYSTEM (so a core in service mode keeps DIRECT): they can connect directly while the core or the TUN is down. Block the ones you do not trust with -BlockServices NAME[,NAME], or block SYSTEM as a whole with -NoCoreDirect" "有 $($open.Count) 个第三方服务以 LocalSystem 运行，kill switch 随 SYSTEM 一起放行（为了让服务模式的内核能直连）：内核或 TUN 停掉时它们可以直接连出去。不信任的用 -BlockServices 服务名[,服务名] 封锁，或用 -NoCoreDirect 封锁全部 SYSTEM 进程")
+      for ($i = 0; $i -lt $svcs.Count; $i++) { Write-Host "         $($svcs[$i].Name) · $($svcs[$i].Image) · $($verdicts[$i].Text)" }
+    }
   }
   Write-Host ('== ' + (L "Result: $script:ok OK, $script:warn to look at" "结果：$script:ok 项正常，$script:warn 项需要注意"))
 }
@@ -1651,6 +1882,7 @@ function Invoke-Refresh {
   $NoCoreDirect = [switch][bool]$saved.NoCoreDirect
   $AllowVpn = @($saved.AllowVpn | Where-Object { $_ } | ForEach-Object { [string]$_ })
   $TrustedLan = [switch][bool]$saved.TrustedLan
+  $BlockServices = @($saved.BlockServices | Where-Object { $_ } | ForEach-Object { [string]$_ })
   Invoke-Up
 }
 

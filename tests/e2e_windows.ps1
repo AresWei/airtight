@@ -16,6 +16,8 @@
 #   7. -NoCoreDirect: the core may only reach the nodes.
 #   8. Guard: the rules are deleted behind the switch's back; the guard (a SYSTEM task from startup) puts back the
 #      very same rule set within 30 s, and once the switch is off it never turns the rules back on.
+#      -BlockServices: the service rule sits on the card with its service filter, Up warns about an installed copy that
+#      differs, the guard puts the rule back with its filter, and Refresh and Policy -Apply keep it.
 #   9. Another VPN alongside: -AllowVpn makes one otherwise blocked host reachable, and only that host (never a landing).
 #      Trusted networks: with -TrustedLan the LAN is open only on a network marked with Trust; a network change (the
 #      trusted list edited to name a fake gateway MAC, so the runner's real network is never touched) and a guard pass
@@ -119,9 +121,9 @@ catch { & schtasks.exe /run /tn '\Airtight\Status' *> $null; if ($LASTEXITCODE -
 function Get-RuleSnapshot {
   $lines = foreach ($r in @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue)) {
     $a = $r | Get-NetFirewallAddressFilter; $pf = $r | Get-NetFirewallPortFilter
-    $nf = $r | Get-NetFirewallInterfaceFilter; $sf = $r | Get-NetFirewallSecurityFilter
+    $nf = $r | Get-NetFirewallInterfaceFilter; $sf = $r | Get-NetFirewallSecurityFilter; $vf = $r | Get-NetFirewallServiceFilter
     (@($r.DisplayName, $r.Direction, $r.Action, $r.Enabled, $r.Profile, (@($a.RemoteAddress) -join ','), $pf.Protocol,
-       (@($pf.RemotePort) -join ','), (@($nf.InterfaceAlias) -join ','), $sf.LocalUser) | ForEach-Object { [string]$_ }) -join '|'
+       (@($pf.RemotePort) -join ','), (@($nf.InterfaceAlias) -join ','), $sf.LocalUser, $vf.Service) | ForEach-Object { [string]$_ }) -join '|'
   }
   [string[]]$sorted = @($lines)
   [Array]::Sort($sorted, [StringComparer]::Ordinal)
@@ -424,6 +426,44 @@ try {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   while ($sw.Elapsed.TotalSeconds -lt 30 -and @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count -lt $nRules) { Start-Sleep -Milliseconds 250 }
   foreach ($s in $tcpSites) { Check "firewall back on, rules back: TCP to $s blocked" blocked { P tcp $s 443 } }
+
+  Write-Host '8b. -BlockServices: a rule bound to the card with the service filter, kept by the guard, Refresh and the policy'
+  # a service that is not installed: Up warns and adds the rule, which is all this needs (the real-firewall test shows it blocks)
+  $bs = 'AirtightE2eSvc'
+  function Get-SvcRules { @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like "*service $bs *" }) }
+  function Test-SvcRule {
+    $r = @(Get-SvcRules)
+    if ($r.Count -ne 1) { return $false }
+    $cards = @(($r[0] | Get-NetFirewallInterfaceFilter).InterfaceAlias | ForEach-Object { [string]$_ } | Where-Object { $_ -and $_ -ne 'Any' })
+    ([string]($r[0] | Get-NetFirewallServiceFilter).Service -eq $bs) -and $cards.Count -ge 1 -and [string]$r[0].Action -eq 'Block'
+  }
+  # an installed copy that is not this script: Up only warns (it never writes the copy) and still adds the rule
+  Add-Content -LiteralPath $copy -Value '# an older copy'
+  $changed = (Get-FileHash $copy).Hash
+  Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns -BlockServices $bs
+  Check 'Up -BlockServices: the service rule is on the card, with the service filter' ok { Test-SvcRule }
+  Check '  ... with an installed copy that differs, Up warns and leaves the copy alone' ok { ([string](Get-Content (Join-Path $W 'ks.log') -Raw)) -match 'run InstallGuard / InstallHelper again' -and (Get-FileHash $copy).Hash -eq $changed }
+  Ks InstallGuard
+  $since = [datetime]::UtcNow
+  $back = Wait-GuardStatus $since 40
+  Check '  ... InstallGuard again: the guard finds the new rule set intact (same fingerprint)' ok { $back -and $back.ok -and $back.detail -eq 'intact' }
+  $nRules = @(Get-NetFirewallRule -Group Airtight).Count
+  $snapBefore = Get-RuleSnapshot
+  $cut = [datetime]::UtcNow
+  Get-SvcRules | Remove-NetFirewallRule
+  $st = Wait-GuardStatus $cut 40 'rearmed'
+  Write-Host "    guard.json: $(Show-GuardStatus $st)"
+  Check 'the service rule removed: the guard puts it back, with its filter, and its fingerprint matches' ok { $st -and $st.ok -and (Test-SvcRule) }
+  Check '  ... the same rule set as before' ok { (Get-RuleSnapshot) -eq $snapBefore }
+  Ks Refresh
+  Check 'Refresh keeps the service rule' ok { Test-SvcRule }
+  Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns
+  Check 'a new Up without -BlockServices drops it' ok { -not @(Get-SvcRules).Count }
+  $script:policyTouched = $true
+  Ks Policy -Key block-services -Value $bs -Apply
+  Check 'Policy -Key block-services ... -Apply adds it in the same run' ok { Test-SvcRule }
+  Ks Policy -Key block-services -Value off -Apply
+  Check '  ... and -Value off -Apply takes it away' ok { -not @(Get-SvcRules).Count -and -not (Test-Path -LiteralPath $policyFile) }
   Ks Down
   Start-Sleep 8
   Check 'Down clears the last automatic leak test' ok { -not (Test-Path -LiteralPath $stJson) }

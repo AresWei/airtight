@@ -264,7 +264,7 @@ The [acceptance workflow](.github/workflows/accept.yml) also installs the real `
 ## Good to know
 
 - **Losing connectivity is by design.** With the kill switch on, nothing reaches the internet unless the proxy is running. Run `down` when you need a direct connection.
-- **Direct sites need the core to be recognisable.** The kill switch lets the proxy core's own connections through (so your country's sites still load) when the core runs as root on macOS or as SYSTEM in service mode on Windows, and on Linux when the config sets `routing-mark` (generated configs do). `doctor` tells you if it can't. Add `--no-core-direct` / `-NoCoreDirect` to block those too.
+- **Direct sites need the core to be recognisable.** The kill switch lets the proxy core's own connections through (so your country's sites still load) when the core runs as root on macOS or as SYSTEM in service mode on Windows, and on Linux when the config sets `routing-mark` (generated configs do). `doctor` tells you if it can't. Add `--no-core-direct` / `-NoCoreDirect` to block those too. On Windows, letting SYSTEM through lets every LocalSystem service through as well: `Doctor` lists the third-party ones, and `-BlockServices NAME` blocks the ones you name.
 - **Node addresses change.** If the proxy stops connecting after your provider updates nodes, run `refresh`.
 - **LAN traffic is allowed** (printers, NAS, casting), but DNS to LAN addresses is blocked. Use `--no-lan` / `-NoLan` for the strictest mode, or `--trusted-lan` / `-TrustedLan` to open it only on networks you marked with `trust`.
 - **Other VPNs are blocked too.** A work VPN can't reach its server while the switch is on. Let it through with `--allow-vpn HOST` / `-AllowVpn HOST`; a landing node is never let through this way.

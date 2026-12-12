@@ -286,7 +286,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 ## 须知
 
 - **会断网是设计如此**：kill switch 启用后，代理没运行就上不了网。需要临时直连请执行 `down`。
-- **直连网站要求内核可被识别**：macOS 上内核以 root 运行、Windows 上内核在服务模式下以 SYSTEM 运行、Linux 上配置设置了 `routing-mark`（生成的配置已包含）时，kill switch 会放行代理内核自己的连接，所在国家的网站照常可用。做不到时 `doctor` 会提示。加 `--no-core-direct` / `-NoCoreDirect` 可连这些也一并拦截。
+- **直连网站要求内核可被识别**：macOS 上内核以 root 运行、Windows 上内核在服务模式下以 SYSTEM 运行、Linux 上配置设置了 `routing-mark`（生成的配置已包含）时，kill switch 会放行代理内核自己的连接，所在国家的网站照常可用。做不到时 `doctor` 会提示。加 `--no-core-direct` / `-NoCoreDirect` 可连这些也一并拦截。Windows 上放行 SYSTEM 也就放行了所有以 LocalSystem 运行的服务：`Doctor` 会列出其中的第三方服务，`-BlockServices 服务名` 拦截你指定的那些。
 - **节点地址会变**：机场换 IP 后若代理连不上，执行 `refresh`。
 - **局域网默认放行**（打印机、NAS、投屏），但发往局域网的 DNS 默认封锁。追求极致可加 `--no-lan` / `-NoLan`，或用 `--trusted-lan` / `-TrustedLan` 只在用 `trust` 标记过的网络上开放局域网。
 - **其他 VPN 也会被拦**：kill switch 开启时，公司 VPN 等连不上自己的服务器。用 `--allow-vpn HOST` / `-AllowVpn HOST` 放行它；落地节点不会因此被放行。
