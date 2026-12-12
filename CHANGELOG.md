@@ -6,13 +6,13 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 - **Windows: what was left from 2.2.0's review.** The app's own Windows paths (its state folder, the helper's copy, the PowerShell it starts) now come from Windows too, not from environment variables the user can set. In a service's image path, any `%name%` (not only `%SystemRoot%`) is read the way the service manager reads it, so an elevated `Doctor` names the right program. An elevated run ignores the leak test's test hook (`AIRTIGHT_SELFTEST_FORCE`) if it comes from the user's environment. When a later run clears out old run folders, it skips a junction before reading anything inside it. The launcher's own messages (a refused folder, a run that stopped early, a script that was not the checked one) are in the app's language.
 - **The app's window no longer flashes white in dark mode.** It opens with the page's own background for the system theme, and follows the theme when it changes.
-- **Light mode: small text meets WCAG AA everywhere.** In the app and on the website, the grey, green and red text colours are a shade darker (from as low as 3.9:1 to at least 4.6:1). Small amber text uses a darker amber; amber borders and large text are unchanged. The diagrams use the same colours.
+- **Light mode: small text meets WCAG AA everywhere.** In the app and on the website, the grey, green and red text colours are a shade darker (from as low as 3.9:1 to at least 4.6:1). Small amber text (and the audit's grade letter) uses a darker amber; amber borders and lines are unchanged. The diagrams use the same colours, and the UI tests now check every text in light mode too.
 
 中文说明：
 
 - **Windows：收尾 2.2.0 审查时留下的几处。** 应用自己用到的 Windows 路径（状态文件夹、助手的副本、它启动的 PowerShell）也改为向 Windows 询问，不再读用户能改的环境变量。服务路径里的 `%变量%`（不只是 `%SystemRoot%`）按服务管理器的方式解析，提权的 `Doctor` 能认出正确的程序。提权运行会忽略来自用户环境的泄漏测试开关（`AIRTIGHT_SELFTEST_FORCE`）。之后的运行清理旧的运行文件夹时，遇到联接点（junction）会直接跳过，不读取里面的任何内容。启动器自己的提示（文件夹被拒绝、运行提前停止、脚本不是校验过的那份）改为跟随应用的语言。
 - **深色模式下打开应用窗口不再闪白。** 窗口一打开就用页面本身的背景色，系统切换主题时也会跟着变。
-- **浅色模式：小号文字全部达到 WCAG AA。** 应用和网站上的灰色、绿色、红色文字都加深了一点（对比度最低从 3.9:1 提高到至少 4.6:1）；小号琥珀色文字改用更深的琥珀色，琥珀色的边框和大号文字不变。示意图也用同一套颜色。
+- **浅色模式：小号文字全部达到 WCAG AA。** 应用和网站上的灰色、绿色、红色文字都加深了一点（对比度最低从 3.9:1 提高到至少 4.6:1）；小号琥珀色文字（以及配置体检的评级字母）改用更深的琥珀色，琥珀色的边框和线条不变。示意图也用同一套颜色，界面测试现在也会检查浅色模式下的每一处文字。
 
 ## [2.2.0]
 

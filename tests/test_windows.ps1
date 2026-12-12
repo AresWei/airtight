@@ -78,6 +78,8 @@ Assert-Eq 'svc-image-vars' @((ConvertTo-ServiceImage '"%ProgramFiles%\Foo\foo.ex
     (ConvertTo-ServiceImage '%AirtightNoSuchVar%\c.exe'), (ConvertTo-ServiceImage '%ProgramData%\d\d.exe')) `
   @("$([Environment]::GetFolderPath('ProgramFiles'))\Foo\foo.exe", 'C:\a\b.exe', 'C:\Windows\%AirtightNoSuchVar%\c.exe', "$CommonDataDir\d\d.exe")
 Remove-Item Env:AirtightNoSuchVar; $env:ProgramFiles = $pf
+# a system variable as stored (ComSpec is %SystemRoot%\system32\cmd.exe), its %SystemRoot% from Windows, not this process's
+Assert-Eq 'svc-image-sysvar' @(ConvertTo-ServiceImage '%ComSpec% /c x') @('C:\Windows\system32\cmd.exe')
 # Policy: block-services like allow-vpn, every name checked
 $p = ConvertFrom-PolicyText @('block-services=CoworkVMService, Foo  bad;svc Any', 'block-services=Foo Bar')
 Assert-Eq 'policy-svc'         @($p.BlockServices) @('CoworkVMService', 'Foo', 'Bar')

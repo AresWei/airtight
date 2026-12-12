@@ -476,7 +476,7 @@ def killswitch_flow(t) -> SVG:
         if i < 3:
             s.arrow(x + bw + 2, 186, x + bw + gap - 2, 186, SEALED)
     s.rect(40, 290, 920, 152, PLATE, SEAM, rx=16)
-    s.text(64, 322, t["kf_daily"], 16, 700, AMBER)
+    s.text(64, 322, t["kf_daily"], 16, 700, AMBER_TEXT)
     dw = 206
     for i, (unix, win, desc) in enumerate(t["kf_daily_items"]):
         x = 64 + i * (dw + 18)
@@ -515,7 +515,7 @@ def regions(t) -> SVG:
     s.text(88, y + 19, t["rg_legend_proxy"], 13, 600, SEALED)
     lx = 88 + tw(t["rg_legend_proxy"], 13) + 36
     s.add(f'<line x1="{lx}" y1="{y+14}" x2="{lx+36}" y2="{y+14}" stroke="{AMBER}" stroke-width="2.5" stroke-dasharray="6 5"/>')
-    s.text(lx + 44, y + 19, t["rg_legend_direct"], 13, 600, AMBER)
+    s.text(lx + 44, y + 19, t["rg_legend_direct"], 13, 600, AMBER_TEXT)
     return s
 
 

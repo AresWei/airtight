@@ -519,11 +519,10 @@ function Test-BlockServices([string[]]$Names) {
   }
 }
 
-# The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
-# resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
 # A %name% in a service's image path as the service manager reads it: from Windows and the system's environment, never
-# this process's, which an elevated run takes from the user (HKCU\Environment). An unknown name stays as it is.
-function Get-SystemVariable([string]$Name, [string]$Else) {
+# this process's, which an elevated run takes from the user (HKCU\Environment). An unknown name stays as it is. A system
+# variable is read as stored (not expanded with this process's environment), and the %names% in it once more, the same way.
+function Get-SystemVariable([string]$Name, [string]$Else, [switch]$Inner) {
   $root = ([string]$WindowsDir).TrimEnd('\')
   switch -regex ($Name) {
     '^(SystemRoot|windir)$' { return $root }
@@ -532,11 +531,15 @@ function Get-SystemVariable([string]$Name, [string]$Else) {
     '^ProgramFiles\(x86\)$' { return [Environment]::GetFolderPath('ProgramFilesX86') }
     '^(ProgramData|ALLUSERSPROFILE)$' { return [string]$CommonDataDir }
   }
-  $v = [Environment]::GetEnvironmentVariable($Name, 'Machine')
+  if ($Inner) { return $Else }   # one level: a system variable inside a system variable stays as it is
+  $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue
+  $v = if ($key) { [string]$key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames') }
   if (-not $v) { return $Else }
-  $v -ireplace '%(SystemRoot|windir)%', $root.Replace('$', '$$')
+  [regex]::Replace($v, '%([^%\\]+)%', { param($m) Get-SystemVariable $m.Groups[1].Value $m.Value -Inner })
 }
 
+# The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
+# resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
 function ConvertTo-ServiceImage([string]$ImagePath) {
   $root = ([string]$WindowsDir).TrimEnd('\')
   $t = [regex]::Replace(([string]$ImagePath).Trim(), '%([^%\\]+)%', { param($m) Get-SystemVariable $m.Groups[1].Value $m.Value })

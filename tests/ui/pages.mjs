@@ -111,6 +111,8 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
         const light = await colours(page, sels);
         check(`[${tag}] light: the page keeps its light tokens`, light.body.bg === LIGHT.chamber && light.body.ink === LIGHT.ink && light[how.card].bg === LIGHT.plate, JSON.stringify(light));
         await page.screenshot({ path: path.join(shots, `${tag}-light.png`), fullPage: true });
+        const al = await audit(page);
+        check(`[${tag}] light: every text shown is readable (AA), ${al.texts} checked`, al.texts > 20 && al.low.length === 0, al.low.slice(0, 6).join("; "));
 
         await page.emulateMedia({ colorScheme: "dark" });   // the system switches: the page follows at once
         const dark = await colours(page, sels);

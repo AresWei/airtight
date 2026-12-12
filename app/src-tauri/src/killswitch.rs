@@ -1229,6 +1229,38 @@ mod tests {
     /// copy is gone. Also: a top folder that keeps Program Files' ACL (TrustedInstaller may write) is fine; a level of
     /// Program Files\Airtight Kill Switch\run that is not for administrators only (owned by the user, writable by Users,
     /// or a junction) is refused, nothing is written and nothing in it is deleted; old copies and old outputs are swept.
+    /// The folders the app and the scripts take from Windows stay the same with SystemRoot, windir, SystemDrive,
+    /// ProgramData, ALLUSERSPROFILE and ProgramFiles set to other folders (as HKCU\Environment could set them for an
+    /// elevated run): the test runs itself again with those set, and asks PowerShell the same way the scripts do
+    #[cfg(windows)]
+    #[test]
+    fn known_folders_do_not_come_from_the_environment() {
+        let mine = || [KnownFolder::Windows, KnownFolder::ProgramData, KnownFolder::ProgramFiles].map(|f| known_folder(f).unwrap_or_default()).join("|");
+        let ask = "[Environment]::GetFolderPath('Windows') + '|' + [Environment]::GetFolderPath('CommonApplicationData') + '|' + [Environment]::GetFolderPath('ProgramFiles')";
+        let poison = |c: &mut Command| {
+            for (k, v) in [("SystemRoot", r"D:\NotWindows"), ("windir", r"D:\NotWindows"), ("SystemDrive", "D:"), ("ProgramData", r"D:\Evil"), ("ALLUSERSPROFILE", r"D:\Evil"), ("ProgramFiles", r"D:\Evil")] {
+                c.env(k, v);
+            }
+        };
+        if let Ok(want) = std::env::var("AIRTIGHT_KF_WANT") {
+            assert_eq!(mine(), want, "the app's, with the environment set elsewhere");
+            return;
+        }
+        let want = mine();
+        assert!(want.split('|').all(|p| p.len() > 3), "{want}");
+        let mut me = Command::new(std::env::current_exe().unwrap());
+        me.args(["--exact", "killswitch::tests::known_folders_do_not_come_from_the_environment", "--nocapture"]).env("AIRTIGHT_KF_WANT", &want);
+        poison(&mut me);
+        let o = me.output().unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        // Windows PowerShell's own lookups (the launcher's and the script's), from its full path
+        let mut ps = new_command(Os::Windows, &powershell(), &["-NoProfile", "-Command", ask].map(String::from));
+        poison(&mut ps);
+        let o = ps.output().unwrap();
+        let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        assert!(theirs.eq_ignore_ascii_case(&want), "PowerShell's, with the environment set elsewhere: {theirs} (not {want}) {}", String::from_utf8_lossy(&o.stderr));
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_verified_powershell_runs_only_the_unchanged_script() {
