@@ -57,6 +57,15 @@ const T = {
       ["20,000", "fuzzed configs per run", "none may crash the audit or its one-click fix"]],
     tFoot: "Also on every push: the app and the web pages in Chromium and WebKit, light and dark, and in the real app window on Linux and Windows. Before release: the installers on hosted macOS and Windows. Every night: 200 kills.",
     win: "Airtight",
+    cEyebrow: "Leak check",
+    cHead: "Proof, not<br>a promise",
+    cSub: "Open it on the device you want to test, with the proxy on. Every check runs in your browser and nothing is uploaded.",
+    cFeats: ["One exit, and the one you expected",
+      "UDP leaves where TCP does (what WebRTC sees)",
+      "No public address readable through WebRTC",
+      "No IPv6 path around the proxy",
+      "DNS resolvers outside your country, cross-checked"],
+    cFoot: "Safari on iPhone included · nothing to install",
   },
   zh: {
     eyebrow: "桌面应用",
@@ -90,6 +99,15 @@ const T = {
       ["2 万", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
     tFoot: "每次推送还会在 Chromium、WebKit 中以亮色、深色检查应用和网页，并在 Linux、Windows 的真实应用窗口里检查；发布前在托管的 macOS 和 Windows 上安装真实安装包，每晚再杀 200 次内核。",
     win: "Airtight",
+    cEyebrow: "泄漏检测",
+    cHead: "不靠承诺，<br>拿结果说话",
+    cSub: "在要检测的设备上打开，开着代理即可。<br>所有检测都在浏览器里完成，不上传任何数据。",
+    cFeats: ["出口只有一个，而且是你预期的那个",
+      "UDP 和 TCP 从同一个出口出去（WebRTC 看到的）",
+      "WebRTC 读不到任何公网地址",
+      "没有绕开代理的 IPv6",
+      "DNS 解析服务器不在你所在的国家，交叉核对"],
+    cFoot: "iPhone 的 Safari 也能用 · 无需安装",
   },
 };
 
@@ -272,7 +290,7 @@ function tested(t, lang) {
 
 // The leak checker (docs/check) after a full run. Every address is a documentation one: the exit 203.0.113.50
 // (TEST-NET-3) in the US, a resolver 198.51.100.53 (TEST-NET-2); no IPv6, and WebRTC shows only an mDNS name.
-async function checkerShot(browser, lang, dark, file) {
+async function checkerShot(browser, lang, dark) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: "en-US",
     timezoneId: "America/Los_Angeles", colorScheme: dark ? "dark" : "light" });
   const exit = "203.0.113.50";
@@ -313,12 +331,58 @@ async function checkerShot(browser, lang, dark, file) {
   await page.goto(pathToFileURL(path.resolve("docs/check/index.html")).href + (lang === "zh" ? "?lang=zh" : ""));
   const r = await page.evaluate(() => window.airtightCheck({ home: "CN", expect: "203.0.113.50", rounds: 12 }));
   if (r.verdict !== "pass") throw new Error(`checker: ${JSON.stringify(r)}`);
+  // an iPhone shows the page in its system font: Inter stands in for it (the runner has neither SF nor Segoe)
+  await page.addStyleTag({ content: `body, button, label, .verdict, .tally { font-family: ${SANS} !important; }` });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);   // the ring's arcs finish their transition
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  await page.screenshot({ path: file, fullPage: true });
+  const png = await page.screenshot({ fullPage: true });
   await ctx.close();
-  console.log(`wrote ${path.relative(process.cwd(), file)}`);
+  return png.toString("base64");
+}
+
+// The leak checker on a phone, beside what it checks
+function checkerHero(t, lang, shot, c = C) {
+  const check = icon.check.replaceAll(C.sealed, c.sealed);
+  const dark = c !== C;
+  return base(1280, 720, lang, c) + `<style>
+  .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 560px; display: flex; flex-direction: column; justify-content: center; }
+  h1 { font-size: 50px; line-height: 1.08; margin: 22px 0 18px; }
+  .sub { font-size: 18px; line-height: 1.55; color: ${c.muted}; max-width: 530px; }
+  ul { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 12px; }
+  li { display: flex; gap: 12px; align-items: center; font-size: 15.5px; line-height: 1.35; font-weight: 500; }
+  li svg { flex: none; }
+  .foot { margin-top: 26px; font: 500 13px/1 ${MONO}; color: ${c.muted}; letter-spacing: .01em; }
+  /* the phone rises from the bottom edge: its screen shows the page's first screen and a little more */
+  .bleed { position: absolute; left: 744px; top: 64px; width: 392px; height: 760px; border-radius: 58px;
+    background: ${dark ? "#2A3742" : "#1B2732"}; padding: 12px;
+    box-shadow: 0 0 0 1.5px ${dark ? "rgba(255,255,255,.10)" : "rgba(19,40,59,.25)"}, 0 50px 100px -30px rgba(${c.inkRgb},${dark ? .7 : .45}),
+      0 18px 40px -16px rgba(${c.inkRgb},${dark ? .5 : .25}), inset 0 0 0 2px rgba(255,255,255,.06); }
+  .screen { position: relative; width: 368px; height: 736px; border-radius: 47px; overflow: hidden; background: ${c.chamber}; }
+  .screen img { width: 390px; display: block; transform: scale(${368 / 390}); transform-origin: 0 0; margin-top: 46px; }
+  .status { position: absolute; left: 0; right: 0; top: 0; height: 46px; display: flex; align-items: center; justify-content: space-between;
+    padding: 4px 30px 0 34px; font: 600 15px/1 ${SANS}; color: ${c.ink}; background: ${c.chamber}; z-index: 1; }
+  .island { position: absolute; left: 50%; top: 11px; width: 108px; height: 31px; margin-left: -54px; border-radius: 20px; background: #05090D; z-index: 2; }
+  .bars { display: flex; gap: 5px; align-items: center; }
+  .bars i { display: block; width: 3.5px; border-radius: 1px; background: ${c.ink}; }
+  .batt { width: 25px; height: 12px; border-radius: 3.5px; border: 1.2px solid ${c.ink}; opacity: .9; padding: 1.5px; margin-left: 4px; }
+  .batt b { display: block; height: 100%; width: 72%; border-radius: 1.5px; background: ${c.ink}; }
+  .glow { position: absolute; left: 774px; top: 600px; width: 340px; height: 100px; border-radius: 50%;
+    background: rgba(${c.sealedRgb},${dark ? .22 : .16}); filter: blur(48px); }
+</style></head><body>
+  <div class="left">
+    <div><span class="eyebrow"><i></i>${t.cEyebrow}</span></div>
+    <h1>${t.cHead}</h1>
+    <p class="sub">${t.cSub}</p>
+    <ul>${t.cFeats.map((f) => `<li>${check}<span>${f}</span></li>`).join("")}</ul>
+    <p class="foot">${t.cFoot}</p>
+  </div>
+  <div class="glow"></div>
+  <div class="bleed"><div class="screen">
+    <div class="status"><span>9:41</span><span class="bars"><i style="height:5px"></i><i style="height:7.5px"></i><i style="height:10px"></i><i style="height:12px"></i><span class="batt"><b></b></span></span></div>
+    <div class="island"></div>
+    <img src="data:image/png;base64,${shot}">
+  </div></div>
+</body></html>`;
 }
 
 async function render(browser, html, w, h, file) {
@@ -327,7 +391,7 @@ async function render(browser, html, w, h, file) {
   await page.setContent(html, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   // nothing may run past the picture's edge
-  const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest(".view")).filter((e) => {
+  const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest(".view, .bleed")).filter((e) => {
     const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
   }).map((e) => e.className || e.tagName));
   if (over.length) throw new Error(`${file}: runs past the edge: ${over.join(", ")}`);
@@ -342,8 +406,8 @@ for (const lang of ["en", "zh"]) {
   const t = T[lang];
   await render(browser, hero(t, lang, await protectShot(browser, lang, false)), 1280, 720, path.join(out, lang, "app-protect.png"));
   await render(browser, hero(t, lang, await protectShot(browser, lang, true), D), 1280, 720, path.join(out, lang, "app-protect-dark.png"));
-  await checkerShot(browser, lang, false, path.join(out, lang, "checker-result.png"));
-  await checkerShot(browser, lang, true, path.join(out, lang, "checker-result-dark.png"));
+  await render(browser, checkerHero(t, lang, await checkerShot(browser, lang, false)), 1280, 720, path.join(out, lang, "checker-result.png"));
+  await render(browser, checkerHero(t, lang, await checkerShot(browser, lang, true), D), 1280, 720, path.join(out, lang, "checker-result-dark.png"));
   await render(browser, guard(t, lang), 1280, 720, path.join(out, lang, "guard.png"));
   await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
 }

@@ -71,7 +71,7 @@ dns = "balanced"   # 改用国内 DoH：国内网站更快，但国内 DNS 服�
 
 ## 5. 检测
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="../images/zh/checker-result-dark.png"><img src="../images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="300"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="../images/zh/checker-result-dark.png"><img src="../images/zh/checker-result.png" alt="手机上的泄漏检测页跑完一遍：密封，7 项全部通过（模拟数据）" width="100%"></picture></p>
 <p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 在 iPhone 上开着 Shadowrocket，用 Safari 打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)，填入落地 IP 后开始检测。
