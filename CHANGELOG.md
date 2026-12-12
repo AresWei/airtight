@@ -4,6 +4,8 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+## [2.1.0]
+
 - **Windows kill switch: `-BlockServices` for services that run as SYSTEM.** The main block rule lets SYSTEM through so a core in service mode keeps DIRECT, and that let every LocalSystem service through too, so a third-party one could connect straight out while the core or the TUN was down. `Up -BlockServices NAME[,NAME]`, or the policy key `block-services` for the desktop app and the helper, gives each named service its own block rule, matched by its service SID; the core and other SYSTEM processes are unchanged. `Doctor` lists third-party LocalSystem services and says which a rule can match. If you have the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once after updating Airtight: an older installed copy would rebuild these rules without their service filter (they then block all of SYSTEM) and ignore `block-services`; `Up` warns while the copy differs. Tested on a real firewall in CI. Reported in #1, thanks to @SouleRed.
 
 中文说明：
