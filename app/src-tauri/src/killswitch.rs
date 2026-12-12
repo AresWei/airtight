@@ -64,7 +64,7 @@ pub fn state_dir(os: Os) -> std::path::PathBuf {
     match os {
         Os::Linux => "/etc/airtight".into(),
         Os::MacOs => "/Library/Application Support/Airtight".into(),
-        Os::Windows => Path::new(&std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into())).join("Airtight"),
+        Os::Windows => Path::new(&known_folder(KnownFolder::ProgramData).unwrap_or_else(|| r"C:\ProgramData".into())).join("Airtight"),
     }
 }
 
@@ -89,7 +89,7 @@ pub fn helper_copy(os: Os) -> std::path::PathBuf {
     match os {
         Os::Linux => "/usr/local/sbin/airtight".into(),
         Os::MacOs => "/Library/Application Support/Airtight/bin/airtight.sh".into(),
-        Os::Windows => Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
+        Os::Windows => Path::new(&known_folder(KnownFolder::ProgramFiles).unwrap_or_else(|| r"C:\Program Files".into()))
             .join("Airtight Kill Switch")
             .join("bin")
             .join("airtight.ps1"),
@@ -316,7 +316,54 @@ pub fn services_command(path: &str) -> (String, Vec<String>) {
 
 /// Windows PowerShell on this computer
 pub fn powershell() -> String {
-    windows_powershell(std::env::var("SystemRoot").ok())
+    windows_powershell(known_folder(KnownFolder::Windows))
+}
+
+/// The Windows folders the app needs, as Windows says (SHGetKnownFolderPath), not from the environment: SystemRoot,
+/// ProgramData and ProgramFiles there are the user's to set (HKCU\Environment), and the app runs and reads from them
+#[derive(Clone, Copy)]
+pub enum KnownFolder {
+    Windows,
+    ProgramData,
+    ProgramFiles,
+}
+
+#[cfg(windows)]
+pub fn known_folder(folder: KnownFolder) -> Option<String> {
+    // read by Windows, not by Rust
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct Guid(u32, u16, u16, [u8; 8]);
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHGetKnownFolderPath(id: *const Guid, flags: u32, token: *mut std::ffi::c_void, path: *mut *mut u16) -> i32;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoTaskMemFree(p: *mut std::ffi::c_void);
+    }
+    let id = match folder {
+        KnownFolder::Windows => Guid(0xF38BF404, 0x1D43, 0x42F2, [0x93, 0x05, 0x67, 0xDE, 0x0B, 0x28, 0xFC, 0x23]),
+        KnownFolder::ProgramData => Guid(0x62AB5D82, 0xFDC1, 0x4DC3, [0xA9, 0xDD, 0x07, 0x0D, 0x1D, 0x49, 0x5D, 0x97]),
+        KnownFolder::ProgramFiles => Guid(0x905E63B6, 0xC1BF, 0x494E, [0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A]),
+    };
+    let mut p: *mut u16 = std::ptr::null_mut();
+    // SAFETY: the out pointer is ours; Windows allocates the string, which is read up to its NUL and freed here, also
+    // when the call fails (then it may be null, which CoTaskMemFree accepts)
+    unsafe {
+        let hr = SHGetKnownFolderPath(&id, 0, std::ptr::null_mut(), &mut p);
+        let path = (hr >= 0 && !p.is_null()).then(|| {
+            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+        });
+        CoTaskMemFree(p.cast());
+        path.filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn known_folder(_: KnownFolder) -> Option<String> {
+    None
 }
 
 /// How every program the kill switch needs is started: with its arguments as they are (never through a shell), and on
@@ -520,8 +567,17 @@ pub fn elevated(os: Os, path: &str, hash: &str, lang: &str, args: &[String], run
                 format!("$o = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Airtight Kill Switch\\run\\{run}\\output.txt'"),
                 "[Console]::OutputEncoding = [Text.Encoding]::UTF8".to_string(),
                 "try { if (Test-Path -LiteralPath $o) { [Console]::Out.Write(([IO.File]::ReadAllText($o)).TrimStart([char]0xFEFF)) }".to_string(),
-                "elseif ($p.ExitCode -eq 90) { [Console]::Out.Write('Airtight: Program Files\\Airtight Kill Switch is not for administrators only; refusing to run the kill switch script there.') }".to_string(),
-                "elseif ($p.ExitCode -ne 0) { [Console]::Out.Write('Airtight: the elevated run stopped before it could write anything (exit ' + $p.ExitCode + ').') } } catch { [Console]::Error.WriteLine($_.Exception.Message) }".to_string(),
+                // the app's language: what the script would have said, had it run
+                format!("elseif ($p.ExitCode -eq 90) {{ [Console]::Out.Write('{}') }}", if lang == "zh" {
+                    "Airtight：Program Files\\Airtight Kill Switch 不是只有管理员能改，拒绝在那里运行 kill switch 脚本。"
+                } else {
+                    "Airtight: Program Files\\Airtight Kill Switch is not for administrators only; refusing to run the kill switch script there."
+                }),
+                format!("elseif ($p.ExitCode -ne 0) {{ [Console]::Out.Write({}) }} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message) }}", if lang == "zh" {
+                    "'Airtight：提权运行在写出任何内容之前就停止了（退出码 ' + $p.ExitCode + '）。'"
+                } else {
+                    "'Airtight: the elevated run stopped before it could write anything (exit ' + $p.ExitCode + ').'"
+                }),
                 "exit $p.ExitCode".to_string(),
             ]
             .join("\n");
@@ -599,6 +655,8 @@ const WIN_LAUNCHER: &str = r#"$ErrorActionPreference = 'Stop'
 # (.NET only on this line: a cmdlet here could still load from the user's path)
 $env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules') + ';' + [System.IO.Path]::Combine([System.Environment]::GetFolderPath('ProgramFiles'), 'WindowsPowerShell\Modules')
 $ProgressPreference = 'SilentlyContinue'
+# a test hook (a leak test while the switch is off) only the drills set, never one from the user's environment
+$env:AIRTIGHT_SELFTEST_FORCE = $null
 $env:AIRTIGHT_LANG = '@LANG@'
 $env:AIRTIGHT_SHA = '@SHA@'
 $atScript = @SCRIPT@
@@ -661,19 +719,21 @@ try {
   $atBytes = [System.IO.File]::ReadAllBytes($atScript)
   $atSha = [System.Security.Cryptography.SHA256]::Create()
   if ([System.BitConverter]::ToString($atSha.ComputeHash($atBytes)).Replace('-', '') -ne '@SHA@') {
-    'Airtight: the kill switch script on disk differs from the one in the app; refusing to run it.' | Out-File -LiteralPath $atOut -Encoding utf8
+    $atMsg = if ($env:AIRTIGHT_LANG -eq 'zh') { 'Airtight：磁盘上的 kill switch 脚本与应用里的不一致，拒绝运行。' } else { 'Airtight: the kill switch script on disk differs from the one in the app. Refusing to run it.' }
+    $atMsg | Out-File -LiteralPath $atOut -Encoding utf8
     exit 90
   }
 
   # 4. Sweep what earlier runs left, one folder at a time, never through a junction: the output of a finished run (no
   #    copy left in it) after ten minutes, a copy left by a run that was killed after a day
   foreach ($atOld in @(Get-ChildItem -LiteralPath $atRunRoot -Directory -Force -ErrorAction SilentlyContinue)) {
+    # only a run's folder, not this one, and not a junction: nothing in it is read before that
+    if ($atOld.Name -notmatch '^[0-9a-f]{32}$' -or $atOld.Name -eq $atRunId -or ($atOld.Attributes -band $atLink)) { continue }
     $atAge = [DateTime]::UtcNow - $atOld.CreationTimeUtc
     $atDone = -not @(Get-ChildItem -LiteralPath $atOld.FullName -Filter '*.ps1' -Force -ErrorAction SilentlyContinue).Count
     $atOldOut = Join-Path $atOld.FullName 'output.txt'
     $atQuiet = (Test-Path -LiteralPath $atOldOut) -and ([DateTime]::UtcNow - [System.IO.File]::GetLastWriteTimeUtc($atOldOut)).TotalMinutes -gt 10
-    $atStale = $atOld.Name -match '^[0-9a-f]{32}$' -and $atOld.Name -ne $atRunId -and ($atAge.TotalDays -gt 1 -or ($atDone -and $atQuiet))
-    if (-not $atStale -or ($atOld.Attributes -band $atLink)) { continue }
+    if (-not ($atAge.TotalDays -gt 1 -or ($atDone -and $atQuiet))) { continue }
     try {
       foreach ($atOldFile in @(Get-ChildItem -LiteralPath $atOld.FullName -File -Force)) {
         if (-not ($atOldFile.Attributes -band $atLink)) { Remove-Item -LiteralPath $atOldFile.FullName -Force }
@@ -695,7 +755,8 @@ try {
   # 6. Hold the copy open until the end (read only; others may only read it) and check it again from that open file
   $atHeld = [System.IO.File]::Open($atCopy, 'Open', 'Read', 'Read')
   if ([System.BitConverter]::ToString($atSha.ComputeHash($atHeld)).Replace('-', '') -ne '@SHA@') {
-    'Airtight: the protected copy of the kill switch script is not the one checked; refusing to run it.' | Out-File -LiteralPath $atOut -Encoding utf8
+    $atMsg = if ($env:AIRTIGHT_LANG -eq 'zh') { 'Airtight：kill switch 脚本受保护的副本不是校验过的那份，拒绝运行。' } else { 'Airtight: the protected copy of the kill switch script is not the one checked. Refusing to run it.' }
+    $atMsg | Out-File -LiteralPath $atOut -Encoding utf8
     exit 90
   }
 
@@ -952,7 +1013,7 @@ mod tests {
         let inner = win_inner(r"C:\Users\u\AppData\Roaming\x\killswitch\airtight-windows.ps1", "ab", "en", &["Down".into()], "0123456789abcdef0123456789abcdef");
         in_order(&inner, &[
             // modules only from Windows PowerShell's own folders, not the user's (the elevated run gets their environment)
-            "$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')",
+            "$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')", "$env:AIRTIGHT_SELFTEST_FORCE = $null",
             "$atRunId = '0123456789abcdef0123456789abcdef'", "$atCaller = '@CALLER@'", "$atOut = $null",
             // 1. Program Files from Windows; missing levels made for SYSTEM and Administrators; every level checked
             "$atAdmins = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')",
@@ -969,10 +1030,10 @@ mod tests {
             "if ($atCaller -match '^S-1-(5-21|12-1)(-[0-9]+)+$')", "FileSystemAccessRule($atReader, 'Read', 'Allow')",
             "New-Object System.IO.FileStream($atOut, [System.IO.FileMode]::CreateNew", "$atOutAcl)).Dispose()",
             // 3. one read, and those bytes checked
-            "$atBytes = [System.IO.File]::ReadAllBytes($atScript)", "$atSha.ComputeHash($atBytes)", "-ne 'AB'", "refusing", "exit 90",
+            "$atBytes = [System.IO.File]::ReadAllBytes($atScript)", "$atSha.ComputeHash($atBytes)", "-ne 'AB'", "Refusing", "exit 90",
             // 4. what earlier runs left: a finished run's output after ten minutes, a killed run's copy after a day
-            "Get-ChildItem -LiteralPath $atRunRoot -Directory", "'*.ps1'", "GetLastWriteTimeUtc($atOldOut)", "TotalMinutes -gt 10",
-            "'^[0-9a-f]{32}$'", "-ne $atRunId", "TotalDays -gt 1", "-band $atLink", "continue",
+            "Get-ChildItem -LiteralPath $atRunRoot -Directory", "-notmatch '^[0-9a-f]{32}$'", "-eq $atRunId", "-band $atLink", "continue",
+            "'*.ps1'", "GetLastWriteTimeUtc($atOldOut)", "TotalMinutes -gt 10", "TotalDays -gt 1", "continue",
             "-File", "-band $atLink", "Remove-Item -LiteralPath $atOldFile.FullName", "[System.IO.Directory]::Delete($atOld.FullName)",
             // 5. the checked bytes into a new file
             "[System.IO.File]::Open($atCopy, 'CreateNew', 'Write', 'None')", "$atWriter.Write($atBytes, 0, $atBytes.Length)",
@@ -1028,6 +1089,11 @@ mod tests {
         assert!(outer.contains("try { $p = [System.Diagnostics.Process]::Start($si) } catch {") && !outer.contains("Start-Process"), "{outer}");
         assert!(outer.contains("NativeErrorCode -eq 1223) { $code = 1223 }") && outer.contains("\nif (-not $p) { exit $code }\n$p.WaitForExit()\n"), "{outer}");
         assert!(outer.contains("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"), "the caller's SID is filled in");
+        // its own messages in the app's language
+        assert!(outer.contains("拒绝在那里运行") && outer.contains("退出码") && !outer.contains("refusing to run"), "{outer}");
+        let (_, en) = elevated(Os::Windows, r"C:\a.ps1", "abc", "en", &[], "0123456789abcdef0123456789abcdef");
+        let en = en.last().unwrap();
+        assert!(en.contains("refusing to run the kill switch script there") && en.contains("stopped before it could write anything") && !en.contains("退出码"), "{en}");
         // the output is read from this run's folder under Program Files (from Windows); only hex digits of the id get in
         assert!(outer.contains(r"GetFolderPath('ProgramFiles')) 'Airtight Kill Switch\run\0123456789abcdef0123456789abcdef\output.txt'"), "{outer}");
         assert!(!outer.contains("; rm") && !outer.contains("$env:"), "{outer}");
@@ -1190,6 +1256,12 @@ mod tests {
             return;
         }
         let me = ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value");
+        // the app's own paths are the folders Windows names, as the scripts' are
+        let same = |a: &str, b: String| assert!(a.eq_ignore_ascii_case(&b), "{a} is not {b}");
+        same(&known_folder(KnownFolder::Windows).unwrap(), ps("[Environment]::GetFolderPath('Windows')"));
+        same(&state_dir(Os::Windows).to_string_lossy(), Path::new(&ps("[Environment]::GetFolderPath('CommonApplicationData')")).join("Airtight").to_string_lossy().into());
+        same(&helper_copy(Os::Windows).to_string_lossy(), Path::new(&ps("[Environment]::GetFolderPath('ProgramFiles')")).join(r"Airtight Kill Switch\bin\airtight.ps1").to_string_lossy().into());
+        same(&powershell(), ps("[System.IO.Path]::Combine([Environment]::GetFolderPath('System'), 'WindowsPowerShell\\v1.0\\powershell.exe')"));
         let top = Path::new(&ps("[Environment]::GetFolderPath('ProgramFiles')")).join("Airtight Kill Switch");
         let base = top.join("run");
         let fresh = !top.exists();
@@ -1208,7 +1280,8 @@ mod tests {
         // a script that is not the checked one: refused, with the reason in the output and nothing else in the folder
         let (code, text, dir) = run(&"0".repeat(64));
         assert_eq!(code, Some(90), "{text}");
-        assert!(text.contains("refusing") && !text.contains("ran"), "{text}");
+        // in the app's language (zh here), as the script's own messages are
+        assert!(text.contains("拒绝运行") && !text.contains("ran"), "{text}");
         assert_eq!(names(&dir), ["output.txt"], "no copy was made");
         wipe(&dir);
         // -Config and -Apply bind as names, not as values for $B; the copy's folder: owner SYSTEM or Administrators,
@@ -1280,7 +1353,7 @@ mod tests {
             assert!(r.lines().any(|l| l == me), "the non-elevated launcher put the caller's SID in: {r}");
             wipe(&d);
             let (code, out, err, d) = whole(&"0".repeat(64));
-            assert!(code == Some(90) && out.contains("refusing") && !out.contains("ran"), "{code:?} {out} {err}");
+            assert!(code == Some(90) && out.contains("拒绝运行") && !out.contains("ran"), "{code:?} {out} {err}");
             wipe(&d);
         } else {
             eprintln!("UAC prompts here: the non-elevated launcher is checked where it does not (CI)");

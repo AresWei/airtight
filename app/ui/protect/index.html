@@ -7,8 +7,8 @@
 <title>Airtight · Protection and self-test</title>
 <style>
   :root {
-    --chamber: #E6ECF0; --plate: #F5F8FA; --ink: #13283B; --muted: #5C7080; --seam: #C9D4DC;
-    --sealed: #0E7A6B; --amber: #B7791F; --leak: #D23F2A; --focus: #2B63D9;
+    --chamber: #E6ECF0; --plate: #F5F8FA; --ink: #13283B; --muted: #586B7B; --seam: #C9D4DC;
+    --sealed: #0E7668; --amber: #B7791F; --leak: #BF3926; --focus: #2B63D9;
     --item: #FFFFFF; --bar: #EEF2F5; --code-bg: #F5F8FA; --check: #13283B; --focus-bg: #E8EFFC;
     --amber-bg: #FBF3E6; --amber-ink: #6B4510; --amber-text: #8E5D13;
     --seam-halo: rgba(201, 212, 220, .45); --sealed-halo: rgba(14, 122, 107, .18); --amber-halo: rgba(183, 121, 31, .18);
@@ -76,7 +76,7 @@
   ul.nets li { display: flex; gap: 10px; align-items: baseline; }
   ul.nets code { font: 12px var(--mono); color: var(--muted); }
   #net-box button, #pol-vpn-save { padding: 9px 13px; font-size: 14px; }
-  .warn { color: var(--amber); }
+  .warn { color: var(--amber-text); }
 
   /* -- services that run as SYSTEM (Windows) -- */
   a.svc-gap { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 12px; min-height: 44px; border-radius: 10px; font-size: 14px; text-decoration: none; background: var(--amber-bg); color: var(--amber-ink); }
@@ -131,13 +131,13 @@
   .step h3 .n { font: 600 13px var(--mono); color: var(--muted); margin-right: 8px; }
   .step p { margin: 6px 0 10px; font-size: 14px; color: var(--muted); }
   .badge { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--muted); }
-  .badge.established { color: var(--sealed); } .badge.violated { color: var(--leak); } .badge.incomplete { color: var(--amber); }
+  .badge.established { color: var(--sealed); } .badge.violated { color: var(--leak); } .badge.incomplete { color: var(--amber-text); }
   .step button { padding: 9px 13px; font-size: 14px; }
   .step details summary { cursor: pointer; margin: 8px 0 0; }
   .step ul { margin: 10px 0 0; padding-left: 1.2em; font-size: 13px; }
   .step li { margin: 2px 0; }
   .step li b { font-weight: 600; }
-  .st-pass b { color: var(--sealed); } .st-fail b { color: var(--leak); } .st-warn b, .st-unknown b, .st-skip b { color: var(--amber); }
+  .st-pass b { color: var(--sealed); } .st-fail b { color: var(--leak); } .st-warn b, .st-unknown b, .st-skip b { color: var(--amber-text); }
   .verdict { display: flex; gap: 16px; align-items: center; margin-top: 16px; padding: 16px; background: var(--item); border-radius: 12px; border: 1px solid var(--seam); }
   .verdict .big { font-size: 22px; font-weight: 600; }
   .verdict.established .big { color: var(--sealed); } .verdict.violated .big { color: var(--leak); } .verdict.incomplete .big { color: var(--amber); }

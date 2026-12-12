@@ -521,11 +521,25 @@ function Test-BlockServices([string[]]$Names) {
 
 # The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
 # resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
+# A %name% in a service's image path as the service manager reads it: from Windows and the system's environment, never
+# this process's, which an elevated run takes from the user (HKCU\Environment). An unknown name stays as it is.
+function Get-SystemVariable([string]$Name, [string]$Else) {
+  $root = ([string]$WindowsDir).TrimEnd('\')
+  switch -regex ($Name) {
+    '^(SystemRoot|windir)$' { return $root }
+    '^SystemDrive$' { return $root.Substring(0, 2) }
+    '^(ProgramFiles|ProgramW6432)$' { return [Environment]::GetFolderPath('ProgramFiles') }
+    '^ProgramFiles\(x86\)$' { return [Environment]::GetFolderPath('ProgramFilesX86') }
+    '^(ProgramData|ALLUSERSPROFILE)$' { return [string]$CommonDataDir }
+  }
+  $v = [Environment]::GetEnvironmentVariable($Name, 'Machine')
+  if (-not $v) { return $Else }
+  $v -ireplace '%(SystemRoot|windir)%', $root.Replace('$', '$$')
+}
+
 function ConvertTo-ServiceImage([string]$ImagePath) {
   $root = ([string]$WindowsDir).TrimEnd('\')
-  # %SystemRoot% and %windir% as the service manager reads them (the system's), not this process's environment
-  $t = ([string]$ImagePath).Trim() -ireplace '%(SystemRoot|windir)%', $root.Replace('$', '$$')
-  $t = [Environment]::ExpandEnvironmentVariables($t)
+  $t = [regex]::Replace(([string]$ImagePath).Trim(), '%([^%\\]+)%', { param($m) Get-SystemVariable $m.Groups[1].Value $m.Value })
   if ($t.StartsWith('"')) { $t = ($t.Substring(1) -split '"', 2)[0] }
   elseif ($t -match '^(.+?\.exe)(\s|$)') { $t = $Matches[1] }
   if ($t.StartsWith('\??\')) { $t = $t.Substring(4) }

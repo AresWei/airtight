@@ -271,6 +271,15 @@ fn webview2_test_args(env: Option<String>) -> Option<String> {
     (!extra.is_empty()).then(|| format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection {extra}"))
 }
 
+/// The window's background, the page's own (app/ui/index.html) for the system's theme
+fn set_background(window: &tauri::WebviewWindow, theme: Option<tauri::Theme>) {
+    let color = match theme {
+        Some(tauri::Theme::Dark) => tauri::window::Color(0x0E, 0x17, 0x20, 255),
+        _ => tauri::window::Color(0xE6, 0xEC, 0xF0, 255),
+    };
+    let _ = window.set_background_color(Some(color));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -284,9 +293,13 @@ pub fn run() {
             if let Some(args) = webview2_test_args(std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok()) {
                 window = window.additional_browser_args(&args);
             }
-            // started at login (the tray choice): no window until the tray icon is clicked
-            let window = window.visible(!bg::started_in_background());
-            window.build()?;
+            // made hidden, its background set to the page's for the system's theme (no white flash before a dark page
+            // paints), then shown; started at login (the tray choice): no window until the tray icon is clicked
+            let window = window.visible(false).build()?;
+            set_background(&window, window.theme().ok());
+            if !bg::started_in_background() {
+                window.show()?;
+            }
             let dir = app.path().app_data_dir()?.join("served");
             app.manage(start_local(dir)?);
             // a system notification when the guard's automatic leak test finds a way out
@@ -322,13 +335,18 @@ pub fn run() {
             bg::bg_set
         ])
         // with the tray choice on, closing the window hides it; the app keeps watching for leaks
-        .on_window_event(|w, e| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
-                if bg::is_on(w.app_handle()) {
-                    api.prevent_close();
-                    let _ = w.hide();
+        .on_window_event(|w, e| match e {
+            tauri::WindowEvent::CloseRequested { api, .. } if bg::is_on(w.app_handle()) => {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+            // and again when the system's theme changes (what shows while the window is resized)
+            tauri::WindowEvent::ThemeChanged(theme) => {
+                if let Some(window) = w.app_handle().get_webview_window(w.label()) {
+                    set_background(&window, Some(*theme));
                 }
             }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while building Airtight")

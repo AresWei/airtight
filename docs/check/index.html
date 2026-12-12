@@ -10,11 +10,12 @@
     --chamber: #E6ECF0;      /* background: pressure-chamber grey-blue */
     --plate:   #F5F8FA;      /* panel */
     --ink:     #13283B;      /* body text: deep navy */
-    --muted:   #5C7080;      /* secondary text */
+    --muted:   #586B7B;      /* secondary text */
     --seam:    #C9D4DC;      /* dividers / untested arc segments */
-    --sealed:  #0E7A6B;      /* pass: deep teal */
-    --leak:    #D23F2A;      /* leak: signal red */
+    --sealed:  #0E7668;      /* pass: deep teal */
+    --leak:    #BF3926;      /* leak: signal red */
     --unknown: #B7791F;      /* unknown: amber */
+    --unknown-text: #8F5E18;   /* as small text (AA on every panel) */
     --focus:   #2B63D9;
     --item:    #FFFFFF;      /* fields on a panel */
     --primary-ink: #FFFFFF;  /* text on an ink background */
@@ -24,7 +25,7 @@
   @media (prefers-color-scheme: dark) {   /* follows the system; the same dark palette as the app's Protect page */
     :root {
       --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
-      --sealed: #3DBFA8; --leak: #F06A55; --unknown: #E2A84B; --focus: #7AA2FF;
+      --sealed: #3DBFA8; --leak: #F06A55; --unknown: #E2A84B; --unknown-text: #E2A84B; --focus: #7AA2FF;
       --item: #1B2935; --primary-ink: #0E1720;
     }
     ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */
@@ -86,7 +87,7 @@
   .check .result code { font: 13px var(--mono); color: var(--ink); }
   .state { font-size: 14px; font-weight: 600; white-space: nowrap; }
   .state.pass { color: var(--sealed); } .state.fail { color: var(--leak); }
-  .state.unknown, .state.warn { color: var(--unknown); } .state.skip, .state.wait { color: var(--muted); }
+  .state.unknown, .state.warn { color: var(--unknown-text); } .state.skip, .state.wait { color: var(--muted); }
 
   .fine { font-size: 13px; color: var(--muted); margin: 20px 4px 0; }
   .fine a { color: inherit; }

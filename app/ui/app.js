@@ -35,7 +35,7 @@
     #app-actions code { font: 12px var(--mono); word-break: break-all; }
     #app-actions .qr { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
     #app-actions .qr svg { width: 168px; height: 168px; display: block; }
-    #app-actions .warn { color: var(--direct, #B7791F); }
+    #app-actions .warn { color: var(--direct-text, #8F5E18); }
     @media (max-width: 460px) { #app-actions .qr { grid-template-columns: 1fr; } }
     /* dark theme: the code stays dark on white (its own margin is only 2px, the light box was its quiet zone),
        in a white frame of about four modules, the code itself the same size */
