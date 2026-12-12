@@ -35,12 +35,22 @@ const check = (desc, ok, extra = "") => {
 };
 const leaky = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/audit/leaky.yaml"), "utf8");
 
+// Pyodide normally comes up in a few seconds; on a busy CI runner WebKit has now and then never finished booting it
+// (the page sat on "loading" for the whole 90 s). Then load the page once more, and say so with the status shown.
+async function booted(page, ready) {
+  try { await page.waitForFunction(ready, null, { timeout: 45000 }); return; } catch {}
+  const status = await page.evaluate(() => document.querySelector("#status-text")?.textContent);
+  console.log(`  NOTE  Pyodide didn't come up in 45 s (status: ${JSON.stringify(status)}); loading the page again`);
+  await page.reload();
+  await page.waitForFunction(ready, null, { timeout: 90000 });
+}
+
 // Each page: how to bring it to a state that shows most of what it can, and the panel to compare with the plate
 const PAGES = {
   generate: {
     card: "fieldset",
     ready: async (page) => {
-      await page.waitForFunction(() => !document.querySelector("#result").hidden, null, { timeout: 90000 });
+      await booted(page, () => !document.querySelector("#result").hidden);
       await page.check("#use-landing");                     // the landing's fields and chips
       await page.waitForTimeout(600);                       // the file is made again, and the app's box with it
       await page.locator("#code").evaluate((el) => { el.closest("details").open = true; });
@@ -51,7 +61,7 @@ const PAGES = {
   audit: {
     card: "form",
     ready: async (page) => {
-      await page.waitForFunction(() => !document.querySelector("#go").disabled, null, { timeout: 90000 });
+      await booted(page, () => !document.querySelector("#go").disabled);
       await page.fill("#text", leaky);
       await page.click("#go");
       await page.waitForFunction(() => !document.querySelector("#result").hidden && document.querySelectorAll(".finding").length > 0);
