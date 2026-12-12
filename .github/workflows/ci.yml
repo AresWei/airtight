@@ -234,6 +234,9 @@ jobs:
       - name: build the app (debug, the pages built in, no installers)
         working-directory: app
         run: npm ci && node build-ui.mjs && npx tauri build --debug --no-bundle
+      - name: the kill switch commands on Windows, as administrator (the elevated run from a protected copy, a swapped script refused)
+        working-directory: app/src-tauri
+        run: "cargo test --locked killswitch::"
       - name: Edge WebDriver for the WebView2 that the app uses
         shell: pwsh
         run: |
