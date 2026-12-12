@@ -240,8 +240,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 手机上用浏览器打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，通过 GitHub Pages 发布，也可以下载后在本地打开）；电脑上也可以运行脚本：
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/checker-result-dark.png"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></picture></p>
-<p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/checker-result-dark.png"><img src="docs/images/zh/checker-result.png" alt="手机上的泄漏检测页跑完一遍：密封，7 项全部通过（模拟数据）" width="100%"></picture></p>
+<p align="center"><sub><b>手机上的泄漏检测页</b>：真实页面跑完一遍的结果，网络请求用文档专用地址模拟。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 ```bash
 python3 check/airtight_check.py

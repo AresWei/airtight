@@ -232,8 +232,8 @@ What they check:
 
 The script ends with one of three verdicts: **sealed** (every check ran and passed), **leaking** (at least one leak), or **not proven** (no leak found, but a check could not run, so it is not a pass). Exit codes 0, 1 and 3.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/checker-result-dark.png"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></picture></p>
-<p align="center"><sub><b>Leak checker result</b>, the real page after a run with simulated network answers (documentation addresses). Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/checker-result-dark.png"><img src="docs/images/en/checker-result.png" alt="The leak checker on a phone after a run: Sealed, 7 of 7 passed (simulated data)" width="100%"></picture></p>
+<p align="center"><sub><b>The leak checker on a phone</b>: the real page after a run, its network answered with documentation addresses. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 ```bash
 python3 check/airtight_check.py
