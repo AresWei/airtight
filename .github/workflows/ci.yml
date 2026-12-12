@@ -154,7 +154,8 @@ jobs:
 
   ui:
     # The Protect page in Chromium and WebKit (the engine of the app's window on macOS and Linux), with the
-    # app's commands answered by a stand-in: what it shows, what it sends, nothing spilling out; screenshots kept
+    # app's commands answered by a stand-in: what it shows, what it sends, nothing spilling out; the website's
+    # pages too; every page in the dark theme, its text readable; screenshots kept
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -169,6 +170,9 @@ jobs:
         run: npm install --no-save --no-package-lock playwright@1.49.1 && npx playwright install --with-deps chromium webkit
       - name: Protect page
         run: node tests/ui/protect.mjs app/ui-dist ui-shots
+      - name: the website's pages, light and dark
+        if: always()
+        run: node tests/ui/pages.mjs app/ui-dist ui-shots
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: ui-shots, path: ui-shots, retention-days: 14}

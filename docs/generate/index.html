@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Airtight config generator</title>
 <style>
   :root {
@@ -16,7 +16,20 @@
     --direct:  #B7791F;      /* direct, made by the core (same amber dashes as the docs' diagrams) */
     --leak:    #D23F2A;
     --focus:   #2B63D9;
+    --item:    #FFFFFF;      /* fields, buttons and stops on a panel */
+    --primary-ink: #FFFFFF;  /* text on an ink background (primary buttons, chosen chips) */
+    --primary-sub: #C9D4DC;  /* small text on an ink background */
+    --check:   #13283B;      /* checkbox and radio fill */
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {   /* follows the system; the same dark palette as the app's Protect page */
+    :root {
+      --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
+      --sealed: #3DBFA8; --direct: #E2A84B; --leak: #F06A55; --focus: #7AA2FF;
+      --item: #1B2935; --primary-ink: #0E1720; --primary-sub: #44576A; --check: #7AA2FF;
+    }
+    ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
@@ -47,11 +60,11 @@
   .path.direct::before { border-top: 2px dashed var(--direct); }
   .stop {
     position: relative; font-size: 13px; line-height: 1.3; padding: 5px 10px; border-radius: 999px;
-    background: #fff; border: 1.5px solid var(--sealed); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    background: var(--item); border: 1.5px solid var(--sealed); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     min-width: 0; max-width: 46%;
   }
   .path.direct .stop { border-color: var(--direct); }
-  .stop.end { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .stop.end { background: var(--ink); color: var(--primary-ink); border-color: var(--ink); }
   .stop.you { background: var(--plate); }
   .stop code { font: 12px var(--mono); }
   .seen { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
@@ -67,7 +80,7 @@
   .hint { font-size: 13px; color: var(--muted); margin: -4px 0 0; }
   label.field { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
   input[type=text], input[type=number], input[type=password], input[type=url], select {
-    font: 16px var(--mono); color: var(--ink); background: #fff; border: 1px solid var(--seam);
+    font: 16px var(--mono); color: var(--ink); background: var(--item); border: 1px solid var(--seam);
     border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0;
   }
   select { font-family: inherit; }
@@ -75,26 +88,26 @@
   .grid-sp { display: grid; grid-template-columns: 1fr 110px; gap: 12px; }
   .choice { display: grid; gap: 8px; }
   .choice label { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; cursor: pointer; }
-  .choice input { margin: 4px 0 0; accent-color: var(--ink); flex: none; }
+  .choice input { margin: 4px 0 0; accent-color: var(--check); flex: none; }
   .choice small { display: block; color: var(--muted); font-size: 13px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip {
-    font: 14px/1 inherit; font-family: inherit; color: var(--ink); background: #fff;
+    font: 14px/1 inherit; font-family: inherit; color: var(--ink); background: var(--item);
     border: 1px solid var(--seam); border-radius: 999px; padding: 8px 12px; cursor: pointer;
   }
-  .chip[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .chip[aria-pressed=true] { background: var(--ink); color: var(--primary-ink); border-color: var(--ink); }
   .switch { display: flex; gap: 10px; align-items: center; font-size: 15px; cursor: pointer; }
-  .switch input { width: 18px; height: 18px; accent-color: var(--ink); }
+  .switch input { width: 18px; height: 18px; accent-color: var(--check); }
   .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
   .seg label { position: relative; }
   .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
   .seg span {
     display: block; text-align: center; font-size: 14px; padding: 10px 8px; border-radius: 10px;
-    background: #fff; border: 1px solid var(--seam);
+    background: var(--item); border: 1px solid var(--seam);
   }
   .seg small { display: block; font-size: 12px; color: var(--muted); }
-  .seg input:checked + span { background: var(--ink); color: #fff; border-color: var(--ink); }
-  .seg input:checked + span small { color: #C9D4DC; }
+  .seg input:checked + span { background: var(--ink); color: var(--primary-ink); border-color: var(--ink); }
+  .seg input:checked + span small { color: var(--primary-sub); }
   .seg input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
   [hidden] { display: none !important; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -108,8 +121,8 @@
   button.primary, button.secondary {
     font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer; border: 0;
   }
-  button.primary { color: #fff; background: var(--ink); }
-  button.secondary { color: var(--ink); background: #fff; border: 1px solid var(--seam); }
+  button.primary { color: var(--primary-ink); background: var(--ink); }
+  button.secondary { color: var(--ink); background: var(--item); border: 1px solid var(--seam); }
   button:disabled { opacity: .5; cursor: progress; }
   .out h3 { font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
   .out ol, .out ul { margin: 0; padding-left: 1.3em; font-size: 14px; }
@@ -119,7 +132,7 @@
   details { margin-top: 18px; }
   summary { cursor: pointer; font-size: 14px; color: var(--muted); }
   pre {
-    margin: 10px 0 0; padding: 14px; background: #fff; border: 1px solid var(--seam); border-radius: 10px;
+    margin: 10px 0 0; padding: 14px; background: var(--item); border: 1px solid var(--seam); border-radius: 10px;
     font: 12px/1.55 var(--mono); max-height: 420px; overflow: auto; white-space: pre;
   }
   .status { font-size: 14px; color: var(--muted); margin: 0; display: flex; gap: 10px; align-items: center; }

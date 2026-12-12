@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <title>Airtight config audit</title>
 <style>
   :root {
@@ -17,7 +17,18 @@
     --leak:    #D23F2A;      /* high */
     --low:     #3F6E8C;      /* low */
     --focus:   #2B63D9;
+    --item:    #FFFFFF;      /* fields and buttons on a panel */
+    --primary-ink: #FFFFFF;  /* text on an ink background */
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {   /* follows the system; the same dark palette as the app's Protect page */
+    :root {
+      --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
+      --sealed: #3DBFA8; --amber: #E2A84B; --leak: #F06A55; --low: #7DB3D6; --focus: #7AA2FF;
+      --item: #1B2935; --primary-ink: #0E1720;
+    }
+    ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */
   }
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
@@ -38,18 +49,18 @@
   form { background: var(--plate); border-radius: 16px; padding: 18px; display: grid; gap: 12px; }
   textarea {
     width: 100%; min-height: 220px; resize: vertical; font: 13px/1.5 var(--mono); color: var(--ink);
-    background: #fff; border: 1px solid var(--seam); border-radius: 10px; padding: 12px;
+    background: var(--item); border: 1px solid var(--seam); border-radius: 10px; padding: 12px;
   }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
   .row .left { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   label.field { font-size: 14px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
-  select { font: 15px inherit; font-family: inherit; color: var(--ink); background: #fff; border: 1px solid var(--seam); border-radius: 10px; padding: 8px 10px; }
+  select { font: 15px inherit; font-family: inherit; color: var(--ink); background: var(--item); border: 1px solid var(--seam); border-radius: 10px; padding: 8px 10px; }
   button, .file {
     font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer;
   }
-  button.primary { color: #fff; background: var(--ink); border: 0; }
+  button.primary { color: var(--primary-ink); background: var(--ink); border: 0; }
   button:disabled { opacity: .5; cursor: progress; }
-  .file { color: var(--ink); background: #fff; border: 1px solid var(--seam); position: relative; }
+  .file { color: var(--ink); background: var(--item); border: 1px solid var(--seam); position: relative; }
   .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
   .hint { font-size: 13px; color: var(--muted); margin: 0; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
