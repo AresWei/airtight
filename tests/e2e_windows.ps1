@@ -106,9 +106,9 @@ function Test-LocalNetGone { -not (Get-LocalNetRoutes) }
 # ------------------------------------------------------------------ guard and helper
 $adir = Join-Path $env:ProgramData 'Airtight'
 $guardJson = Join-Path $adir 'guard.json'
-$copy = Join-Path $env:ProgramFiles 'Airtight\airtight.ps1'
+$copy = Join-Path $env:ProgramFiles 'Airtight Kill Switch\bin\airtight.ps1'
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$script:guardTouched = $false; $script:helperTouched = $false; $script:testUsers = @(); $script:seclogonStarted = $false
+$script:guardTouched = $false; $script:helperTouched = $false; $script:legacyTouched = $false; $script:testUsers = @(); $script:seclogonStarted = $false
 $policyFile = Join-Path $adir 'policy'
 $script:policyTouched = $false; $script:netMac = $null
 # Run by a test user: start the helper's Status task (Start-ScheduledTask, schtasks if that cmdlet is not usable)
@@ -368,12 +368,42 @@ try {
   $snapBefore = Get-RuleSnapshot
   $nRules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
   $since = [datetime]::UtcNow
+  # 2.1 installed its copy in Program Files\Airtight, where the MSI installs the app, and locked the folder to
+  # administrators, so a standard user could no longer start the app. Plant that, with a stand-in for the app.
+  $legacy = Join-Path $env:ProgramFiles 'Airtight'
+  $lock = { icacls $legacy /setowner '*S-1-5-32-544' /Q *> $null
+            icacls $legacy /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q *> $null
+            icacls "$legacy\*" /reset /Q *> $null }
+  # never on a machine where that folder is real (the app installed from the MSI)
+  $plant = -not (Test-Path -LiteralPath $legacy)
+  if ($plant) {
+    $script:legacyTouched = $true
+    New-Item -ItemType Directory -Path $legacy | Out-Null
+    Set-Content -LiteralPath (Join-Path $legacy 'Airtight.exe') 'a stand-in for the app'
+    Set-Content -LiteralPath (Join-Path $legacy 'airtight.ps1') '# a copy installed by 2.1'
+    & $lock
+  } else { Write-Host "  SKIP  the move from 2.1's folder: $legacy exists on this machine" }
+  $usersRead = { param($p) [bool]@((Get-Acl -LiteralPath $p).Access | Where-Object { $_.IdentityReference -match 'Users$' -and $_.AccessControlType -eq 'Allow' -and "$($_.FileSystemRights)" -match 'Read' }).Count }
+  if ($plant) { Check '  (planted: the app''s folder locked by 2.1, standard users may not read the app)' ok { -not (& $usersRead (Join-Path $legacy 'Airtight.exe')) } }
   $script:guardTouched = $true
   Ks InstallGuard
   $first = Wait-GuardStatus $since 40
   Write-Host "    guard.json after its first pass: $(Show-GuardStatus $first)"
   # also proves that the guard (Windows PowerShell 5.1) reads the rule set as Up (PowerShell 7) recorded it
   Check 'the guard runs and finds the rule set intact' ok { $first -and $first.ok -and $first.action -eq 'none' -and $first.detail -eq 'intact' }
+  $ga = [string](Get-ScheduledTask -TaskPath '\Airtight\' -TaskName Guard).Actions[0].Arguments
+  Check 'InstallGuard puts its copy in Program Files\Airtight Kill Switch\bin, which standard users may read but not change' ok {
+    $ga.Contains($copy) -and (Test-Path -LiteralPath $copy) -and (& $usersRead $copy) -and
+    -not @((Get-Acl -LiteralPath $copy).Access | Where-Object { $_.IdentityReference -match 'Users$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl' }).Count }
+  if ($plant) {
+    Check '  ... removes the copy 2.1 left in the app''s folder and gives that folder back its inherited ACL: the app stays, and standard users may read it again' ok {
+      -not (Test-Path -LiteralPath (Join-Path $legacy 'airtight.ps1')) -and (Test-Path -LiteralPath (Join-Path $legacy 'Airtight.exe')) -and
+      -not (Get-Acl -LiteralPath $legacy).AreAccessRulesProtected -and (& $usersRead (Join-Path $legacy 'Airtight.exe')) }
+    & $lock
+    Ks Status
+    Check '  ... and any elevated run does the same when an older guard locked that folder again' ok { -not (Get-Acl -LiteralPath $legacy).AreAccessRulesProtected -and (& $usersRead (Join-Path $legacy 'Airtight.exe')) }
+    Remove-Item -LiteralPath $legacy -Recurse -Force; $script:legacyTouched = $false
+  }
   $cut = [datetime]::UtcNow
   Remove-NetFirewallRule -Group Airtight
   $sw = [Diagnostics.Stopwatch]::StartNew(); $rearm = $null
@@ -757,6 +787,32 @@ proxies:
     $text = [string](Get-Content -LiteralPath $statusOut -Raw -ErrorAction SilentlyContinue)
     Write-Host "    as ${u1}: exit $c; helper-Status.txt: $($text.Trim())"
     Check "$u1 can start the Status task (it runs as SYSTEM)" ok { $c -eq 0 -and $ran -and $text -match 'airtight' }
+    # what the app checks before it uses the helper: a standard user reads the copy byte for byte (through
+    # Airtight Kill Switch, which only SYSTEM and Administrators may list) and cannot change it
+    $copyHash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash   # not $want: Check has a parameter of that name
+    # (opened directly, as the app does: listing the folders on the way is not needed)
+    $asUser = @'
+try {{ $b = [IO.File]::ReadAllBytes('{0}') }} catch {{ exit 2 }}
+$h = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-', '')
+if ($h -ne '{1}') {{ exit 3 }}
+if (-not (Test-Path -LiteralPath '{2}')) {{ exit 5 }}
+Remove-Item Env:PSModulePath -ErrorAction SilentlyContinue   # as the app starts it: PowerShell 7's path breaks 5.1's modules
+$out = & '{4}' -NoProfile -ExecutionPolicy Bypass -File '{3}' Services 2>&1 | ForEach-Object {{ "$_" }}
+Set-Content -LiteralPath '{5}' $out
+$j = $out | Select-Object -Last 1 | ConvertFrom-Json
+if (-not $j.copy.helper -or $j.copy.differs) {{ exit 6 }}
+try {{ [IO.File]::AppendAllText('{0}', ' '); exit 4 }} catch {{ exit 0 }}
+'@ -f $copy, $copyHash, (Split-Path $copy), (Join-Path $env:PUBLIC 'airtight-e2e-ks.ps1'), $psExe, (Join-Path $env:PUBLIC 'airtight-e2e-services.txt')
+    Copy-Item -LiteralPath $ks -Destination (Join-Path $env:PUBLIC 'airtight-e2e-ks.ps1') -Force   # the same bytes, where the user may read them
+    # a process under another account takes at most 1024 characters of command line: the check goes in a file
+    $readPs1 = Join-Path $env:PUBLIC 'airtight-e2e-read.ps1'
+    Set-Content -LiteralPath $readPs1 $asUser -Encoding ascii
+    $rd = Invoke-AsUser $u2 $pw2 ("Invoke-Expression ([IO.File]::ReadAllText('{0}'))" -f $readPs1)
+    $svcOut = Join-Path $env:PUBLIC 'airtight-e2e-services.txt'
+    if ($rd -ne 0 -and (Test-Path -LiteralPath $svcOut)) { Write-Host "    Services as ${u2}: $(([string](Get-Content -LiteralPath $svcOut -Raw)).Trim())" }
+    Remove-Item -LiteralPath $readPs1, (Join-Path $env:PUBLIC 'airtight-e2e-ks.ps1'), $svcOut -Force -ErrorAction SilentlyContinue
+    Write-Host "    as ${u2}: exit $rd (2 cannot open, 3 other bytes, 5 cannot see the folder, 6 Services doesn't see the helper's copy, 4 could write)"
+    Check "a standard user ($u2), in Windows PowerShell 5.1, reads the installed copy byte for byte, sees it in Services, and cannot change it" ok { $rd -eq 0 -and (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash -eq $copyHash }
   }
   # Trust and Untrust run as SYSTEM: as $u1 where the runner allows that, otherwise started here. Protection is off, so
   # they only change the trusted list.
@@ -788,6 +844,7 @@ proxies:
 } finally {
   Remove-LocalNet
   if ($script:guardTouched) { try { & $ks UninstallGuard *> $null } catch { } }
+  if ($script:legacyTouched) { Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'Airtight') -Recurse -Force -ErrorAction SilentlyContinue }
   if ($script:helperTouched) { try { & $ks UninstallHelper *> $null } catch { } }
   # a policy or a trusted network left behind would change every later Up on this machine
   if ($script:policyTouched) { Remove-Item -LiteralPath $policyFile -Force -ErrorAction SilentlyContinue }

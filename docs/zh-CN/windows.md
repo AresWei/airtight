@@ -65,7 +65,7 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 - `Up` 拒绝拦截运行中内核所属的服务；没有内核在运行时，对看起来像代理客户端的服务给出提示，因为拦截它会挡住直连（DIRECT）。用了 `-NoCoreDirect` 时 SYSTEM 本来就被拦截，不再另加服务规则。
 - 寄宿在 `svchost.exe` 中的第三方服务 `Doctor` 不会列出，这里也不涵盖。
 - 服务所带虚拟机的流量（例如 CoworkVMService 背后的 Hyper-V 虚拟机）走 NAT，不经过该服务，这些规则管不到；见 [Windows 特有的泄漏路径](#windows-特有的泄漏路径) 里 Hyper-V 那一行。
-- 装了守护或助手时，更新 Airtight 后请重新执行一次 `InstallGuard` / `InstallHelper`：`%ProgramFiles%\Airtight` 里的旧副本重建服务规则时会丢掉筛选条件（规则会变成封锁全部 SYSTEM），也会忽略 `block-services`。这个副本与你运行的脚本不一致时，`Up` 和应用里的卡片都会提示。
+- 装了守护或助手时，更新 Airtight 后请重新执行一次 `InstallGuard` / `InstallHelper`：旧副本（在 `%ProgramFiles%\Airtight Kill Switch\bin`，2.1 及更早版本在 `%ProgramFiles%\Airtight`）重建服务规则时会丢掉筛选条件（规则会变成封锁全部 SYSTEM），也会忽略 `block-services`。这个副本与你运行的脚本不一致时，`Up` 和应用里的卡片都会提示。
 
 ## 客户端设置要点
 
@@ -139,11 +139,13 @@ Windows 显示语言为中文时提示自动显示中文；也可以先执行 `$
 .\airtight.ps1 InstallGuard      # 卸载：.\airtight.ps1 UninstallGuard
 ```
 
-**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一组 SYSTEM 计划任务 `\Airtight\Up`、`UpNoCoreDirect`、`Down`、`Pause`、`Refresh`、`Status`、`Trust`、`Untrust`（仅当前网络），只有这一个用户可以启动（不能修改）；每个任务运行 `%ProgramFiles%\Airtight` 里副本的固定命令，不接受参数，输出写到 `helper-<名称>.txt`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
+**助手：开启、关闭、暂停不再弹出密码框。** 默认关闭。一组 SYSTEM 计划任务 `\Airtight\Up`、`UpNoCoreDirect`、`Down`、`Pause`、`Refresh`、`Status`、`Trust`、`Untrust`（仅当前网络），只有这一个用户可以启动（不能修改）；每个任务运行 `%ProgramFiles%\Airtight Kill Switch\bin` 里副本的固定命令（普通用户可读，只有管理员能改），不接受参数，输出写到 `helper-<名称>.txt`。桌面应用只在已安装的副本与应用内置的脚本逐字节一致时才使用它，否则照旧请求管理员权限。不开任何网络端口。
 
 ```powershell
 .\airtight.ps1 InstallHelper -User $env:USERNAME      # 卸载：.\airtight.ps1 UninstallHelper
 ```
+
+**MSI 安装的应用打不开？** 用 2.1 或更早版本安装守护或助手时，会把应用自己的文件夹 `%ProgramFiles%\Airtight` 锁成只有管理员能访问。在管理员 PowerShell 中执行 `icacls "C:\Program Files\Airtight" /reset /T`；或者装上这个版本后，右键「以管理员身份运行」打开应用，点「诊断」：每个需要管理员权限的命令都会恢复这个文件夹的权限。然后重新执行 `InstallGuard` / `InstallHelper`，副本会搬到 `%ProgramFiles%\Airtight Kill Switch\bin`。
 
 ## 断网后如何恢复
 

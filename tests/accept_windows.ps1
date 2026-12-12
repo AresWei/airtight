@@ -18,7 +18,7 @@ $W = 'C:\airtight-accept'; $task = 'airtight-accept-core'
 $node = '1.0.0.1'; $first = '1.1.1.1'
 $adir = Join-Path $env:ProgramData 'Airtight'
 $stJson = Join-Path $adir 'selftest.json'
-$copy = Join-Path $env:ProgramFiles 'Airtight\airtight.ps1'
+$copy = Join-Path $env:ProgramFiles 'Airtight Kill Switch\bin\airtight.ps1'
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:AIRTIGHT_LANG = 'en'
 $script:failed = 0; $script:real = @(); $script:loRoute = $false; $script:exe = $null; $script:dir = $null
