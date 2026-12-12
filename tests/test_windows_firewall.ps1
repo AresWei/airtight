@@ -73,7 +73,8 @@ $path = Join-Path $PSScriptRoot '..\killswitch\windows\airtight.ps1'
 $tokens = $null; $errs = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errs)
 foreach ($f in @('New-RuleSpec', 'New-AirtightRules', 'Join-Sorted', 'Get-RuleState', 'Invoke-Native', 'Get-ServiceKey', 'Get-ServiceSidType',
-                 'Test-ServiceName', 'Test-LocalSystemAccount', 'ConvertTo-ServiceImage', 'Get-LocalSystemServices')) {
+                 'Test-ServiceName', 'Test-LocalSystemAccount', 'ConvertTo-ServiceImage', 'Get-MicrosoftSignerProblem', 'Get-DefenderProblem',
+                 'Get-LocalSystemServices')) {
   $def = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $f }, $true)
   . ([scriptblock]::Create($def.Extent.Text))
 }

@@ -3,6 +3,7 @@
 // Unlike tests/ui/protect.mjs, nothing is stood in: the page runs under the app's real Content Security
 // Policy and talks to the app's real commands. It never presses a button that would ask for a password or
 // change the system; the one switch it flips is the user's own start-at-login entry, turned off again after.
+// On Windows the card for services that run as SYSTEM comes from the script's real Services scan, run as the user.
 //
 //   tauri-driver &   (Windows: msedgedriver --port=4444)   then   node tests/ui/app_window.mjs path/to/airtight [shots]
 // No packages needed: WebDriver is plain HTTP.
@@ -97,6 +98,43 @@ try {
     await run(`document.querySelector("#pol-card").scrollIntoView()`);
     await sleep(300);
     await shot(`app-window-protect-${lang}.png`);
+    if (win) {
+      // the real scan, without a prompt: the card fills in from the script's JSON
+      const sv = await waitFor(`const s = document.querySelector("#svc-sum").textContent.trim();
+        return s && !document.querySelector("#svc-recheck").disabled ? { shown: !document.querySelector("#svc-card").hidden, sum: s,
+          dot: document.querySelector("#svc-dot").className, rows: document.querySelectorAll("#svc-list li").length,
+          each: [...document.querySelectorAll("#svc-list li")].map((li) => li.textContent.replace(/[\\s]+/g, " ").trim().slice(0, 90)),
+          labelled: [...document.querySelectorAll("#svc-list input")].every((cb) => cb.type === "checkbox" && cb.labels.length === 1),
+          title: document.querySelector("#svc-title").textContent } : null`, "the services scan", 60000);
+      console.log(`  [${lang}] services: ${JSON.stringify(sv)}`);
+      if (lang === "en") {
+        const raw = await run(`return window.__TAURI__.core.invoke("ks_services").then((v) => v.services.map((x) => [x.name, x.verdict, x.microsoft, x.defender, x.defenderWhy, x.image]), (e) => String(e))`);
+        console.log(`  [en] scan flags: ${JSON.stringify(raw)}`);
+        const wd = Array.isArray(raw) && raw.find((x) => x[0] === "WinDefend");
+        if (wd) check("[en]   … Microsoft Defender's own service is recognised in the app's scan (signature read)", wd[3] === true, String(wd[4]));
+      }
+      check(`[${lang}] Windows: the card for services that run as SYSTEM is shown`, sv.shown && sv.title === (lang === "zh" ? "以系统身份运行的后台程序" : "Background programs that run as SYSTEM"), sv.title);
+      check(`[${lang}]   … filled in by the real scan, not an error`, !/^(Could not check|没能检查)/.test(sv.sum) && /sealed|amber/.test(sv.dot), sv.sum);
+      check(`[${lang}]   … each service a real checkbox with its label`, sv.labelled);
+      // a tick is only pending until Apply, which asks for a password: tick, see it pending, undo
+      const free = await run(`const cb = [...document.querySelectorAll("#svc-list input")].find((c) => !c.disabled); if (!cb) return false; cb.click();
+        return { pending: !document.querySelector("#svc-apply").disabled && document.querySelector("#svc-bar").classList.contains("on") }`);
+      if (free) {
+        check(`[${lang}]   … a tick waits for Apply`, free.pending);
+        await run(`document.querySelector("#svc-undo").click()`);
+        check(`[${lang}]   … and Undo takes it back`, await run(`return document.querySelector("#svc-apply").disabled`));
+      }
+      const sspill = await run(`const card = document.querySelector("#svc-card"), r = card.getBoundingClientRect(), out = [];
+        for (const el of card.querySelectorAll("*")) { const b = el.getBoundingClientRect();
+          if (b.width && (b.right > r.right + 1 || b.left < r.left - 1)) out.push(el.tagName + "#" + el.id); }
+        return out`);
+      check(`[${lang}]   … nothing spills out of it`, sspill.length === 0, sspill.join(", "));
+      await run(`document.querySelector("#svc-card").scrollIntoView()`);
+      await sleep(300);
+      await shot(`app-window-services-${lang}.png`);
+    } else {
+      check(`[${lang}] not Windows: no card for services that run as SYSTEM`, await run(`return document.querySelector("#svc-card").hidden`));
+    }
     if (lang === "en") {
       // start at login: the box reads the login entry; flipping it writes and removes the real one
       const entry = () => {

@@ -54,16 +54,18 @@ python check\airtight_check.py --kill-cmd "taskkill /F /IM verge-mihomo.exe"
 
 **其他以 SYSTEM 运行的服务。** 放行 SYSTEM 也就放行了所有以 LocalSystem 运行的服务，不只是内核，所以第三方服务（更新程序、同步程序、某个应用自带的后台服务）在内核或 TUN 停掉时可以直接连出去。`-BlockServices` 给你列出的每个服务各加一条自己的拦截规则，按服务 SID 匹配，网卡和地址与主拦截规则相同；内核和其他 SYSTEM 进程照常直连，没列出的服务不会被拦。问题由 [#1](https://github.com/AresWei/airtight/issues/1) 报告。
 
-1. `.\airtight.ps1 Doctor` 列出自动启动或正在运行的第三方 LocalSystem 服务，并逐个说明规则能否匹配它。
+1. `.\airtight.ps1 Doctor` 列出自动启动或正在运行的第三方 LocalSystem 服务，并逐个说明规则能否匹配它。Microsoft Defender 自己的服务（WinDefend、MDCoreSvc、WdNisSvc、Sense）也会列出但不计入，前提是服务直接运行 Defender 文件夹里、经签名的 Defender 自己的程序，且不带参数；其他由 Microsoft 签名的服务（SQL Server、Office 等）与其他服务一样计入。
 2. `.\airtight.ps1 Up -Config auto -BlockServices CoworkVMService`（多个服务：`A,B`）。Refresh、守护和可信局域网切换都会保留这份列表；重新执行 `Up` 时需要再写一次。
 3. 桌面应用和助手的 `Up` 不带参数，请写进策略：`.\airtight.ps1 Policy -Key block-services -Value CoworkVMService -Apply`。
+
+用桌面应用的话，「保护与自检」页替你做第 1 步和第 3 步：kill switch 下方的「以系统身份运行的后台程序」卡片列出同样的服务（`.\airtight.ps1 Services` 以 JSON 输出，不需要管理员权限），代理客户端自己的服务默认不勾，没有服务 SID 的会说明为什么拦不住并给出 `sc.exe sidtype` 命令；点「应用」把勾选的写进 `block-services`，只输一次密码。已安装的守护运行的脚本与本应用不同时，卡片会提供「重新安装守护」。
 
 限制：
 - 没有服务 SID 的服务无法与其他 SYSTEM 进程区分；`Up` 会提示，规则照样加上。`sc.exe sidtype 服务名 unrestricted` 并重启该服务即可让它有服务 SID（这会改动该服务自身的配置）；否则只有 `-NoCoreDirect` 能拦住它。
 - `Up` 拒绝拦截运行中内核所属的服务；没有内核在运行时，对看起来像代理客户端的服务给出提示，因为拦截它会挡住直连（DIRECT）。用了 `-NoCoreDirect` 时 SYSTEM 本来就被拦截，不再另加服务规则。
 - 寄宿在 `svchost.exe` 中的第三方服务 `Doctor` 不会列出，这里也不涵盖。
 - 服务所带虚拟机的流量（例如 CoworkVMService 背后的 Hyper-V 虚拟机）走 NAT，不经过该服务，这些规则管不到；见 [Windows 特有的泄漏路径](#windows-特有的泄漏路径) 里 Hyper-V 那一行。
-- 装了守护或助手时，更新 Airtight 后请重新执行一次 `InstallGuard` / `InstallHelper`：`%ProgramFiles%\Airtight` 里的旧副本重建服务规则时会丢掉筛选条件（规则会变成封锁全部 SYSTEM），也会忽略 `block-services`。这个副本与你运行的脚本不一致时，`Up` 会提示。
+- 装了守护或助手时，更新 Airtight 后请重新执行一次 `InstallGuard` / `InstallHelper`：`%ProgramFiles%\Airtight` 里的旧副本重建服务规则时会丢掉筛选条件（规则会变成封锁全部 SYSTEM），也会忽略 `block-services`。这个副本与你运行的脚本不一致时，`Up` 和应用里的卡片都会提示。
 
 ## 客户端设置要点
 

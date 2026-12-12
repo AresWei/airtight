@@ -443,10 +443,17 @@ try {
   Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns -BlockServices $bs
   Check 'Up -BlockServices: the service rule is on the card, with the service filter' ok { Test-SvcRule }
   Check '  ... with an installed copy that differs, Up warns and leaves the copy alone' ok { ([string](Get-Content (Join-Path $W 'ks.log') -Raw)) -match 'run InstallGuard / InstallHelper again' -and (Get-FileHash $copy).Hash -eq $changed }
+  # the app passes the hash it checked; a script that no longer has it (swapped after the check) is never installed
+  $env:AIRTIGHT_SHA = '0' * 64
+  $refused = $false
+  try { Ks InstallGuard } catch { $refused = $true } finally { Remove-Item Env:AIRTIGHT_SHA -ErrorAction SilentlyContinue }
+  Check '  ... InstallGuard refuses a script whose SHA-256 is not the one checked, and leaves the copy and the task alone' ok {
+    $refused -and (Get-FileHash $copy).Hash -eq $changed -and @(Get-AirtightTasks | Where-Object TaskName -eq 'Guard').Count -eq 1 }
   Ks InstallGuard
   $since = [datetime]::UtcNow
   $back = Wait-GuardStatus $since 40
   Check '  ... InstallGuard again: the guard finds the new rule set intact (same fingerprint)' ok { $back -and $back.ok -and $back.detail -eq 'intact' }
+  Check '  ... and leaves the copy''s SHA-256 where the app''s Services (no administrator rights) can read it' ok { ([string](Get-Content (Join-Path $adir 'installed.sha256') -Raw)).Trim() -eq (Get-FileHash $copy).Hash }
   $nRules = @(Get-NetFirewallRule -Group Airtight).Count
   $snapBefore = Get-RuleSnapshot
   $cut = [datetime]::UtcNow
@@ -474,7 +481,7 @@ try {
   Ks UninstallGuard
   Check 'UninstallGuard removes the task' ok { -not @(Get-AirtightTasks | Where-Object TaskName -eq 'Guard').Count }
   Check 'no guard process is left running' ok { -not @(Get-GuardProcs).Count }
-  Check 'UninstallGuard removes the installed copy' ok { -not (Test-Path $copy) }
+  Check 'UninstallGuard removes the installed copy, and its SHA-256' ok { -not (Test-Path $copy) -and -not (Test-Path (Join-Path $adir 'installed.sha256')) }
 
   Write-Host '9. Another VPN alongside (-AllowVpn); the LAN only on trusted networks (-TrustedLan)'
   $nodesTxt = Join-Path $W 'nodes.txt'

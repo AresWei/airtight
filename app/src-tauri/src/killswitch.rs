@@ -15,6 +15,10 @@
 //! "on" adds: trusted networks only, another VPN's servers, any TUN card. The app reads it directly and
 //! changes it with administrator rights (never through the helper); trusting or forgetting the current
 //! network goes through the helper when there is one.
+//!
+//! On Windows the Protect page also lists the services that run as SYSTEM (`Services`, the one command the script
+//! runs without administrator rights, so the app runs it as the user, without a prompt) and blocks the ones the user
+//! ticks through the policy key `block-services`.
 
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
@@ -91,8 +95,8 @@ pub fn helper_copy(os: Os) -> std::path::PathBuf {
 /// What the helper may run: the same fixed commands the scripts allow, nothing else
 pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<String>> {
     match action {
-        // read-only checks: always with the password prompt, never through the helper's fixed list
-        Action::Doctor | Action::Selftest => None,
+        // read-only checks, and installing the guard: always with the password prompt, never through the helper
+        Action::Doctor | Action::Selftest | Action::InstallGuard => None,
         _ if os == Os::Windows => Some(vec![match (action, no_core_direct) {
             (Action::Up, false) => "Up",
             (Action::Up, true) => "UpNoCoreDirect",
@@ -101,7 +105,7 @@ pub fn helper_args(os: Os, action: Action, no_core_direct: bool) -> Option<Vec<S
             (Action::Refresh, _) => "Refresh",
             (Action::Trust, _) => "Trust",
             (Action::Untrust, _) => "Untrust",
-            (Action::Doctor | Action::Selftest, _) => return None,
+            (Action::Doctor | Action::Selftest | Action::InstallGuard, _) => return None,
         }
         .into()]),
         _ => Some(args(os, action, no_core_direct)),
@@ -149,7 +153,7 @@ pub fn helper_command(os: Os, hargs: &[String]) -> (String, Vec<String>) {
                  exit 124",
                 n = ps_quote(name)
             );
-            ("powershell.exe".into(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), ps])
+            (powershell(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), ps])
         }
         _ => {
             let mut v = vec!["-n".into(), helper_copy(os).to_string_lossy().to_string()];
@@ -174,14 +178,7 @@ fn run_helper(os: Os, action: Action, no_core_direct: bool) -> Option<Outcome> {
             return None;
         }
     }
-    let mut cmd = Command::new(&program);
-    cmd.args(&argv);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let result = cmd.output().ok()?;
+    let result = new_command(os, &program, &argv).output().ok()?;
     let mut output = String::from_utf8_lossy(&result.stdout).to_string();
     let stderr = String::from_utf8_lossy(&result.stderr).to_string();
     if os == Os::Windows {
@@ -212,6 +209,8 @@ pub enum Action {
     Trust,
     /// forget the network this computer is on now
     Untrust,
+    /// install the guard again, so its copy of the script is the app's (after an update)
+    InstallGuard,
 }
 
 impl Action {
@@ -225,6 +224,7 @@ impl Action {
             "refresh" => Self::Refresh,
             "trust" => Self::Trust,
             "untrust" => Self::Untrust,
+            "installguard" => Self::InstallGuard,
             _ => return None,
         })
     }
@@ -244,6 +244,7 @@ pub fn args(os: Os, action: Action, no_core_direct: bool) -> Vec<String> {
         Action::Refresh => vec![if w { "Refresh" } else { "refresh" }.into()],
         Action::Trust => vec![if w { "Trust" } else { "trust" }.into()],
         Action::Untrust => vec![if w { "Untrust" } else { "untrust" }.into()],
+        Action::InstallGuard => vec![if w { "InstallGuard" } else { "guard-install" }.into()],
     };
     if action == Action::Up && no_core_direct {
         v.push(if w { "-NoCoreDirect" } else { "--no-core-direct" }.into());
@@ -254,7 +255,7 @@ pub fn args(os: Os, action: Action, no_core_direct: bool) -> Vec<String> {
 /// The keys the policy file takes on this system
 pub fn policy_keys(os: Os) -> &'static [&'static str] {
     match os {
-        Os::Windows => &["trusted-lan", "allow-vpn"],
+        Os::Windows => &["trusted-lan", "allow-vpn", "block-services"],
         _ => &["trusted-lan", "any-tun", "allow-vpn", "tun"],
     }
 }
@@ -270,15 +271,103 @@ pub fn policy_args(os: Os, key: &str, value: &str) -> Result<Vec<String>, String
     if switch && !matches!(value.as_str(), "on" | "off" | "") {
         return Err(format!("{key} takes on or off"));
     }
-    let list_ok = |c: char| c.is_ascii_alphanumeric() || ".:-_/ ".contains(c);
-    if !switch && (value.len() > 2048 || !value.chars().all(list_ok)) {
-        return Err(format!("{key}: only host names, addresses and networks, separated by spaces"));
+    if key == "block-services" {
+        if value != "off" && (value.len() > 8192 || !value.split(' ').filter(|t| !t.is_empty()).all(is_service_name)) {
+            return Err(format!("{key}: only Windows service names, separated by spaces"));
+        }
+    } else {
+        let list_ok = |c: char| c.is_ascii_alphanumeric() || ".:-_/ ".contains(c);
+        if !switch && (value.len() > 2048 || !value.chars().all(list_ok)) {
+            return Err(format!("{key}: only host names, addresses and networks, separated by spaces"));
+        }
     }
     Ok(if os == Os::Windows {
         vec!["Policy".into(), "-Key".into(), key.into(), "-Value".into(), value, "-Apply".into()]
     } else {
         vec!["policy".into(), "set".into(), key.into(), value, "--apply".into()]
     })
+}
+
+/// A name -BlockServices takes, as the script's Test-ServiceName has it: letters, digits and _ . $ -, not starting
+/// with . $ or -, at most 256 characters, and never "Any" (a firewall rule reads that as no filter)
+pub fn is_service_name(s: &str) -> bool {
+    let mut it = s.chars();
+    matches!(it.next(), Some(c) if c.is_ascii_alphanumeric() || c == '_')
+        && it.all(|c| c.is_ascii_alphanumeric() || "_.$-".contains(c))
+        && s.len() <= 256
+        && !s.eq_ignore_ascii_case("any")
+}
+
+/// Windows PowerShell by its full path, not whatever "powershell.exe" the search path finds first
+pub fn windows_powershell(system_root: Option<String>) -> String {
+    let root = system_root.filter(|r| !r.trim().is_empty()).unwrap_or_else(|| r"C:\Windows".into());
+    format!(r"{}\System32\WindowsPowerShell\v1.0\powershell.exe", root.trim_end_matches('\\'))
+}
+
+/// How the app runs `Services`: as the user, no prompt and no hash check (nothing runs with more rights than the app's)
+pub fn services_command(path: &str) -> (String, Vec<String>) {
+    let argv = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path, "Services"];
+    (powershell(), argv.iter().map(|a| a.to_string()).collect())
+}
+
+/// Windows PowerShell on this computer
+pub fn powershell() -> String {
+    windows_powershell(std::env::var("SystemRoot").ok())
+}
+
+/// How every program the kill switch needs is started: with its arguments as they are (never through a shell), and on
+/// Windows without a window and without PSModulePath. One inherited from PowerShell 7 (the app started from pwsh) makes
+/// Windows PowerShell load 7's modules and fail (Get-AuthenticodeSignature, the ScheduledTasks cmdlets), which would show
+/// as no helper or a failed scan; without it, Windows PowerShell uses its own default paths.
+pub fn new_command(os: Os, program: &str, argv: &[String]) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(argv);
+    if os == Os::Windows {
+        cmd.env_remove("PSModulePath");
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+/// The report `Services` prints: one line of JSON, the last line of its output
+pub fn parse_services(text: &str) -> Result<serde_json::Value, String> {
+    let line = text.trim_start_matches('\u{feff}').lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
+    let v: serde_json::Value = serde_json::from_str(line).map_err(|_| format!("Services printed no report: {}", text.trim()))?;
+    if v["v"] != 1 || !v["services"].is_array() {
+        return Err(format!("Services printed another report: {line}"));
+    }
+    Ok(v)
+}
+
+/// The services that run as SYSTEM, for the Protect page (Windows only)
+pub fn services(dir: &Path) -> Result<serde_json::Value, String> {
+    if this_os() != Os::Windows {
+        return Err("Windows only".into());
+    }
+    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = dir.join("killswitch");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // a file per run, so two scans at once, or an elevated run of the other file, never write over one being read
+    let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!("airtight-windows-services-{}-{n}.ps1", std::process::id()));
+    fs::write(&path, WINDOWS).map_err(|e| e.to_string())?;
+    let out = run_services(&path);
+    let _ = fs::remove_file(&path);
+    out
+}
+
+fn run_services(path: &Path) -> Result<serde_json::Value, String> {
+    let (program, argv) = services_command(&path.to_string_lossy());
+    let out = new_command(Os::Windows, &program, &argv).output().map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        return Err(format!("{}\n{}", stdout.trim(), String::from_utf8_lossy(&out.stderr).trim()).trim().to_string());
+    }
+    parse_services(&stdout)
 }
 
 /// The policy file as key -> value, when the script would trust it (root-owned, not writable by others).
@@ -384,11 +473,12 @@ pub fn elevated(os: Os, path: &str, hash: &str, lang: &str, args: &[String], out
         Os::Windows => {
             let inner = win_inner(path, hash, lang, args, out);
             let outer = format!(
-                "$p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
+                "$p = Start-Process -FilePath {} -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
                  -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{}'; exit $p.ExitCode",
+                ps_quote(&powershell()),
                 encode_ps(&inner)
             );
-            ("powershell.exe".into(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), outer])
+            (powershell(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), outer])
         }
     }
 }
@@ -404,7 +494,8 @@ pub fn mac_shell(path: &str, hash: &str, lang: &str, args: &[String]) -> String 
     cmd
 }
 
-/// The PowerShell script Windows runs as administrator
+/// The PowerShell script Windows runs as administrator. AIRTIGHT_SHA: the hash checked here, which InstallGuard and
+/// InstallHelper require of the bytes they copy (they read the file again, and its folder is the user's)
 pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], out: &str) -> String {
     // A quoted '-Config' reaches the script as a value, never as a parameter name, so names go in bare.
     // Only "-" and letters are let through bare; everything else is quoted.
@@ -414,15 +505,15 @@ pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], out: &str)
         .collect::<Vec<_>>()
         .join(" ");
     format!(
-                "$ErrorActionPreference = 'Stop'; $env:AIRTIGHT_LANG = '{lang}'; $s = {}; $o = {}\n\
+                "$ErrorActionPreference = 'Stop'; $env:AIRTIGHT_LANG = '{lang}'; $env:AIRTIGHT_SHA = '{h}'; $s = {}; $o = {}\n\
                  try {{\n\
-                   if ((Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash -ne '{}') {{\n\
+                   if ((Get-FileHash -LiteralPath $s -Algorithm SHA256).Hash -ne '{h}') {{\n\
                      'Airtight: the kill switch script on disk differs from the one in the app; refusing to run it.' | Out-File -LiteralPath $o -Encoding utf8; exit 90 }}\n\
                    & $s {call} *>&1 | Out-File -LiteralPath $o -Encoding utf8; exit 0\n\
                  }} catch {{ ($_ | Out-String) | Out-File -LiteralPath $o -Append -Encoding utf8; exit 1 }}",
         ps_quote(path),
         ps_quote(out),
-        hash.to_uppercase()
+        h = hash.to_uppercase()
     )
 }
 
@@ -493,14 +584,7 @@ fn run_elevated(dir: &Path, lang: &str, script_args: &[String]) -> Result<Outcom
         script_args,
         &out.to_string_lossy(),
     );
-    let mut cmd = Command::new(&program);
-    cmd.args(&argv);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let result = cmd.output().map_err(|e| match (os, e.kind()) {
+    let result = new_command(os, &program, &argv).output().map_err(|e| match (os, e.kind()) {
         (Os::Linux, std::io::ErrorKind::NotFound) => "pkexec was not found: install polkit, or run the script in a terminal with sudo".to_string(),
         _ => e.to_string(),
     })?;
@@ -546,6 +630,35 @@ mod tests {
         assert_eq!(args(Os::Linux, Action::Trust, false), ["trust"]);
         assert_eq!(args(Os::Windows, Action::Untrust, true), ["Untrust"]);
         assert_eq!(args(Os::MacOs, Action::Refresh, false), ["refresh"]);
+        assert_eq!(args(Os::Windows, Action::InstallGuard, true), ["InstallGuard"]);
+        assert_eq!(args(Os::Linux, Action::InstallGuard, false), ["guard-install"]);
+        assert_eq!(Action::parse("installguard"), Some(Action::InstallGuard));
+        for os in [Os::Linux, Os::MacOs, Os::Windows] {
+            assert_eq!(helper_args(os, Action::InstallGuard, false), None, "installing the guard always asks for rights");
+        }
+    }
+
+    #[test]
+    fn services_runs_as_the_user_and_reads_one_line_of_json() {
+        let (p, a) = services_command(r"C:\Users\o'neil\AppData\a.ps1");
+        assert!(p.ends_with(r"\System32\WindowsPowerShell\v1.0\powershell.exe"), "{p}");
+        assert_eq!(windows_powershell(Some(r"D:\Win\".into())), r"D:\Win\System32\WindowsPowerShell\v1.0\powershell.exe");
+        assert_eq!(windows_powershell(None), r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        // every Windows PowerShell start drops PSModulePath; nothing else is touched, and other systems keep it
+        let removed = |os| new_command(os, "x", &["a b".into()]).get_envs().map(|(k, v)| (k.to_string_lossy().to_string(), v.is_none())).collect::<Vec<_>>();
+        assert_eq!(removed(Os::Windows), [("PSModulePath".to_string(), true)]);
+        assert!(removed(Os::Linux).is_empty() && removed(Os::MacOs).is_empty());
+        let c = new_command(Os::Windows, "x", &["a b".into(), "-c".into()]);
+        assert_eq!(c.get_args().collect::<Vec<_>>(), ["a b", "-c"], "arguments as they are");
+        assert_eq!(a, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", r"C:\Users\o'neil\AppData\a.ps1", "Services"]);
+        assert!(!a.iter().any(|x| x.contains("RunAs")), "no elevation");
+        let win = String::from_utf8_lossy(WINDOWS);
+        assert!(win.contains("'Selftest', 'Services')]") && win.contains("if ($Action -ne 'Services' -and -not (Test-IsAdmin))"));
+        let v = parse_services("\u{feff}WARNING: x\r\n{\"v\":1,\"on\":false,\"services\":[{\"name\":\"A\",\"display\":\"\\u66f4\"}]}\r\n\r\n").unwrap();
+        assert_eq!(v["services"][0]["display"], "\u{66f4}");
+        assert!(parse_services("").is_err());
+        assert!(parse_services("{\"v\":2,\"services\":[]}").is_err());
+        assert!(parse_services("{\"v\":1}").is_err());
     }
 
     #[test]
@@ -559,6 +672,17 @@ mod tests {
         assert!(policy_args(Os::Linux, "allow-vpn", "$(id)").is_err());
         assert!(policy_args(Os::Linux, "allow-vpn", "wg*").is_err(), "no globbing characters");
         assert!(policy_args(Os::Linux, "path", "/etc").is_err());
+        // block-services: Windows service names only, the same as the script's Test-ServiceName
+        assert_eq!(policy_args(Os::Windows, "block-services", "CoworkVMService, MSSQL$SQLEXPRESS a.b-c").unwrap(),
+            ["Policy", "-Key", "block-services", "-Value", "CoworkVMService MSSQL$SQLEXPRESS a.b-c", "-Apply"]);
+        assert_eq!(policy_args(Os::Windows, "block-services", "off").unwrap()[4], "off");
+        assert_eq!(policy_args(Os::Windows, "block-services", "").unwrap()[4], "");
+        for bad in ["Any", "any", "a;b", "-x", ".x", "$x", "a/b", "a\\b", "$(id)", "a'b", "Dienst-ä", "s".repeat(257).as_str()] {
+            assert!(policy_args(Os::Windows, "block-services", bad).is_err(), "{bad} is not a service name");
+        }
+        assert!(policy_args(Os::Linux, "block-services", "Foo").is_err(), "a Windows key only");
+        assert!(is_service_name(&"s".repeat(256)) && is_service_name("_x") && !is_service_name(""));
+        assert!(String::from_utf8_lossy(WINDOWS).contains(&format!("Policy keys: {}", policy_keys(Os::Windows).join(", "))));
         // the keys are the scripts' own
         let unix = String::from_utf8_lossy(LINUX);
         assert!(unix.contains(&format!("POLICY_KEYS=\"{}\"", policy_keys(Os::Linux).join(" "))));
@@ -600,8 +724,9 @@ mod tests {
     #[test]
     fn windows_runs_an_encoded_elevated_command() {
         let (p, a) = elevated(Os::Windows, r"C:\Users\o'neil\a.ps1", "abc", "zh", &["Up".into()], r"C:\t\o.txt");
-        assert_eq!(p, "powershell.exe");
+        assert_eq!(p, powershell());
         let outer = a.last().unwrap();
+        assert!(outer.starts_with(&format!("$p = Start-Process -FilePath {} -Verb RunAs", ps_quote(&powershell()))), "{outer}");
         assert!(outer.contains("-Verb RunAs") && outer.contains("'-EncodedCommand'"));
         let b64 = outer.split("'-EncodedCommand','").nth(1).unwrap().split('\'').next().unwrap();
         assert!(b64.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
@@ -613,6 +738,7 @@ mod tests {
         }
         let inner = win_inner("C:\\a.ps1", "00", "en", &["Policy", "-Key", "allow-vpn", "-Value", "", "-Apply"].map(String::from), "o");
         assert!(inner.contains("& $s 'Policy' -Key 'allow-vpn' -Value '' -Apply"), "{inner}");
+        assert!(inner.contains("$env:AIRTIGHT_SHA = '00';") && inner.contains("-ne '00'"), "the hash checked is the one InstallGuard requires");
     }
 
     #[test]
@@ -644,7 +770,7 @@ mod tests {
         assert_eq!(p, "/usr/bin/sudo");
         assert_eq!(a, ["-n", "/Library/Application Support/Airtight/bin/airtight.sh", "down"], "one argument, never through a shell");
         let (p, a) = helper_command(Os::Windows, &["Up".into()]);
-        assert_eq!(p, "powershell.exe");
+        assert_eq!(p, powershell());
         assert!(a.last().unwrap().contains("-TaskName $n") && a.last().unwrap().contains("$n = 'Up'"));
     }
 
@@ -694,7 +820,7 @@ mod tests {
             let _ = fs::remove_file(&out);
             let args = ["Up", "it's", "-Config", "auto", "-Apply"].map(String::from);
             let inner = win_inner(&p, hash, "zh", &args, &out);
-            let st = Command::new("powershell.exe").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode_ps(&inner)])
+            let st = new_command(Os::Windows, &powershell(), &["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode_ps(&inner)].map(String::from))
                 .status().unwrap();
             (st.code(), fs::read_to_string(&out).unwrap_or_default().trim_start_matches('\u{feff}').trim().to_string())
         };

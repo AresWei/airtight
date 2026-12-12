@@ -291,6 +291,68 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD\killswitch\windows\airtight.ps1", [ref]$t, [ref]$e) | Out-Null
           if ($e) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 }
           'parsed OK'
+      - name: Windows PowerShell 5.1 runs Services (the app's card) and prints one line of JSON
+        shell: powershell
+        run: |
+          $out = @(powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PWD\killswitch\windows\airtight.ps1" Services)
+          if ($out.Count -ne 1 -or $out[0] -match '[^\x00-\x7f]') { $out; throw 'not one line of ASCII' }
+          $r = $out[0] | ConvertFrom-Json
+          if ($r.v -ne 1 -or $r.elevated -ne $true -or $null -eq $r.systemExempt -or $null -eq $r.copy -or $out[0] -notmatch '"services":\[') { $out[0]; throw 'not the report' }
+          foreach ($x in @($r.services)) { "  $($x.name): $($x.verdict), microsoft $($x.microsoft), defender $($x.defender)$(if ($x.defenderWhy) { " ($($x.defenderWhy))" })  $($x.image)" }
+          # Defender's own service is left out of the counts; another Microsoft product (SQL Server's VSS writer) is not
+          $wd = @($r.services | Where-Object name -eq 'WinDefend'); $sq = @($r.services | Where-Object name -eq 'SQLWriter')
+          if ($wd.Count -ne 1 -or -not $wd[0].defender) { throw 'WinDefend is not recognised as Defender''s own service' }
+          if ($sq.Count -ne 1 -or $sq[0].defender) { throw 'SQLWriter is missing, or not counted' }
+      - name: a standard user can run Services (the app's card) and nothing else, and writes nothing under ProgramData
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $name = 'at-ci-std'; $dir = 'C:\at-ci'; $state = Join-Path $env:ProgramData 'Airtight'
+          $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+          $snap = { if (Test-Path $state) { (@(Get-ChildItem $state -Recurse -Force | ForEach-Object { "$($_.FullName)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n") } else { '<none>' } }
+          $before = & $snap
+          $b = New-Object byte[] 18; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+          $pw = 'Aa1-' + [Convert]::ToBase64String($b).Replace('/', 'x').Replace('+', 'y')
+          New-LocalUser -Name $name -Password (ConvertTo-SecureString $pw -AsPlainText -Force) -PasswordNeverExpires -AccountNeverExpires | Out-Null
+          $fail = @()
+          try {
+            if ((Get-Service seclogon).Status -ne 'Running') { Start-Service seclogon }
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            Copy-Item killswitch\windows\airtight.ps1 $dir
+            $null = icacls $dir /grant '*S-1-5-32-545:(OI)(CI)RX'
+            $cred = [pscredential]::new("$env:COMPUTERNAME\$name", (ConvertTo-SecureString $pw -AsPlainText -Force))
+            # as the app runs Services: powershell.exe -File, stdout and stderr captured, the exit code kept
+            function As([string]$tag, [string[]]$a) {
+              $o = Join-Path $env:RUNNER_TEMP "$tag.out"; $e = Join-Path $env:RUNNER_TEMP "$tag.err"
+              $p = Start-Process $ps -Credential $cred -WorkingDirectory $dir -PassThru -RedirectStandardOutput $o -RedirectStandardError $e `
+                -ArgumentList (@('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "$dir\airtight.ps1") + $a)
+              $null = $p.Handle
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); return [pscustomobject]@{ Code = 'timeout'; Out = ''; Err = '' } }
+              [pscustomobject]@{ Code = $p.ExitCode; Out = [string](Get-Content $o -Raw -ErrorAction SilentlyContinue); Err = [string](Get-Content $e -Raw -ErrorAction SilentlyContinue) }
+            }
+            $r = As 'services' @('Services')
+            "Services: exit $($r.Code)"
+            $line = @($r.Out -split "`r?`n" | Where-Object { $_.Trim() }) | Select-Object -Last 1
+            $j = $null
+            try { $j = $line | ConvertFrom-Json } catch { "could not read the report: $($_.Exception.Message)" }
+            if ($r.Code -ne 0 -or -not $j -or $j.v -ne 1 -or $j.elevated -ne $false -or $null -eq $j.copy) {
+              "--- stdout"; $r.Out; "--- stderr"; $r.Err
+              $fail += 'Services did not print the report from the non-admin branch'
+            } else { "  the non-admin report: elevated $($j.elevated), $(@($j.services).Count) service(s), copy differs $($j.copy.differs)" }
+            foreach ($c in @(@('Status'), @('Up', '-Config', 'auto'), @('Policy', '-Key', 'block-services', '-Value', 'x', '-Apply'), @('InstallGuard'))) {
+              $r = As $c[0] $c
+              $said = "$($r.Out)`n$($r.Err)"
+              "$($c -join ' '): exit $($r.Code): $((@($said -split "`r?`n" | Where-Object { $_ -match 'administrator' }) | Select-Object -First 1))"
+              if ($r.Code -eq 0 -or $said -notmatch 'administrator PowerShell') { "--- stdout"; $r.Out; "--- stderr"; $r.Err; $fail += "$($c[0]) was not refused" }
+            }
+            if ((& $snap) -ne $before) { $fail += "something was written under $state" } else { "nothing was written under $state" }
+          } finally {
+            $sid = (Get-LocalUser -Name $name -ErrorAction SilentlyContinue).SID.Value
+            Remove-LocalUser -Name $name -ErrorAction SilentlyContinue
+            if ($sid) { Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid } | Remove-CimInstance -ErrorAction SilentlyContinue }
+            Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if ($fail.Count) { $fail | ForEach-Object { "FAIL $_" }; exit 1 }
       - name: a Block rule that skips SYSTEM blocks other users and spares SYSTEM; a service rule blocks that service
         shell: pwsh
         run: ./tests/test_windows_firewall.ps1
