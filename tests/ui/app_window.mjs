@@ -166,7 +166,8 @@ try {
   }
   const uac = (v) => { try { return execFileSync("reg", ["query", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "/v", v], { encoding: "utf8" }).match(/0x([0-9a-f]+)/i)?.[1]; } catch { return undefined; } };
   if (win && process.env.GITHUB_ACTIONS === "true" && (uac("EnableLUA") === "0" || uac("ConsentPromptBehaviorAdmin") === "0")) {
-    // the elevated run reads the app's copy once and runs the checked bytes from Program Files\Airtight Kill Switch\run\<new folder>
+    // the elevated run reads the app's copy once, runs the checked bytes from Program Files\Airtight Kill Switch\run\<new
+    // folder> and writes its output there, never into the app's folder
     const runDir = path.join(process.env.ProgramFiles || "C:\\Program Files", "Airtight Kill Switch", "run");
     const seen = new Set();
     const poll = setInterval(() => { try { for (const d of fs.readdirSync(runDir)) for (const f of fs.readdirSync(path.join(runDir, d))) seen.add(`${d}\\${f}`); } catch {} }, 20);
@@ -176,8 +177,10 @@ try {
     console.log(`  elevated Doctor: ok ${doc.ok}, helper ${doc.helper}, seen in ${runDir}: ${[...seen].join(", ") || "nothing"}`);
     check("Windows: an elevated action through the app (Doctor) runs and prints its report", doc.ok && !doc.helper && /== Windows leak check/.test(doc.output || ""), doc.err || String(doc.output).slice(0, 300));
     check("  … from a copy of the checked script in a new folder under Program Files\\Airtight Kill Switch\\run", [...seen].some((s) => /^[0-9a-f]{32}\\airtight-windows\.ps1$/.test(s)), [...seen].join(", "));
-    const after = fs.existsSync(runDir) ? fs.readdirSync(runDir) : [];
-    check("  … and that folder is gone afterwards", after.length === 0, after.join(", "));
+    // the copy is gone; the output stays in that folder (for this user to read) until a later run sweeps it
+    const ids = [...new Set([...seen].map((s) => s.split("\\")[0]))];
+    const left = ids.map((d) => { try { return fs.readdirSync(path.join(runDir, d)).join("+"); } catch { return "gone"; } });
+    check("  … and afterwards only its output is left in that folder, which the app read back", ids.length > 0 && left.every((x) => x === "output.txt"), left.join(", "));
   } else if (win) {
     console.log("  SKIP  the elevated Doctor: not on a CI runner where UAC elevates without a prompt");
   }

@@ -65,7 +65,7 @@ Assert-Eq 'svc-list-none' @(ConvertTo-ServiceList @()).Count @(0)
 $m = try { $null = ConvertTo-ServiceList @('Good', 'bad;name'); 'accepted' } catch { $_.Exception.Message }
 Assert-Eq 'svc-list-refused' @([bool]($m -match 'not a Windows service name: bad;name')) @('True')
 # Doctor reads a service's program out of its ImagePath the way the service manager does
-$env:SystemRoot = 'C:\Windows'
+$env:SystemRoot = 'D:\NotWindows'; $WindowsDir = 'C:\Windows'   # the folder from Windows, not the environment
 Assert-Eq 'svc-image' @((ConvertTo-ServiceImage '"C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe" --service'),
     (ConvertTo-ServiceImage 'C:\Program Files\Foo\foo.exe -k bar'), (ConvertTo-ServiceImage '%SystemRoot%\System32\svchost.exe -k netsvcs'),
     (ConvertTo-ServiceImage '\SystemRoot\System32\x.exe'), (ConvertTo-ServiceImage 'system32\y.exe'), (ConvertTo-ServiceImage '\??\C:\z\z.exe')) `

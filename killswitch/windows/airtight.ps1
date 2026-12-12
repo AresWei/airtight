@@ -117,7 +117,12 @@ $script:BootstrapBound = $PSBoundParameters.ContainsKey('Bootstrap')
 # Security descriptor for "everyone except LocalSystem": a Block rule with it does not apply to SYSTEM processes
 $SkipSystemSddl = 'D:(D;;CC;;;S-1-5-18)(A;;CC;;;WD)'
 $Group    = 'Airtight'
-$StateDir = Join-Path $env:ProgramData 'Airtight'
+# Folders from Windows, not from the environment: an elevated run gets the user's HKCU\Environment, which could point
+# ProgramData or SystemRoot (and so the programs the SYSTEM tasks run) somewhere the user can write
+$WindowsDir = [Environment]::GetFolderPath('Windows')
+$CommonDataDir = [Environment]::GetFolderPath('CommonApplicationData')
+if (-not $WindowsDir -or -not $CommonDataDir) { throw (L 'airtight: Windows did not say where its folders are' 'airtight: Windows 没有给出系统文件夹的位置') }
+$StateDir = Join-Path $CommonDataDir 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
 $ActiveFile = Join-Path $StateDir 'active'
 # What the guard trusts lives in a folder only SYSTEM and Administrators can open
@@ -152,8 +157,8 @@ $LegacyInstallDir = Join-Path $ProgramFilesDir 'Airtight'
 $CopyStamp       = Join-Path $StateDir 'installed.sha256'   # SHA-256 of that copy, where everyone may read it
 $TaskFolderName  = 'Airtight'
 $TaskPath        = '\Airtight\'
-$PsExe     = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$CmdExe    = Join-Path $env:SystemRoot 'System32\cmd.exe'
+$PsExe     = Join-Path $WindowsDir 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$CmdExe    = Join-Path $WindowsDir 'System32\cmd.exe'
 $AdminSddl = 'D:P(A;;FA;;;SY)(A;;FA;;;BA)'      # tasks and folders: SYSTEM and Administrators only
 $SelfPath  = $PSCommandPath
 $SelfSha   = $null                                 # the running script's SHA-256, taken once at start
@@ -517,8 +522,10 @@ function Test-BlockServices([string[]]$Names) {
 # The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
 # resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
 function ConvertTo-ServiceImage([string]$ImagePath) {
-  $root = ([string]$env:SystemRoot).TrimEnd('\')
-  $t = [Environment]::ExpandEnvironmentVariables(([string]$ImagePath).Trim())
+  $root = ([string]$WindowsDir).TrimEnd('\')
+  # %SystemRoot% and %windir% as the service manager reads them (the system's), not this process's environment
+  $t = ([string]$ImagePath).Trim() -ireplace '%(SystemRoot|windir)%', $root.Replace('$', '$$')
+  $t = [Environment]::ExpandEnvironmentVariables($t)
   if ($t.StartsWith('"')) { $t = ($t.Substring(1) -split '"', 2)[0] }
   elseif ($t -match '^(.+?\.exe)(\s|$)') { $t = $Matches[1] }
   if ($t.StartsWith('\??\')) { $t = $t.Substring(4) }
@@ -583,7 +590,7 @@ function Get-LocalSystemServices {
     $display[[string]$s.Name] = [string]$s.DisplayName
     if ([string]$s.Status -eq 'Running') { $running[[string]$s.Name] = $true }
   }
-  $root = ([string]$env:SystemRoot).TrimEnd('\') + '\'
+  $root = ([string]$WindowsDir).TrimEnd('\') + '\'
   foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue)) {
     $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
     if (-not $p -or -not (Test-LocalSystemAccount ([string]$p.ObjectName))) { continue }
