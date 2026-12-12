@@ -1289,10 +1289,16 @@ mod tests {
         if fresh {
             let t = top.to_string_lossy().replace('\'', "''");
             wipe(&top);
-            // a plain folder under Program Files, with the ACL it inherits there (TrustedInstaller full control, Users read)
+            // a plain folder under Program Files, with the ACL it inherits there (TrustedInstaller full control, Users
+            // read, full control for its creator). Where new objects are owned by the Administrators group (an elevated
+            // administrator's default) it is for administrators only and not refused; where they are owned by the user
+            // who makes them (the built-in Administrator, as on the release workflow's runner), that user owns it and
+            // may write it, and it is refused
             ps(&format!("New-Item -ItemType Directory -Path '{t}' | Out-Null; if (-not ((Get-Acl -LiteralPath '{t}').Sddl -match 'S-1-5-80-956008885')) {{ throw 'no TrustedInstaller entry' }}"));
+            let admins_own = ps("[Security.Principal.WindowsIdentity]::GetCurrent().Owner.Value") == "S-1-5-32-544";
             let (code, text, _) = run(&hash);
-            assert_eq!(code, Some(0), "a top folder with Program Files' own ACL is not refused: {text}");
+            let sddl = ps(&format!("(Get-Acl -LiteralPath '{t}').GetSecurityDescriptorSddlForm('Owner, Access')"));
+            assert_eq!(code, Some(if admins_own { 0 } else { 90 }), "a top folder with Program Files' own ACL, new objects owned by the Administrators group: {admins_own}: {text} ({sddl})");
             wipe(&top);
             // a level that is not for administrators only: refused, nothing written, and nothing in it deleted (not even an old copy)
             let target = path.with_file_name("junction-target");
