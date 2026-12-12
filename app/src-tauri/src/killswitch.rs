@@ -444,7 +444,17 @@ pub fn is_ps_param(s: &str) -> bool {
 }
 
 pub fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    // PowerShell also ends a '...' string at the typographic single quotes; each is doubled like '
+    let mut q = String::with_capacity(s.len() + 2);
+    q.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            q.push(c);
+        }
+        q.push(c);
+    }
+    q.push('\'');
+    q
 }
 
 /// The sh command run as root. $0 is the script, in a folder its user can write. It is read once (at most 4 MiB, so a
@@ -463,10 +473,10 @@ fn sh_verified(os: Os, hash: &str) -> String {
 const MAX_SCRIPT: usize = 4 << 20;
 
 /// The program and arguments that run the script with administrator rights.
-/// On Windows, `out` is the file the elevated PowerShell writes its output to.
-pub fn elevated(os: Os, path: &str, hash: &str, lang: &str, args: &[String], out: &str) -> (String, Vec<String>) {
+/// On Windows, `run` names this run's folder under Program Files\Airtight Kill Switch\run (32 hex digits), where the
+/// elevated PowerShell leaves its output.
+pub fn elevated(os: Os, path: &str, hash: &str, lang: &str, args: &[String], run: &str) -> (String, Vec<String>) {
     let lang = if lang == "zh" { "zh" } else { "en" };
-    let _ = out;
     match os {
         Os::Linux => {
             let mut v = vec!["env".into(), format!("AIRTIGHT_LANG={lang}"), "/bin/bash".into(), "-c".into(), sh_verified(os, hash), path.into()];
@@ -482,13 +492,39 @@ pub fn elevated(os: Os, path: &str, hash: &str, lang: &str, args: &[String], out
             ("/usr/bin/osascript".into(), vec!["-e".into(), applescript])
         }
         Os::Windows => {
-            let inner = win_inner(path, hash, lang, args, out);
-            let outer = format!(
-                "$p = Start-Process -FilePath {} -Verb RunAs -Wait -PassThru -WindowStyle Hidden \
-                 -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','{}'; exit $p.ExitCode",
-                ps_quote(&powershell()),
-                encode_ps(&inner)
-            );
+            // Not elevated: fill in who asks (their SID may read the output), run the launcher as administrator, then
+            // print the output it left in its own folder under Program Files (Program Files from Windows)
+            let run = run_name(run);
+            let inner = win_inner(path, hash, lang, args, &run);
+            // one statement per line. Started through .NET, not Start-Process: Start-Process turns ShellExecute's
+            // Win32Exception into an InvalidOperationException without it, so a cancelled prompt (1223) could not be told
+            // from other failures; Process.Start's comes through as the inner exception
+            let outer = [
+                "$ErrorActionPreference = 'Stop'".to_string(),
+                format!("$i = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{}'))", encode_ps(&inner)),
+                "$i = $i -replace '(?m)^\\$atCaller = ''@CALLER@''\\r?$', ('$$atCaller = ''' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '''')".to_string(),
+                "$e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($i))".to_string(),
+                // the program that gets elevated comes from Windows, not from SystemRoot (HKCU\Environment can set it)
+                "$ps = [System.IO.Path]::Combine([Environment]::GetFolderPath('System'), 'WindowsPowerShell\\v1.0\\powershell.exe')".to_string(),
+                "$p = $null".to_string(),
+                "$code = 1".to_string(),
+                "$si = New-Object System.Diagnostics.ProcessStartInfo $ps".to_string(),
+                "$si.UseShellExecute = $true".to_string(),
+                "$si.Verb = 'RunAs'".to_string(),
+                "$si.WindowStyle = 'Hidden'".to_string(),
+                "$si.Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $e".to_string(),
+                "try { $p = [System.Diagnostics.Process]::Start($si) } catch { for ($x = $_.Exception; $x; $x = $x.InnerException) { if ($x -is [ComponentModel.Win32Exception] -and $x.NativeErrorCode -eq 1223) { $code = 1223 } }; [Console]::Error.WriteLine($_.Exception.Message) }".to_string(),
+                // no process: 1223 when the prompt was cancelled (nothing ran, nothing changed), 1 with the reason otherwise
+                "if (-not $p) { exit $code }".to_string(),
+                "$p.WaitForExit()".to_string(),
+                format!("$o = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Airtight Kill Switch\\run\\{run}\\output.txt'"),
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8".to_string(),
+                "try { if (Test-Path -LiteralPath $o) { [Console]::Out.Write(([IO.File]::ReadAllText($o)).TrimStart([char]0xFEFF)) }".to_string(),
+                "elseif ($p.ExitCode -eq 90) { [Console]::Out.Write('Airtight: Program Files\\Airtight Kill Switch is not for administrators only; refusing to run the kill switch script there.') }".to_string(),
+                "elseif ($p.ExitCode -ne 0) { [Console]::Out.Write('Airtight: the elevated run stopped before it could write anything (exit ' + $p.ExitCode + ').') } } catch { [Console]::Error.WriteLine($_.Exception.Message) }".to_string(),
+                "exit $p.ExitCode".to_string(),
+            ]
+            .join("\n");
             (powershell(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), outer])
         }
     }
@@ -506,21 +542,25 @@ pub fn mac_shell(path: &str, hash: &str, lang: &str, args: &[String]) -> String 
 }
 
 /// The PowerShell script Windows runs as administrator. The app's copy of the script sits in the user's folder, so:
-/// 1. its bytes are read once and checked against the hash compiled in;
-/// 2. a new folder is made, Program Files\Airtight Kill Switch\run\<new GUID> (Program Files from Windows, not from the
+/// 1. a new folder is made, Program Files\Airtight Kill Switch\run\<this run's id> (Program Files from Windows, not from the
 ///    environment, which the user's HKCU\Environment can set; nobody but administrators can make anything in Program
 ///    Files). A folder of its own: the MSI installs the app into Program Files\Airtight (its product name), a folder that
 ///    keeps Program Files' ACL. Every level from Airtight Kill Switch down must be owned by SYSTEM or Administrators,
 ///    give nobody but SYSTEM, Administrators and TrustedInstaller any right to write (a folder made under Program Files
 ///    inherits TrustedInstaller's full control) and not be a junction or a link, or nothing is run and nothing deleted;
-/// 3. copies older than a day, left by a run that was killed, are swept, one folder at a time, never through a junction;
-/// 4. exactly the checked bytes are written into a new file there;
-/// 5. that file is held open, read-only and shared for reading only, until the end, and its hash is taken again from it;
-/// 6. the copy runs by its path, so $PSCommandPath is the copy (InstallGuard and InstallHelper copy from it, and require
-///    AIRTIGHT_SHA, the hash checked here); output and exit codes as before: 90 refused, 1 an error, 0 it ran;
-/// 7. whatever happened, the copy and then the folders, if empty, are deleted, never recursively and never through a
+/// 2. the output goes in a new file in that folder, which only SYSTEM, Administrators and the user who asked (their SID,
+///    filled in by the non-elevated launcher) may read: nothing elevated writes into the user's folder, where a link
+///    could send the write anywhere. The launcher prints the file, and a later run sweeps it after ten minutes;
+/// 3. the app's copy is read once and those bytes checked against the hash compiled in;
+/// 4. what earlier runs left is swept, one folder at a time, never through a junction: a finished run's output after
+///    ten minutes after it was last written, a copy left by a run that was killed after a day;
+/// 5. exactly the checked bytes are written into a new file there;
+/// 6. that file is held open, read-only and shared for reading only, until the end, and its hash is taken again from it;
+/// 7. the copy runs by its path, so $PSCommandPath is the copy (InstallGuard and InstallHelper copy from it, and require
+///    AIRTIGHT_SHA, the hash checked here); exit codes as before: 90 refused, 1 an error, 0 it ran;
+/// 8. whatever happened, the copy and then the folders, if empty, are deleted, never recursively and never through a
 ///    junction.
-pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], out: &str) -> String {
+pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], run: &str) -> String {
     // A quoted '-Config' reaches the script as a value, never as a parameter name, so names go in bare.
     // Only "-" and letters are let through bare; everything else is quoted.
     let call = args
@@ -530,7 +570,7 @@ pub fn win_inner(path: &str, hash: &str, lang: &str, args: &[String], out: &str)
         .join(" ");
     fill(
         WIN_LAUNCHER,
-        &[("@LANG@", lang), ("@SHA@", &hash.to_uppercase()), ("@SCRIPT@", &ps_quote(path)), ("@OUT@", &ps_quote(out)), ("@CALL@", &call)],
+        &[("@LANG@", lang), ("@SHA@", &hash.to_uppercase()), ("@SCRIPT@", &ps_quote(path)), ("@RUN@", &run_name(run)), ("@CALL@", &call)],
     )
 }
 
@@ -555,23 +595,21 @@ fn fill(template: &str, vars: &[(&str, &str)]) -> String {
 }
 
 const WIN_LAUNCHER: &str = r#"$ErrorActionPreference = 'Stop'
+# modules only from Windows PowerShell's own folders: the elevated process gets the user's environment and Documents
+# (.NET only on this line: a cmdlet here could still load from the user's path)
+$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules') + ';' + [System.IO.Path]::Combine([System.Environment]::GetFolderPath('ProgramFiles'), 'WindowsPowerShell\Modules')
+$ProgressPreference = 'SilentlyContinue'
 $env:AIRTIGHT_LANG = '@LANG@'
 $env:AIRTIGHT_SHA = '@SHA@'
 $atScript = @SCRIPT@
-$atOut = @OUT@
+$atRunId = '@RUN@'
+$atCaller = '@CALLER@'
+$atOut = $null
 $atOwned = $false
 $atMade = $false
 $atHeld = $null
 try {
-  # 1. Read the app's copy once (its folder is the user's) and check those bytes
-  $atBytes = [System.IO.File]::ReadAllBytes($atScript)
-  $atSha = [System.Security.Cryptography.SHA256]::Create()
-  if ([System.BitConverter]::ToString($atSha.ComputeHash($atBytes)).Replace('-', '') -ne '@SHA@') {
-    'Airtight: the kill switch script on disk differs from the one in the app; refusing to run it.' | Out-File -LiteralPath $atOut -Encoding utf8
-    exit 90
-  }
-
-  # 2. Make Program Files\Airtight Kill Switch\run\<new GUID>; every level must be for administrators only, no junction
+  # 1. Make Program Files\Airtight Kill Switch\run\<this run's id>; every level must be for administrators only, no junction
   #    (SYSTEM, Administrators, and TrustedInstaller, which a folder made under Program Files inherits)
   $atAdmins = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
   # any right to change a folder: write or append data, attributes, delete, delete inside, permissions, owner, generic write or all
@@ -581,7 +619,7 @@ try {
   $atAcl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
   $atTop = Join-Path ([System.Environment]::GetFolderPath('ProgramFiles')) 'Airtight Kill Switch'
   $atRunRoot = Join-Path $atTop 'run'
-  $atRun = Join-Path $atRunRoot ([guid]::NewGuid().ToString('N'))
+  $atRun = Join-Path $atRunRoot $atRunId
   $atLevels = @($atTop, $atRunRoot, $atRun)
   $atIsAdminOnly = {
     param([string]$Path)
@@ -599,20 +637,42 @@ try {
   }
   $atSafe = $true
   foreach ($atLevel in $atLevels) {
-    # a level is made only inside levels already checked, and the GUID folder must be new
+    # a level is made only inside levels already checked, and this run's folder must be new
     if ($atLevel -eq $atRun -and (Test-Path -LiteralPath $atLevel)) { $atSafe = $false }
     if ($atSafe -and -not (Test-Path -LiteralPath $atLevel)) { $null = [System.IO.Directory]::CreateDirectory($atLevel, $atAcl) }
     if ($atSafe) { $atSafe = & $atIsAdminOnly $atLevel }
   }
   if (-not $atSafe) {
-    "Airtight: $atRunRoot is not for administrators only; refusing to run the kill switch script there." | Out-File -LiteralPath $atOut -Encoding utf8
     exit 90
   }
   $atOwned = $true
 
-  # 3. Sweep copies left by a run that was killed: more than a day old, one folder at a time, never through a junction
+  # 2. The output goes only in this new folder, never in the user's: a new file that the user who asked may read
+  $atOut = Join-Path $atRun 'output.txt'
+  $atOutAcl = New-Object System.Security.AccessControl.FileSecurity
+  $atOutAcl.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
+  if ($atCaller -match '^S-1-(5-21|12-1)(-[0-9]+)+$') {
+    $atReader = New-Object System.Security.Principal.SecurityIdentifier($atCaller)
+    $atOutAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($atReader, 'Read', 'Allow')))
+  }
+  (New-Object System.IO.FileStream($atOut, [System.IO.FileMode]::CreateNew, [System.Security.AccessControl.FileSystemRights]::Write, [System.IO.FileShare]::None, 4096, [System.IO.FileOptions]::None, $atOutAcl)).Dispose()
+
+  # 3. Read the app's copy once (its folder is the user's) and check those bytes
+  $atBytes = [System.IO.File]::ReadAllBytes($atScript)
+  $atSha = [System.Security.Cryptography.SHA256]::Create()
+  if ([System.BitConverter]::ToString($atSha.ComputeHash($atBytes)).Replace('-', '') -ne '@SHA@') {
+    'Airtight: the kill switch script on disk differs from the one in the app; refusing to run it.' | Out-File -LiteralPath $atOut -Encoding utf8
+    exit 90
+  }
+
+  # 4. Sweep what earlier runs left, one folder at a time, never through a junction: the output of a finished run (no
+  #    copy left in it) after ten minutes, a copy left by a run that was killed after a day
   foreach ($atOld in @(Get-ChildItem -LiteralPath $atRunRoot -Directory -Force -ErrorAction SilentlyContinue)) {
-    $atStale = $atOld.Name -match '^[0-9a-f]{32}$' -and $atOld.CreationTimeUtc -lt [DateTime]::UtcNow.AddDays(-1)
+    $atAge = [DateTime]::UtcNow - $atOld.CreationTimeUtc
+    $atDone = -not @(Get-ChildItem -LiteralPath $atOld.FullName -Filter '*.ps1' -Force -ErrorAction SilentlyContinue).Count
+    $atOldOut = Join-Path $atOld.FullName 'output.txt'
+    $atQuiet = (Test-Path -LiteralPath $atOldOut) -and ([DateTime]::UtcNow - [System.IO.File]::GetLastWriteTimeUtc($atOldOut)).TotalMinutes -gt 10
+    $atStale = $atOld.Name -match '^[0-9a-f]{32}$' -and $atOld.Name -ne $atRunId -and ($atAge.TotalDays -gt 1 -or ($atDone -and $atQuiet))
     if (-not $atStale -or ($atOld.Attributes -band $atLink)) { continue }
     try {
       foreach ($atOldFile in @(Get-ChildItem -LiteralPath $atOld.FullName -File -Force)) {
@@ -622,7 +682,7 @@ try {
     } catch { }
   }
 
-  # 4. Write exactly the checked bytes into a new file in the new folder
+  # 5. Write exactly the checked bytes into a new file in the new folder
   $atCopy = Join-Path $atRun ([System.IO.Path]::GetFileName($atScript))
   $atWriter = [System.IO.File]::Open($atCopy, 'CreateNew', 'Write', 'None')
   $atMade = $true
@@ -632,21 +692,22 @@ try {
     $atWriter.Dispose()
   }
 
-  # 5. Hold the copy open until the end (read only; others may only read it) and check it again from that open file
+  # 6. Hold the copy open until the end (read only; others may only read it) and check it again from that open file
   $atHeld = [System.IO.File]::Open($atCopy, 'Open', 'Read', 'Read')
   if ([System.BitConverter]::ToString($atSha.ComputeHash($atHeld)).Replace('-', '') -ne '@SHA@') {
     'Airtight: the protected copy of the kill switch script is not the one checked; refusing to run it.' | Out-File -LiteralPath $atOut -Encoding utf8
     exit 90
   }
 
-  # 6. Run the copy, by its path
+  # 7. Run the copy, by its path
   & $atCopy @CALL@ *>&1 | Out-File -LiteralPath $atOut -Encoding utf8
   exit 0
 } catch {
-  ($_ | Out-String) | Out-File -LiteralPath $atOut -Append -Encoding utf8
+  if ($atOut) { ($_ | Out-String) | Out-File -LiteralPath $atOut -Append -Encoding utf8 }
   exit 1
 } finally {
-  # 7. Delete what this run made: the copy, then its folder, run\ and the top folder when empty; never through a junction
+  # 8. Delete what this run made: the copy, then its folder, run\ and the top folder when empty (the folder keeps the
+  #    output until a later run sweeps it); never through a junction
   if ($atHeld) { $atHeld.Dispose() }
   if ($atOwned) {
     try {
@@ -711,6 +772,21 @@ pub fn set_policy(dir: &Path, key: &str, value: &str, lang: &str) -> Result<Outc
     run_elevated(dir, lang, &policy_args(os, key, value)?)
 }
 
+/// Only hex digits of a run's name get into a command (at most 32)
+fn run_name(run: &str) -> String {
+    run.chars().filter(|c| c.is_ascii_hexdigit()).take(32).collect()
+}
+
+/// A new name for this run's folder under Program Files\Airtight Kill Switch\run (32 hex digits)
+fn run_id() -> String {
+    let mut b = [0u8; 16];
+    if getrandom::getrandom(&mut b).is_err() {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        return sha256(format!("{}-{t}", std::process::id()).as_bytes())[..32].to_string();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 fn run_elevated(dir: &Path, lang: &str, script_args: &[String]) -> Result<Outcome, String> {
     let os = this_os();
     let (bytes, name) = script(os);
@@ -718,31 +794,18 @@ fn run_elevated(dir: &Path, lang: &str, script_args: &[String]) -> Result<Outcom
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    let out = dir.join("output.txt");
-    let _ = fs::remove_file(&out);
-    let (program, argv) = elevated(
-        os,
-        &path.to_string_lossy(),
-        &sha256(bytes),
-        lang,
-        script_args,
-        &out.to_string_lossy(),
-    );
+    let (program, argv) = elevated(os, &path.to_string_lossy(), &sha256(bytes), lang, script_args, &run_id());
     let result = new_command(os, &program, &argv).output().map_err(|e| match (os, e.kind()) {
         (Os::Linux, std::io::ErrorKind::NotFound) => "pkexec was not found: install polkit, or run the script in a terminal with sudo".to_string(),
         _ => e.to_string(),
     })?;
     let stderr = String::from_utf8_lossy(&result.stderr).to_string();
     let mut output = String::from_utf8_lossy(&result.stdout).to_string();
-    if os == Os::Windows {
-        output = fs::read_to_string(&out).unwrap_or_default().trim_start_matches('\u{feff}').to_string();
-        let _ = fs::remove_file(&out);
-    }
     let code = result.status.code().unwrap_or(-1);
     let cancelled = match os {
         Os::Linux => code == 126 || code == 127 && output.is_empty(),
         Os::MacOs => stderr.contains("-128"),
-        Os::Windows => output.is_empty() && stderr.to_lowercase().contains("cancel"),
+        Os::Windows => code == 1223,
     };
     if !result.status.success() && !stderr.trim().is_empty() && !cancelled {
         output.push_str(&stderr);
@@ -886,36 +949,44 @@ mod tests {
 
     #[test]
     fn windows_reads_the_script_once_and_runs_a_protected_copy() {
-        let inner = win_inner(r"C:\Users\u\AppData\Roaming\x\killswitch\airtight-windows.ps1", "ab", "en", &["Down".into()], "o");
+        let inner = win_inner(r"C:\Users\u\AppData\Roaming\x\killswitch\airtight-windows.ps1", "ab", "en", &["Down".into()], "0123456789abcdef0123456789abcdef");
         in_order(&inner, &[
-            // 1. one read, and those bytes checked
-            "$atBytes = [System.IO.File]::ReadAllBytes($atScript)", "$atSha.ComputeHash($atBytes)", "-ne 'AB'", "refusing", "exit 90",
-            // 2. Program Files from Windows; missing levels made for SYSTEM and Administrators; every level checked
+            // modules only from Windows PowerShell's own folders, not the user's (the elevated run gets their environment)
+            "$env:PSModulePath = [System.IO.Path]::Combine($PSHOME, 'Modules')",
+            "$atRunId = '0123456789abcdef0123456789abcdef'", "$atCaller = '@CALLER@'", "$atOut = $null",
+            // 1. Program Files from Windows; missing levels made for SYSTEM and Administrators; every level checked
             "$atAdmins = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')",
             "SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')",
             "Join-Path ([System.Environment]::GetFolderPath('ProgramFiles')) 'Airtight Kill Switch'", "Join-Path $atTop 'run'",
-            "$atRun = Join-Path $atRunRoot ([guid]::NewGuid()", "$atLevels = @($atTop, $atRunRoot, $atRun)",
+            "$atRun = Join-Path $atRunRoot $atRunId", "$atLevels = @($atTop, $atRunRoot, $atRun)",
             "GetAttributes($Path) -band $atLink", "Get-Acl -LiteralPath $Path", "GetSecurityDescriptorSddlForm('Access') -cnotmatch '^D:[A-Z]*\\(') { return $false }", "GetOwner(", "-notin $atAdmins", "GetAccessRules($true, $true,", "InheritOnly",
             "-band $atWriteRights", "-notin $atAdmins",
             "foreach ($atLevel in $atLevels)", "if ($atLevel -eq $atRun -and (Test-Path -LiteralPath $atLevel)) { $atSafe = $false }",
             "if ($atSafe -and -not (Test-Path -LiteralPath $atLevel)) { $null = [System.IO.Directory]::CreateDirectory($atLevel, $atAcl) }",
-            "if ($atSafe) { $atSafe = & $atIsAdminOnly $atLevel }", "if (-not $atSafe)", "refusing", "exit 90", "$atOwned = $true",
-            // 3. stale copies: a day old, not a junction, files then the empty folder
-            "Get-ChildItem -LiteralPath $atRunRoot -Directory", "'^[0-9a-f]{32}$'", "AddDays(-1)", "-band $atLink", "continue",
+            "if ($atSafe) { $atSafe = & $atIsAdminOnly $atLevel }", "if (-not $atSafe)", "exit 90", "$atOwned = $true",
+            // 2. the output: a new file in that folder, for SYSTEM, Administrators and the caller's SID (read) only
+            "$atOut = Join-Path $atRun 'output.txt'", "SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')",
+            "if ($atCaller -match '^S-1-(5-21|12-1)(-[0-9]+)+$')", "FileSystemAccessRule($atReader, 'Read', 'Allow')",
+            "New-Object System.IO.FileStream($atOut, [System.IO.FileMode]::CreateNew", "$atOutAcl)).Dispose()",
+            // 3. one read, and those bytes checked
+            "$atBytes = [System.IO.File]::ReadAllBytes($atScript)", "$atSha.ComputeHash($atBytes)", "-ne 'AB'", "refusing", "exit 90",
+            // 4. what earlier runs left: a finished run's output after ten minutes, a killed run's copy after a day
+            "Get-ChildItem -LiteralPath $atRunRoot -Directory", "'*.ps1'", "GetLastWriteTimeUtc($atOldOut)", "TotalMinutes -gt 10",
+            "'^[0-9a-f]{32}$'", "-ne $atRunId", "TotalDays -gt 1", "-band $atLink", "continue",
             "-File", "-band $atLink", "Remove-Item -LiteralPath $atOldFile.FullName", "[System.IO.Directory]::Delete($atOld.FullName)",
-            // 4. the checked bytes into a new file
+            // 5. the checked bytes into a new file
             "[System.IO.File]::Open($atCopy, 'CreateNew', 'Write', 'None')", "$atWriter.Write($atBytes, 0, $atBytes.Length)",
-            // 5. held open, read only, shared for reading only, and hashed again
+            // 6. held open, read only, shared for reading only, and hashed again
             "$atHeld = [System.IO.File]::Open($atCopy, 'Open', 'Read', 'Read')", "$atSha.ComputeHash($atHeld)", "-ne 'AB'", "exit 90",
-            // 6. the copy runs by its path
-            "& $atCopy 'Down' *>&1 | Out-File -LiteralPath $atOut", "exit 0", "catch", "exit 1",
-            // 7. only what this run made, never through a junction, never recursively
+            // 7. the copy runs by its path
+            "& $atCopy 'Down' *>&1 | Out-File -LiteralPath $atOut", "exit 0", "catch", "if ($atOut)", "exit 1",
+            // 8. only what this run made, never through a junction, never recursively
             "finally", "$atHeld.Dispose()", "if ($atOwned)", "GetAttributes($atCopy) -band $atLink", "Remove-Item -LiteralPath $atCopy",
             "foreach ($atLevel in @($atRun, $atRunRoot, $atTop))", "GetAttributes($atLevel) -band $atLink", "[System.IO.Directory]::Delete($atLevel)",
         ]);
         // the file in the user's folder is only read; Program Files and nothing else comes from the environment
         assert_eq!(inner.matches("$atScript").count(), 3, "set, read once, and its file name: {inner}");
-        for bad in ["& $atScript", "Get-FileHash", "$env:Program", "$env:TEMP", "-Recurse", "WriteAllBytes", "1..4"] {
+        for bad in ["& $atScript", "Get-FileHash", "$env:Program", "$env:TEMP", "-Recurse", "WriteAllBytes", "1..4", "NewGuid"] {
             assert!(!inner.contains(bad), "{bad} in {inner}");
         }
         // one statement per line: no ";" outside the strings
@@ -923,8 +994,10 @@ mod tests {
             assert!(!line.contains("; "), "one statement per line: {line}");
         }
         // values go in once: a path that looks like a placeholder stays as it is, inside its quotes
-        let odd = win_inner(r"C:\@OUT@\@CALL@\a'b.ps1", "ab", "en", &[], r"C:\@SCRIPT@\o.txt");
-        assert!(odd.contains(r"$atScript = 'C:\@OUT@\@CALL@\a''b.ps1'") && odd.contains(r"$atOut = 'C:\@SCRIPT@\o.txt'"), "{odd}");
+        let odd = win_inner(r"C:\@RUN@\@CALL@\@CALLER@\a'b.ps1", "ab", "en", &[], "0123456789abcdef0123456789abcdef");
+        assert!(odd.contains(r"$atScript = 'C:\@RUN@\@CALL@\@CALLER@\a''b.ps1'") && odd.contains("$atRunId = '0123456789abcdef0123456789abcdef'"), "{odd}");
+        // the launcher's own line for the caller is the only one its pattern matches (^...$, one line), not a path
+        assert_eq!(odd.lines().filter(|l| l.starts_with("$atCaller = '@CALLER@'")).count(), 1);
     }
 
     #[test]
@@ -943,20 +1016,32 @@ mod tests {
 
     #[test]
     fn windows_runs_an_encoded_elevated_command() {
-        let (p, a) = elevated(Os::Windows, r"C:\Users\o'neil\a.ps1", "abc", "zh", &["Up".into()], r"C:\t\o.txt");
+        let (p, a) = elevated(Os::Windows, r"C:\Users\o'neil\a.ps1", "abc", "zh", &["Up".into()], "0123456789abcdef0123456789abcdef; rm");
         assert_eq!(p, powershell());
         let outer = a.last().unwrap();
-        assert!(outer.starts_with(&format!("$p = Start-Process -FilePath {} -Verb RunAs", ps_quote(&powershell()))), "{outer}");
-        assert!(outer.contains("-Verb RunAs") && outer.contains("'-EncodedCommand'"));
-        let b64 = outer.split("'-EncodedCommand','").nth(1).unwrap().split('\'').next().unwrap();
+        assert!(outer.starts_with("$ErrorActionPreference = 'Stop'\n$i = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('"), "{outer}");
+        assert!(outer.contains(r"$ps = [System.IO.Path]::Combine([Environment]::GetFolderPath('System'), 'WindowsPowerShell\v1.0\powershell.exe')"), "{outer}");
+        // started through .NET (Start-Process drops the Win32Exception that says the prompt was cancelled), elevated,
+        // with the encoded command from a variable; no process is 1223 only for a cancel, never success
+        assert!(outer.contains("$e = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($i))\n"), "{outer}");
+        assert!(outer.contains("\n$si.Verb = 'RunAs'\n") && outer.contains("\n$si.Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $e\n"), "{outer}");
+        assert!(outer.contains("try { $p = [System.Diagnostics.Process]::Start($si) } catch {") && !outer.contains("Start-Process"), "{outer}");
+        assert!(outer.contains("NativeErrorCode -eq 1223) { $code = 1223 }") && outer.contains("\nif (-not $p) { exit $code }\n$p.WaitForExit()\n"), "{outer}");
+        assert!(outer.contains("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"), "the caller's SID is filled in");
+        // the output is read from this run's folder under Program Files (from Windows); only hex digits of the id get in
+        assert!(outer.contains(r"GetFolderPath('ProgramFiles')) 'Airtight Kill Switch\run\0123456789abcdef0123456789abcdef\output.txt'"), "{outer}");
+        assert!(!outer.contains("; rm") && !outer.contains("$env:"), "{outer}");
+        let b64 = outer.split("FromBase64String('").nth(1).unwrap().split('\'').next().unwrap();
         assert!(b64.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c)));
         assert_eq!(encode_ps("ab"), "YQBiAA==");
         assert_eq!(ps_quote(r"C:\Users\o'neil\a.ps1"), r"'C:\Users\o''neil\a.ps1'");
+        // PowerShell ends '...' at the typographic single quotes too
+        assert_eq!(ps_quote("D\u{2019}Angelo \u{2018}x\u{201A}\u{201B}"), "'D\u{2019}\u{2019}Angelo \u{2018}\u{2018}x\u{201A}\u{201A}\u{201B}\u{201B}'");
         assert!(is_ps_param("-Config") && is_ps_param("-Apply"));
         for a in ["-", "Up", "-a;b", "-a b", "-$(x)", "--apply", "-Key'"] {
             assert!(!is_ps_param(a), "{a} must stay quoted");
         }
-        let inner = win_inner("C:\\a.ps1", "00", "en", &["Policy", "-Key", "allow-vpn", "-Value", "", "-Apply"].map(String::from), "o");
+        let inner = win_inner("C:\\a.ps1", "00", "en", &["Policy", "-Key", "allow-vpn", "-Value", "", "-Apply"].map(String::from), "0");
         assert!(inner.contains("& $atCopy 'Policy' -Key 'allow-vpn' -Value '' -Apply *>&1"), "{inner}");
         assert!(inner.contains("$env:AIRTIGHT_SHA = '00'\n") && inner.contains("-ne '00'"), "the hash checked is the one InstallGuard requires");
     }
@@ -1073,10 +1158,11 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// The same in Windows PowerShell, as administrator (CI; without the rights, only the refusal runs, and in CI that
-    /// is a failure). Also: a top folder that keeps Program Files' ACL (TrustedInstaller may write) is fine; a level of
+    /// The same in Windows PowerShell, as administrator (CI; without the rights nothing can run, and in CI that is a
+    /// failure). The output is left in this run's folder, for SYSTEM, Administrators and the caller's SID only, and the
+    /// copy is gone. Also: a top folder that keeps Program Files' ACL (TrustedInstaller may write) is fine; a level of
     /// Program Files\Airtight Kill Switch\run that is not for administrators only (owned by the user, writable by Users,
-    /// or a junction) is refused and nothing in it is deleted; old copies are swept.
+    /// or a junction) is refused, nothing is written and nothing in it is deleted; old copies and old outputs are swept.
     #[cfg(windows)]
     #[test]
     fn the_verified_powershell_runs_only_the_unchanged_script() {
@@ -1086,67 +1172,129 @@ mod tests {
         let _ = fs::remove_file(&report);
         let good: &'static str = Box::leak(format!(
             "param([string]$A, [string]$B, [string[]]$Config = @(), [switch]$Apply)\r\n\
-             Write-Host \"ran $env:AIRTIGHT_LANG $A $B [$($Config -join ',')] $([bool]$Apply)\"\r\n\
+             Write-Host \"ran $env:AIRTIGHT_LANG $A $B [$($Config -join ',')] $([bool]$Apply) $([char]0x597D)\"\r\n\
              $acl = (Get-Acl -LiteralPath (Split-Path -LiteralPath $PSCommandPath)).GetSecurityDescriptorSddlForm('Owner, Access')\r\n\
              [System.IO.File]::WriteAllLines({}, [string[]]@(\"from=$PSCommandPath\", \"acl=$acl\"))\r\n",
             ps_quote(&report.to_string_lossy())
         ).into_boxed_str());
         let (path, hash) = fake("ps1", good);
         let p = path.to_string_lossy().to_string();
-        let out = path.with_file_name("out.txt").to_string_lossy().to_string();
         let ps = |cmd: &str| {
             let o = new_command(Os::Windows, &powershell(), &["-NoProfile", "-NonInteractive", "-Command", cmd].map(String::from)).output().unwrap();
             assert!(o.status.success(), "{cmd}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).trim().to_string()
         };
-        let run = |hash: &str| {
-            let _ = fs::remove_file(&out);
-            let args = ["Up", "it's", "-Config", "auto", "-Apply"].map(String::from);
-            let inner = win_inner(&p, hash, "zh", &args, &out);
-            let st = new_command(Os::Windows, &powershell(), &["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode_ps(&inner)].map(String::from))
-                .status().unwrap();
-            (st.code(), fs::read_to_string(&out).unwrap_or_default().trim_start_matches('\u{feff}').trim().to_string())
-        };
-        let (code, text) = run(&"0".repeat(64));
-        assert_eq!(code, Some(90));
-        assert!(text.contains("refusing") && !text.contains("ran"), "{text}");
         if ps("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')") != "True" {
             assert!(std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"), "CI must run this as administrator");
-            eprintln!("not elevated: the run from the protected copy is checked in CI only");
+            eprintln!("not elevated: the launcher is checked in CI only");
             return;
         }
+        let me = ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value");
         let top = Path::new(&ps("[Environment]::GetFolderPath('ProgramFiles')")).join("Airtight Kill Switch");
         let base = top.join("run");
         let fresh = !top.exists();
+        // as the non-elevated launcher does: this run's id, and the caller's SID put in its one line
+        let run = |hash: &str| {
+            let id = run_id();
+            let args = ["Up", "it's", "-Config", "auto", "-Apply"].map(String::from);
+            let inner = win_inner(&p, hash, "zh", &args, &id).replace("$atCaller = '@CALLER@'", &format!("$atCaller = '{me}'"));
+            let st = new_command(Os::Windows, &powershell(), &["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encode_ps(&inner)].map(String::from))
+                .status().unwrap();
+            let dir = base.join(&id);
+            (st.code(), fs::read_to_string(dir.join("output.txt")).unwrap_or_default().trim_start_matches('\u{feff}').trim().to_string(), dir)
+        };
+        let names = |d: &Path| fs::read_dir(d).map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+        let wipe = |d: &Path| ps(&format!("Remove-Item -LiteralPath '{}' -Recurse -Force", d.to_string_lossy().replace('\'', "''")));
+        // a script that is not the checked one: refused, with the reason in the output and nothing else in the folder
+        let (code, text, dir) = run(&"0".repeat(64));
+        assert_eq!(code, Some(90), "{text}");
+        assert!(text.contains("refusing") && !text.contains("ran"), "{text}");
+        assert_eq!(names(&dir), ["output.txt"], "no copy was made");
+        wipe(&dir);
         // -Config and -Apply bind as names, not as values for $B; the copy's folder: owner SYSTEM or Administrators,
         // and only they are allowed anything
-        let (code, text) = run(&hash);
+        let (code, text, dir) = run(&hash);
         assert_eq!(code, Some(0), "{text}");
-        assert_eq!(text, "ran zh Up it's [auto] True", "the output");
+        assert_eq!(text, "ran zh Up it's [auto] True \u{597D}", "the output");
         let rep = fs::read_to_string(&report).unwrap_or_else(|e| panic!("no report {}: {e}; output: {text}", report.display()));
         let field = |k: &str| rep.lines().find_map(|l| l.trim_start_matches('\u{feff}').strip_prefix(k)).unwrap_or_else(|| panic!("no {k} in the report: {rep:?}")).trim().to_string();
         let (from, sddl) = (field("from="), field("acl="));
         assert!(sddl.starts_with("O:BA") || sddl.starts_with("O:SY"), "owner SYSTEM or Administrators: {sddl:?}");
-        let dacl = sddl.split_once("D:").unwrap_or_else(|| panic!("no DACL in {sddl:?} (report {rep:?})")).1;
-        let aces = dacl.split('(').skip(1).map(|a| a.trim_end_matches(')').split(';').collect::<Vec<_>>()).collect::<Vec<_>>();
-        assert!(!aces.is_empty(), "a DACL with entries: {sddl:?}");
-        for f in &aces {
+        let aces = |sddl: &str| sddl.split_once("D:").unwrap_or_else(|| panic!("no DACL in {sddl:?}")).1
+            .split('(').skip(1).map(|a| a.trim_end_matches(')').split(';').map(String::from).collect::<Vec<_>>()).collect::<Vec<_>>();
+        let dacl = aces(&sddl);
+        assert!(!dacl.is_empty(), "a DACL with entries: {sddl:?}");
+        for f in &dacl {
             assert!(f.len() >= 6, "an entry of six fields: {f:?} in {sddl:?}");
-            assert!(f[0] != "A" || matches!(f[5], "SY" | "BA" | "S-1-5-18" | "S-1-5-32-544"), "only SYSTEM and Administrators are allowed: {sddl:?}");
+            assert!(f[0] != "A" || matches!(f[5].as_str(), "SY" | "BA" | "S-1-5-18" | "S-1-5-32-544"), "only SYSTEM and Administrators are allowed: {sddl:?}");
         }
         let copy = Path::new(&from);
-        let dir = copy.parent().unwrap_or_else(|| panic!("no folder in {from:?}"));
-        assert!(dir.parent() == Some(base.as_path()) && copy.file_name() == path.file_name(), "it ran the copy: {from:?}, not under {}", base.display());
-        assert!(!dir.exists(), "and removed its folder {}", dir.display());
+        assert!(copy.parent() == Some(dir.as_path()) && copy.file_name() == path.file_name(), "it ran the copy: {from:?}, not in {}", dir.display());
+        // the copy is gone; the output stays, owned by Administrators, readable by the caller and changed by nobody else
+        assert_eq!(names(&dir), ["output.txt"], "only the output is left in {}", dir.display());
+        let osddl = ps(&format!("(Get-Acl -LiteralPath '{}').GetSecurityDescriptorSddlForm('Owner, Access')", dir.join("output.txt").to_string_lossy().replace('\'', "''")));
+        assert!(osddl.starts_with("O:BAD:P"), "owner Administrators, nothing inherited: {osddl}");
+        // by SID (SDDL may write a well-known account as an alias, such as LA for the built-in Administrator)
+        let rules = ps(&format!(
+            "(Get-Acl -LiteralPath '{}').GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {{ \"$($_.AccessControlType) $($_.IdentityReference.Value) $([int]$_.FileSystemRights)\" }}",
+            dir.join("output.txt").to_string_lossy().replace('\'', "''")
+        ));
+        let mine = rules.lines().filter(|l| l.split(' ').nth(1) == Some(me.as_str())).collect::<Vec<_>>();
+        // Read and Synchronize (0x120089), nothing that writes
+        assert!(mine == [format!("Allow {me} {}", 0x120089)], "the caller may read it, nothing more: {rules} ({osddl})");
+        assert!(rules.lines().all(|l| !l.starts_with("Allow") || [Some("S-1-5-18"), Some("S-1-5-32-544"), Some(me.as_str())].contains(&l.split(' ').nth(1))), "nobody else: {rules}");
+        wipe(&dir);
+        // a program that cannot start fails before any prompt: exit 1 with Windows' reason, not "cancelled". A cancel
+        // itself cannot be made here, so the same run with the check set to that failure's code (2, file not found)
+        // shows the check reaches the Win32Exception that a cancel (1223) would come in
+        let (prog, argv) = elevated(Os::Windows, &p, &hash, "zh", &[], &run_id());
+        let missing = |argv: &[String], code: &str| {
+            let mut a = argv.to_vec();
+            let o = a.last_mut().unwrap();
+            let line = o.lines().find(|l| l.starts_with("$ps = ")).unwrap().to_string();
+            *o = o.replace(&line, "$ps = 'C:\\nonexistent\\airtight\\powershell.exe'").replace("-eq 1223) { $code", &format!("-eq {code}) {{ $code"));
+            let o = new_command(Os::Windows, &prog, &a).output().unwrap();
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string())
+        };
+        let (code, out, err) = missing(&argv, "1223");
+        assert!(code == Some(1) && out.trim().is_empty() && !err.trim().is_empty(), "{code:?} {out} {err}");
+        let (code, _, err) = missing(&argv, "2");
+        assert_eq!(code, Some(1223), "the Win32Exception's code is seen: {err}");
+        // the whole way, as the app runs it: the non-elevated launcher fills in the caller, starts the elevated one
+        // (runas) and prints the output (only where UAC elevates without a prompt, as on CI runners)
+        let no_prompt = ps("$v = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System'; [int]($v.EnableLUA -eq 0 -or $v.ConsentPromptBehaviorAdmin -eq 0)") == "1";
+        if no_prompt {
+            let args = ["Up", "it's", "-Config", "auto", "-Apply"].map(String::from);
+            let whole = |hash: &str| {
+                let id = run_id();
+                let (prog, argv) = elevated(Os::Windows, &p, hash, "zh", &args, &id);
+                let o = new_command(Os::Windows, &prog, &argv).output().unwrap();
+                (o.status.code(), String::from_utf8_lossy(&o.stdout).trim().to_string(), String::from_utf8_lossy(&o.stderr).to_string(), base.join(&id))
+            };
+            let (code, out, err, d) = whole(&hash);
+            assert_eq!((code, out.as_str()), (Some(0), "ran zh Up it's [auto] True \u{597D}"), "through the real launchers: {err}");
+            let r = ps(&format!(
+                "(Get-Acl -LiteralPath '{}').GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object {{ $_.IdentityReference.Value }}",
+                d.join("output.txt").to_string_lossy().replace('\'', "''")
+            ));
+            assert!(r.lines().any(|l| l == me), "the non-elevated launcher put the caller's SID in: {r}");
+            wipe(&d);
+            let (code, out, err, d) = whole(&"0".repeat(64));
+            assert!(code == Some(90) && out.contains("refusing") && !out.contains("ran"), "{code:?} {out} {err}");
+            wipe(&d);
+        } else {
+            eprintln!("UAC prompts here: the non-elevated launcher is checked where it does not (CI)");
+            assert!(std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true"), "CI runners elevate without a prompt");
+        }
         if fresh {
             let t = top.to_string_lossy().replace('\'', "''");
-            assert!(!top.exists(), "the top folder, empty, is removed");
+            wipe(&top);
             // a plain folder under Program Files, with the ACL it inherits there (TrustedInstaller full control, Users read)
             ps(&format!("New-Item -ItemType Directory -Path '{t}' | Out-Null; if (-not ((Get-Acl -LiteralPath '{t}').Sddl -match 'S-1-5-80-956008885')) {{ throw 'no TrustedInstaller entry' }}"));
-            let (code, text) = run(&hash);
+            let (code, text, _) = run(&hash);
             assert_eq!(code, Some(0), "a top folder with Program Files' own ACL is not refused: {text}");
-            assert!(!top.exists(), "and, empty, it is removed afterwards");
-            // a level that is not for administrators only: refused, and nothing in it deleted (not even an old copy)
+            wipe(&top);
+            // a level that is not for administrators only: refused, nothing written, and nothing in it deleted (not even an old copy)
             let target = path.with_file_name("junction-target");
             let setup = format!(
                 "$t = '{t}'; $r = Join-Path $t 'run'; New-Item -ItemType Directory -Force $r | Out-Null; \
@@ -1158,7 +1306,6 @@ mod tests {
             );
             let r = base.to_string_lossy().replace('\'', "''");
             let tg = target.to_string_lossy().replace('\'', "''");
-            let me = ps("[Security.Principal.WindowsIdentity]::GetCurrent().User.Value");
             for (what, change, planted) in [
                 ("owned by the user", format!("icacls '{r}' /setowner '*{me}' /Q | Out-Null"), base.clone()),
                 ("writable by Users", format!("icacls '{r}' /grant '*S-1-5-32-545:(OI)(CI)M' /Q | Out-Null"), base.clone()),
@@ -1167,31 +1314,44 @@ mod tests {
                 ps(&setup);
                 ps(&change);
                 ps(&plant(&planted.to_string_lossy().replace('\'', "''")));
-                let (code, text) = run(&hash);
+                let (code, text, dir) = run(&hash);
                 assert_eq!(code, Some(90), "run\\ {what}: {text}");
-                assert!(text.contains("not for administrators only") && !text.contains("ran "), "run\\ {what}: {text}");
+                assert!(text.is_empty() && !dir.exists() && !planted.join(dir.file_name().unwrap()).exists(), "run\\ {what}: nothing written ({text})");
                 assert!(planted.join("keep.txt").exists() && planted.join("0".repeat(32)).join("keep.ps1").exists(), "run\\ {what}: nothing deleted");
                 // the junction itself only (rmdir), never what it points to
                 ps(&format!("if ((Get-Item -LiteralPath '{r}' -Force).Attributes -band 'ReparsePoint') {{ cmd /c rmdir \"{r}\" }}; Remove-Item -LiteralPath '{t}' -Recurse -Force"));
             }
             assert!(target.join("keep.txt").exists(), "the junction's target is untouched");
-            // an old copy under a run\ that is for administrators only is swept, and the folders go when empty
+            // under a run\ that is for administrators only: a killed run's copy (two days old) and a finished run's
+            // output last written twenty minutes ago are swept; an output written a minute ago (it may not have been read
+            // yet), and a run that still holds its copy, are kept
             ps(&setup);
             ps(&plant(&r));
-            ps(&format!("Remove-Item -LiteralPath (Join-Path '{r}' 'keep.txt')"));
-            let (code, text) = run(&hash);
+            ps(&format!("Remove-Item -LiteralPath (Join-Path '{r}' 'keep.txt'); \
+                         foreach ($n in @(@('f', -20, 'output.txt'), @('e', -1, 'output.txt'), @('d', -20, 'running.ps1'))) {{ $o = Join-Path '{r}' ($n[0] * 32); \
+                         New-Item -ItemType Directory $o | Out-Null; $f = Join-Path $o $n[2]; Set-Content $f 'x'; \
+                         (Get-Item $f).LastWriteTimeUtc = [DateTime]::UtcNow.AddMinutes($n[1]); (Get-Item $o).CreationTimeUtc = [DateTime]::UtcNow.AddMinutes($n[1]) }}"));
+            let (code, text, dir) = run(&hash);
             assert_eq!(code, Some(0), "{text}");
-            assert!(!top.exists(), "the old copy was swept and the empty folders removed");
+            assert!(!base.join("0".repeat(32)).exists() && !base.join("f".repeat(32)).exists(), "the old copy and the old output were swept");
+            assert!(base.join("e".repeat(32)).exists() && base.join("d".repeat(32)).join("running.ps1").exists() && dir.join("output.txt").exists(),
+                "a recent output, a run still going and this run's output are kept");
+            wipe(&top);
         }
         // swapped while it is read and checked: it runs the checked version or refuses, never the other (or
         // fails to read a file being written: exit 1)
         let swap = swapper(&path, good, "Write-Host EVIL\r\n");
+        let mut dirs = Vec::new();
         for _ in 0..12 {
-            let (code, text) = run(&hash);
+            let (code, text, dir) = run(&hash);
             assert!(matches!(code, Some(0 | 1 | 90)) && !text.contains("EVIL"), "{code:?} {text}");
+            dirs.push(dir);
         }
         drop(swap);
-        assert!(!base.exists() || fs::read_dir(&base).map(|d| d.count()).unwrap_or(1) == 0, "no folder left behind in {}", base.display());
+        for d in &dirs {
+            assert!(names(d).iter().all(|n| n == "output.txt"), "no copy left behind in {}", d.display());
+            wipe(d);
+        }
         let _ = fs::remove_file(&report);
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
