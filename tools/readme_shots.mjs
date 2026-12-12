@@ -1,6 +1,7 @@
-// The README's pictures of 2.0, in English and Chinese: the real Protect page (built from app/ui, its commands
-// answered by a stand-in, as in tests/ui/protect.mjs) framed in a window, how the guard keeps the kill switch
-// sealed, and what CI tests on every push. All three are laid out in HTML and rendered by Chromium at 2x.
+// The README's pictures, in English and Chinese: the real Protect page (built from app/ui, its commands answered by
+// a stand-in, as in tests/ui/protect.mjs) framed in a window, light and dark; how the guard keeps the kill switch
+// sealed; what CI tests on every push; and the real leak checker (docs/check) after a run, light and dark, its
+// network answered with documentation addresses. All are laid out in HTML and rendered by Chromium at 2x.
 //
 //   node tools/readme_shots.mjs [ui-dist folder] [images folder]
 // Needs the playwright package with Chromium, and the Inter, Noto Sans CJK and JetBrains Mono fonts
@@ -14,13 +15,18 @@ const dist = path.resolve(process.argv[2] || "app/ui-dist");
 const out = path.resolve(process.argv[3] || "docs/images");
 
 const C = { chamber: "#E6ECF0", plate: "#F5F8FA", ink: "#13283B", muted: "#5C7080", seam: "#C9D4DC",
-  sealed: "#0E7A6B", amber: "#B7791F", leak: "#D23F2A" };
+  sealed: "#0E7A6B", amber: "#B7791F", leak: "#D23F2A", sealedRgb: "14,122,107", inkRgb: "19,40,59",
+  top: "#F3F6F8", win: "#fff", bar: "#FBFCFD", dots: "rgba(19,40,59,.07)", glow: "rgba(14,122,107,.11)", glow2: "rgba(43,99,217,.07)" };
+// the app's own dark tokens (app/ui/protect/index.html)
+const D = { chamber: "#0E1720", plate: "#15212C", ink: "#E3EAF0", muted: "#97A7B5", seam: "#2E3F4D",
+  sealed: "#3DBFA8", amber: "#E2A84B", leak: "#F06A55", sealedRgb: "61,191,168", inkRgb: "0,0,0",
+  top: "#131F2A", win: "#15212C", bar: "#1B2935", dots: "rgba(227,234,240,.05)", glow: "rgba(61,191,168,.12)", glow2: "rgba(122,162,255,.07)" };
 const SANS = `"Inter", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", ui-monospace, monospace`;
 
 const T = {
   en: {
-    eyebrow: "Airtight 2.0",
+    eyebrow: "Desktop app",
     head: "The kill switch<br>that checks itself",
     sub: "Turn protection on, run a leak test, and hear about it the moment anything slips out.",
     feats: ["Leak test from the network card, around the proxy",
@@ -49,11 +55,11 @@ const T = {
       ["2", "published attacks replayed", "TunnelVision (CVE-2024-3661) and TunnelCrack LocalNet"],
       ["53", "config audit checks", "every planted leak found in 5,000 leaky configs per format"],
       ["20,000", "fuzzed configs per run", "none may crash the audit or its one-click fix"]],
-    tFoot: "Also on every push: the Protect page in Chromium and WebKit, and in the real app window on Linux and Windows. Before release: the installers on hosted macOS and Windows. Every night: 200 kills.",
+    tFoot: "Also on every push: the app and the web pages in Chromium and WebKit, light and dark, and in the real app window on Linux and Windows. Before release: the installers on hosted macOS and Windows. Every night: 200 kills.",
     win: "Airtight",
   },
   zh: {
-    eyebrow: "Airtight 2.0",
+    eyebrow: "桌面应用",
     head: "会自己检查的<br>kill switch",
     sub: "一键开启防护、实测泄漏；一旦有流量漏出，马上告诉你。",
     feats: ["绕开代理，直接从网卡实测泄漏",
@@ -82,7 +88,7 @@ const T = {
       ["2", "种已公开的攻击", "TunnelVision（CVE-2024-3661）与 TunnelCrack LocalNet"],
       ["53", "项配置体检", "每种格式 5000 份埋了泄漏的配置全部查出"],
       ["2 万", "份模糊测试配置", "每次运行都不许让体检或一键修复崩溃"]],
-    tFoot: "每次推送还会在 Chromium、WebKit 以及 Linux、Windows 的真实应用窗口里检查保护页；发布前在托管的 macOS 和 Windows 上安装真实安装包，每晚再杀 200 次内核。",
+    tFoot: "每次推送还会在 Chromium、WebKit 中以亮色、深色检查应用和网页，并在 Linux、Windows 的真实应用窗口里检查；发布前在托管的 macOS 和 Windows 上安装真实安装包，每晚再杀 200 次内核。",
     win: "Airtight",
   },
 };
@@ -101,31 +107,31 @@ const icon = {
 };
 const ico = (name, color, bg) => `<span class="ico" style="background:${bg};color:${color}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icon[name]}</svg></span>`;
 
-const base = (w, h, lang) => `<!doctype html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><style>
+const base = (w, h, lang, c = C) => `<!doctype html><html lang="${lang === "zh" ? "zh-CN" : "en"}"><head><meta charset="utf-8"><style>
   * { box-sizing: border-box; margin: 0; }
   html, body { width: ${w}px; height: ${h}px; }
-  body { font-family: ${SANS}; color: ${C.ink}; -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11";
+  body { font-family: ${SANS}; color: ${c.ink}; -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11";
     background:
-      radial-gradient(900px 520px at 88% 18%, rgba(14,122,107,.11), transparent 62%),
-      radial-gradient(700px 480px at 4% 104%, rgba(43,99,217,.07), transparent 60%),
-      linear-gradient(160deg, #F3F6F8 0%, ${C.chamber} 100%);
+      radial-gradient(900px 520px at 88% 18%, ${c.glow}, transparent 62%),
+      radial-gradient(700px 480px at 4% 104%, ${c.glow2}, transparent 60%),
+      linear-gradient(160deg, ${c.top} 0%, ${c.chamber} 100%);
     position: relative; overflow: hidden; }
   body::before { content: ""; position: absolute; inset: 0; pointer-events: none;
-    background-image: radial-gradient(rgba(19,40,59,.07) 1px, transparent 1.2px); background-size: 22px 22px;
+    background-image: radial-gradient(${c.dots} 1px, transparent 1.2px); background-size: 22px 22px;
     -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,.9), rgba(0,0,0,.15)); }
   .eyebrow { display: inline-flex; align-items: center; gap: 8px; font: 600 12.5px/1 ${SANS}; letter-spacing: .14em;
-    text-transform: uppercase; color: ${C.sealed}; background: rgba(14,122,107,.09); border: 1px solid rgba(14,122,107,.18);
+    text-transform: uppercase; color: ${c.sealed}; background: rgba(${c.sealedRgb},.09); border: 1px solid rgba(${c.sealedRgb},.2);
     padding: 7px 11px 7px 9px; border-radius: 999px; }
-  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: ${C.sealed}; box-shadow: 0 0 0 3px rgba(14,122,107,.18); }
+  .eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: ${c.sealed}; box-shadow: 0 0 0 3px rgba(${c.sealedRgb},.2); }
   h1 { font-weight: 750; letter-spacing: -.025em; text-wrap: balance; }
   p, small, .why, li span { text-wrap: pretty; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; flex: none; }
 </style>`;
 
 // The Protect page itself, switched on, after a leak test
-async function protectShot(browser, lang) {
+async function protectShot(browser, lang, dark) {
   const ctx = await browser.newContext({ viewport: { width: 700, height: 900 }, deviceScaleFactor: 2,
-    locale: lang === "zh" ? "zh-CN" : "en-US", timezoneId: "UTC" });
+    locale: lang === "zh" ? "zh-CN" : "en-US", timezoneId: "UTC", colorScheme: dark ? "dark" : "light" });
   const page = await ctx.newPage();
   const status = { on: true, since: "2026-12-11T08:00:00Z", recover: "sudo airtight down", helper: false,
     guard: { time: "2026-12-11T09:41:55Z", ok: true, action: "none", detail: lang === "zh" ? "规则完好" : "rules intact" },
@@ -158,33 +164,34 @@ async function protectShot(browser, lang) {
   return png.toString("base64");
 }
 
-function hero(t, lang, shot) {
-  return base(1280, 720, lang) + `<style>
+function hero(t, lang, shot, c = C) {
+  const check = icon.check.replaceAll(C.sealed, c.sealed);
+  return base(1280, 720, lang, c) + `<style>
   .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 448px; display: flex; flex-direction: column; justify-content: center; }
   h1 { font-size: ${lang === "zh" ? 50 : 50}px; line-height: 1.08; margin: 22px 0 18px; }
-  .sub { font-size: 18px; line-height: 1.55; color: ${C.muted}; max-width: 420px; }
+  .sub { font-size: 18px; line-height: 1.55; color: ${c.muted}; max-width: 420px; }
   ul { list-style: none; padding: 0; margin: 30px 0 0; display: grid; gap: 13px; }
   li { display: flex; gap: 12px; align-items: center; font-size: 15.5px; line-height: 1.35; font-weight: 500; }
   li svg { flex: none; }
   .win { position: absolute; left: 572px; top: 58px; width: 636px; height: 640px; border-radius: 16px; overflow: hidden;
-    background: #fff; border: 1px solid rgba(19,40,59,.10);
-    box-shadow: 0 44px 90px -24px rgba(19,40,59,.34), 0 14px 30px -10px rgba(19,40,59,.16), 0 0 0 6px rgba(255,255,255,.35); }
-  .bar { height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid ${C.seam};
-    background: linear-gradient(#FBFCFD, ${C.plate}); position: relative; }
+    background: ${c.win}; border: 1px solid ${c === C ? "rgba(19,40,59,.10)" : c.seam};
+    box-shadow: 0 44px 90px -24px rgba(${c.inkRgb},.34), 0 14px 30px -10px rgba(${c.inkRgb},.16), 0 0 0 6px ${c === C ? "rgba(255,255,255,.35)" : "rgba(255,255,255,.03)"}; }
+  .bar { height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid ${c.seam};
+    background: linear-gradient(${c.bar}, ${c.plate}); position: relative; }
   .bar b { width: 12px; height: 12px; border-radius: 50%; }
-  .bar span { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px/42px ${SANS}; color: ${C.muted}; letter-spacing: .01em; }
-  .view { position: absolute; top: 42px; left: 0; right: 0; bottom: 0; overflow: hidden; background: ${C.chamber}; }
+  .bar span { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px/42px ${SANS}; color: ${c.muted}; letter-spacing: .01em; }
+  .view { position: absolute; top: 42px; left: 0; right: 0; bottom: 0; overflow: hidden; background: ${c.chamber}; }
   .view img { width: 700px; display: block; transform: scale(${636 / 700}); transform-origin: 0 0; }
   .view::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 120px;
-    background: linear-gradient(rgba(230,236,240,0), ${C.chamber} 88%); }
+    background: linear-gradient(${c.chamber}00, ${c.chamber} 88%); }
   .glow { position: absolute; left: 600px; top: 600px; width: 580px; height: 120px; border-radius: 50%;
-    background: rgba(19,40,59,.18); filter: blur(40px); }
+    background: rgba(${c.inkRgb},${c === C ? .18 : .5}); filter: blur(40px); }
 </style></head><body>
   <div class="left">
     <div><span class="eyebrow"><i></i>${t.eyebrow}</span></div>
     <h1>${t.head}</h1>
     <p class="sub">${t.sub}</p>
-    <ul>${t.feats.map((f) => `<li>${icon.check}<span>${f}</span></li>`).join("")}</ul>
+    <ul>${t.feats.map((f) => `<li>${check}<span>${f}</span></li>`).join("")}</ul>
   </div>
   <div class="glow"></div>
   <div class="win">
@@ -263,6 +270,57 @@ function tested(t, lang) {
 </div></body></html>`;
 }
 
+// The leak checker (docs/check) after a full run. Every address is a documentation one: the exit 203.0.113.50
+// (TEST-NET-3) in the US, a resolver 198.51.100.53 (TEST-NET-2); no IPv6, and WebRTC shows only an mDNS name.
+async function checkerShot(browser, lang, dark, file) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: "en-US",
+    timezoneId: "America/Los_Angeles", colorScheme: dark ? "dark" : "light" });
+  const exit = "203.0.113.50";
+  await ctx.route("**/*", (route) => {
+    const u = new URL(route.request().url());
+    const json = (o) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
+    const text = (t) => route.fulfill({ status: 200, contentType: "text/plain", headers: { "access-control-allow-origin": "*" }, body: t });
+    if (u.protocol === "file:") return route.continue();
+    if (u.host === "api.ipify.org") return json({ ip: exit });
+    if (u.host === "ipv4.icanhazip.com") return text(exit + "\n");
+    if (u.host === "api6.ipify.org") return route.abort("addressunreachable");
+    if (u.host === "ipinfo.io") return json(u.pathname.includes("198.51.100.53")
+      ? { ip: "198.51.100.53", country: "US", org: "AS13335 Cloudflare, Inc.", timezone: "America/Los_Angeles" }
+      : { ip: exit, country: "US", org: "AS64500 Example Residential", timezone: "America/Los_Angeles" });
+    if (u.host === "bash.ws" && u.pathname === "/id") return text("4f1c2a9b7d");
+    if (u.host === "bash.ws" && u.pathname.startsWith("/dnsleak/test/")) return json([
+      { ip: exit, country: "US", country_name: "United States", asn: "AS64500 Example Residential", type: "ip" },
+      { ip: "198.51.100.53", country: "US", country_name: "United States", asn: "AS13335 Cloudflare", type: "dns" }]);
+    if (u.host.endsWith(".bash.ws")) return route.fulfill({ status: 204, body: "" });
+    return route.abort();
+  });
+  // STUN answers with the exit (UDP leaves where TCP does); the only local candidate is an mDNS name
+  await ctx.addInitScript((ip) => {
+    window.RTCPeerConnection = class {
+      constructor() { this.onicecandidate = null; }
+      createDataChannel() { return {}; }
+      async createOffer() { return { type: "offer", sdp: "" }; }
+      async setLocalDescription() {
+        const c = (s) => setTimeout(() => this.onicecandidate && this.onicecandidate({ candidate: s && { candidate: s } }), 30);
+        c("candidate:1 1 udp 2122260223 5b1f0c2e-7a3d-4e8b-9c1a-2f6d8e4b0a17.local 50431 typ host");
+        c(`candidate:2 1 udp 1686052607 ${ip} 50431 typ srflx raddr 0.0.0.0 rport 0`);
+        setTimeout(() => this.onicecandidate && this.onicecandidate({ candidate: null }), 80);
+      }
+      close() {}
+    };
+  }, exit);
+  const page = await ctx.newPage();
+  await page.goto(pathToFileURL(path.resolve("docs/check/index.html")).href + (lang === "zh" ? "?lang=zh" : ""));
+  const r = await page.evaluate(() => window.airtightCheck({ home: "CN", expect: "203.0.113.50", rounds: 12 }));
+  if (r.verdict !== "pass") throw new Error(`checker: ${JSON.stringify(r)}`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(700);   // the ring's arcs finish their transition
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await page.screenshot({ path: file, fullPage: true });
+  await ctx.close();
+  console.log(`wrote ${path.relative(process.cwd(), file)}`);
+}
+
 async function render(browser, html, w, h, file) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
@@ -282,7 +340,10 @@ async function render(browser, html, w, h, file) {
 const browser = await chromium.launch();
 for (const lang of ["en", "zh"]) {
   const t = T[lang];
-  await render(browser, hero(t, lang, await protectShot(browser, lang)), 1280, 720, path.join(out, lang, "app-protect.png"));
+  await render(browser, hero(t, lang, await protectShot(browser, lang, false)), 1280, 720, path.join(out, lang, "app-protect.png"));
+  await render(browser, hero(t, lang, await protectShot(browser, lang, true), D), 1280, 720, path.join(out, lang, "app-protect-dark.png"));
+  await checkerShot(browser, lang, false, path.join(out, lang, "checker-result.png"));
+  await checkerShot(browser, lang, true, path.join(out, lang, "checker-result-dark.png"));
   await render(browser, guard(t, lang), 1280, 720, path.join(out, lang, "guard.png"));
   await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
 }

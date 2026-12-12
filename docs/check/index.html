@@ -37,8 +37,9 @@
     padding: max(24px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
   }
   main { max-width: 560px; margin: 0 auto; }
-  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  .lang { font-size: 14px; color: var(--muted); white-space: nowrap; }
+  /* on a phone the links go above the title instead of pushing the page wider than the screen */
+  .top { display: flex; flex-wrap: wrap-reverse; justify-content: space-between; align-items: baseline; column-gap: 12px; }
+  .lang { font-size: 14px; color: var(--muted); white-space: nowrap; margin-left: auto; }
   .lang a { color: var(--focus); text-decoration: none; }
 
   h1 { font-size: 28px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; margin: 8px 0 6px; }
@@ -53,7 +54,7 @@
   .gauge .arc.fail { stroke: var(--leak); }
   .gauge .arc.unknown, .gauge .arc.warn { stroke: var(--unknown); }
   .gauge .arc.skip { stroke: var(--seam); stroke-dasharray: 2 6; }
-  .verdict { font-size: 44px; font-weight: 600; fill: var(--ink); letter-spacing: 0.04em; }
+  .verdict { font-size: 40px; font-weight: 600; fill: var(--ink); letter-spacing: 0.02em; }
   .verdict.pass { fill: var(--sealed); } .verdict.fail { fill: var(--leak); }
   .tally { font-size: 14px; fill: var(--muted); }
 
@@ -267,7 +268,7 @@
   $("#home").innerHTML = Object.entries(T.homes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   $("#home").value = q.get("home") || (lang === "zh" ? "CN" : "US");
   $("#run").textContent = T.run;
-  $("#verdict").textContent = T.idle; $("#tally").textContent = T.idleTally;
+  $("#verdict").textContent = T.idle; fitVerdict(); $("#tally").textContent = T.idleTally;
 
   // -- gauge arc segments --
   const R = 92, C = 2 * Math.PI * R, GAP = 10, SEG = C / IDS.length;
@@ -442,6 +443,13 @@
     setState("env", notes.length ? "warn" : "pass", notes.length ? notes.join("<br>") : T.m.envOk(tz, g.country));
   }
 
+  // The verdict stays inside the ring (inner radius 86): a long word gets a smaller size rather than touching the arcs
+  function fitVerdict() {
+    const v = $("#verdict"); v.style.fontSize = "";
+    const w = v.getComputedTextLength(), max = 144;
+    if (w > max) v.style.fontSize = Math.floor(parseFloat(getComputedStyle(v).fontSize) * max / w) + "px";
+  }
+
   // -- summary --
   function summarize() {
     const states = IDS.map((id) => $("#state-" + id).className.split(" ")[1]);
@@ -451,7 +459,7 @@
     const warn = counted.filter((s) => s === "warn").length;
     const ok = !fail && pass + warn === counted.length;   // a notice is not a leak
     const v = $("#verdict");
-    v.textContent = fail ? T.verdict.fail : ok ? T.verdict.pass : T.verdict.partial;
+    v.textContent = fail ? T.verdict.fail : ok ? T.verdict.pass : T.verdict.partial; fitVerdict();
     v.setAttribute("class", "verdict " + (fail ? "fail" : ok ? "pass" : ""));
     $("#tally").textContent = fail ? T.tallyFail(fail, pass) : warn ? T.tallyWarn(counted.length, pass, warn) : T.tallyOk(counted.length, pass);
     return fail ? "fail" : ok ? "pass" : "partial";
@@ -474,7 +482,7 @@
   async function run(e) {
     e && e.preventDefault();
     const btn = $("#run"); btn.disabled = true; btn.textContent = T.running;
-    $("#verdict").textContent = T.verdict.running; $("#verdict").setAttribute("class", "verdict");
+    $("#verdict").textContent = T.verdict.running; $("#verdict").setAttribute("class", "verdict"); fitVerdict();
     $("#tally").textContent = T.wait;
     IDS.forEach((id) => setState(id, "wait", ""));
     const expect = $("#expect").value.trim(), home = $("#home").value;

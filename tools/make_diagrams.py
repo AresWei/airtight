@@ -16,17 +16,19 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "images"
 
 # -- Visual system: the same "pressure chamber" palette as the checker page --
-CHAMBER = "#E6ECF0"
-PLATE = "#F5F8FA"
+CHAMBER = "#EDF1F4"
+PLATE = "#F9FBFC"
+CARD = "#FFFFFF"
 INK = "#13283B"
 MUTED = "#5C7080"
-SEAM = "#C9D4DC"
+SEAM = "#D5DEE5"
 SEALED = "#0E7A6B"
 LEAK = "#D23F2A"
 AMBER = "#B7791F"
-FONT = ("-apple-system, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', "
+AMBER_TEXT = "#8A5A12"   # amber dark enough for small text on a light tint
+FONT = ("Inter, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', "
         "'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif")
-MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+MONO = "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
 
 L = {
     "en": {
@@ -38,6 +40,7 @@ L = {
         "first_hop": "First-hop node", "internet": "Internet",
         "nic": "Network card", "fw": "Airtight firewall",
         "fw_rule": "Only LAN and first-hop nodes may leave",
+        "fw_rule_wrap": "Only LAN and first-hop\nnodes may leave",   # beside the first-hop box
         "tun_gone": "TUN is gone",
         "blocked": "Blocked",
         "hw_ok": "Traffic exits through the proxy",
@@ -92,7 +95,8 @@ L = {
             ("DNS to LAN addresses (53, 853)", "block", ["drop before LAN accept", "block … port {53 853}", "Block LAN DNS (TCP/UDP)"]),
             ("First-hop proxy nodes", "allow", ["@nodes4 / @nodes6", "<airtight_nodes>", "outside the block ranges"]),
             ("Bootstrap DNS servers", "allow", ["tcp 53/443, udp 53", "tcp/udp 53, 443", "outside the block ranges"]),
-            ("Landing nodes of a chain, even from the core", "block", ["drop @land4 first", "block to <airtight_land>", "Block direct to landing"]),
+            ("Other SYSTEM services you name", "block", ["—", "—", "-BlockServices NAME"]),
+            ("Landing nodes, even from the core", "block", ["drop @land4 first", "block to <airtight_land>", "Block direct to landing"]),
             ("Everything else, incl. IPv6 and DoT", "block", ["policy drop + log", "block drop out log", "block ranges, 2000::/3, 853"]),
         ],
         "kr_allow": "Allowed", "kr_block": "Blocked",
@@ -123,6 +127,7 @@ L = {
         "first_hop": "第一跳节点", "internet": "互联网",
         "nic": "物理网卡", "fw": "Airtight 防火墙",
         "fw_rule": "只允许局域网与第一跳节点出网",
+        "fw_rule_wrap": "只允许局域网与第一跳节点出网",
         "tun_gone": "TUN 已消失",
         "blocked": "已拦截",
         "hw_ok": "流量经代理出网",
@@ -175,6 +180,7 @@ L = {
             ("发往局域网的 DNS（53、853）", "block", ["先于局域网放行丢弃", "block … port {53 853}", "Block LAN DNS (TCP/UDP)"]),
             ("第一跳代理节点", "allow", ["@nodes4 / @nodes6", "<airtight_nodes>", "不在阻止范围内"]),
             ("引导用 DNS 服务器", "allow", ["tcp 53/443、udp 53", "tcp/udp 53、443", "不在阻止范围内"]),
+            ("你指定的其他 SYSTEM 服务", "block", ["—", "—", "-BlockServices 服务名"]),
             ("链式代理的落地节点（内核也不行）", "block", ["先丢弃 @land4", "block to <airtight_land>", "Block direct to landing"]),
             ("其余一切，包括 IPv6 与 DoT", "block", ["policy drop + 日志", "block drop out log", "阻止范围、2000::/3、853"]),
         ],
@@ -220,46 +226,50 @@ class SVG:
 
     def text(self, x, y, s, size=15, weight=400, fill=INK, anchor="start", mono=False):
         lines = s.split("\n")
+        ls = ' letter-spacing="-0.3"' if size >= 22 else ""   # titles, tightened like the README's pictures
         for i, line in enumerate(lines):
             self.add(f'<text x="{x}" y="{y + i * size * 1.35:.1f}" font-size="{size}" font-weight="{weight}" '
-                     f'fill="{fill}" text-anchor="{anchor}" font-family="{MONO if mono else FONT}">'
+                     f'fill="{fill}" text-anchor="{anchor}" font-family="{MONO if mono else FONT}"{ls}>'
                      f'{html.escape(line)}</text>')
 
-    def rect(self, x, y, w, h, fill=PLATE, stroke=SEAM, rx=12, sw=1.5, dash=None):
+    def rect(self, x, y, w, h, fill=PLATE, stroke=SEAM, rx=12, sw=1.5, dash=None, lift=False):
         d = f' stroke-dasharray="{dash}"' if dash else ""
+        f = ' filter="url(#lift)"' if lift else ""
         self.add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" '
-                 f'stroke="{stroke}" stroke-width="{sw}"{d}/>')
+                 f'stroke="{stroke}" stroke-width="{sw}"{d}{f}/>')
 
     def box(self, x, y, w, h, label, kind="plain", sub=None):
         fill, stroke, color = {
-            "plain": (PLATE, SEAM, INK), "you": (INK, INK, "#FFFFFF"),
-            "ok": (PLATE, SEALED, INK), "bad": (PLATE, LEAK, INK),
-            "ghost": (CHAMBER, SEAM, MUTED), "site": ("#FFFFFF", SEAM, INK),
+            "plain": (CARD, SEAM, INK), "you": (INK, INK, "#FFFFFF"),
+            "ok": ("#F1F8F6", SEALED, INK), "bad": ("#FDF3F1", LEAK, INK),
+            "ghost": (CHAMBER, SEAM, MUTED), "site": (CARD, SEAM, INK),
         }[kind]
-        self.rect(x, y, w, h, fill, stroke, sw=2 if kind in ("ok", "bad") else 1.5,
-                  dash="5 5" if kind == "ghost" else None)
+        self.rect(x, y, w, h, fill, stroke, sw=1.75 if kind in ("ok", "bad") else 1.25,
+                  dash="5 5" if kind == "ghost" else None, lift=kind != "ghost")
         cy = y + h / 2 + (5 if not sub else -2)
         self.text(x + w / 2, cy, label, 15, 600, color, "middle")
         if sub:
             self.text(x + w / 2, cy + 18, sub, 12, 400, MUTED if kind != "you" else "#C9D4DC", "middle")
 
-    def arrow(self, x1, y1, x2, y2, color=INK, dash=None, width=2):
+    def arrow(self, x1, y1, x2, y2, color=INK, dash=None, width=1.75):
         d = f' stroke-dasharray="{dash}"' if dash else ""
         mid = {INK: "a-ink", SEALED: "a-ok", LEAK: "a-bad", MUTED: "a-muted", AMBER: "a-amber"}[color]
         self.add(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{color}" stroke-width="{width}"'
                  f'{d} marker-end="url(#{mid})"/>')
 
-    def path(self, d, color=INK, dash=None, width=2, arrow=True):
+    def path(self, d, color=INK, dash=None, width=1.75, arrow=True):
         da = f' stroke-dasharray="{dash}"' if dash else ""
         mid = {INK: "a-ink", SEALED: "a-ok", LEAK: "a-bad", MUTED: "a-muted", AMBER: "a-amber"}[color]
         me = f' marker-end="url(#{mid})"' if arrow else ""
         self.add(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{width}"{da}{me}/>')
 
     def pill(self, x, y, s, color, anchor="start", size=13):
-        w = tw(s, size) + 22
+        # a tinted chip with coloured text, like the labels in the README's pictures
+        w = tw(s, size) + 24
         x0 = x - w / 2 if anchor == "middle" else (x - w if anchor == "end" else x)
-        self.add(f'<rect x="{x0:.1f}" y="{y - 15}" width="{w:.1f}" height="24" rx="12" fill="{color}"/>')
-        self.text(x0 + w / 2, y + 2, s, size, 600, "#FFFFFF", "middle")
+        self.add(f'<rect x="{x0:.1f}" y="{y - 15}" width="{w:.1f}" height="25" rx="12.5" fill="{color}" '
+                 f'fill-opacity="0.11" stroke="{color}" stroke-opacity="0.38" stroke-width="1"/>')
+        self.text(x0 + w / 2, y + 2.5, s, size, 600, AMBER_TEXT if color == AMBER else color, "middle")
         return w
 
     def cross(self, cx, cy, r=13):
@@ -274,14 +284,21 @@ class SVG:
                  f'stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>')
 
     def render(self) -> str:
+        # open chevrons, as in the README's pictures; a soft two-layer shadow lifts the cards off their panel
         markers = "".join(
-            f'<marker id="{i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" '
-            f'orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="{c}"/></marker>'
+            f'<marker id="{i}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="5.5" markerHeight="5.5" '
+            f'orient="auto-start-reverse"><path d="M1.5,1 L8.5,5 L1.5,9" fill="none" stroke="{c}" stroke-width="1.9" '
+            f'stroke-linecap="round" stroke-linejoin="round"/></marker>'
             for i, c in (("a-ink", INK), ("a-ok", SEALED), ("a-bad", LEAK), ("a-muted", MUTED), ("a-amber", AMBER)))
+        markers += ('<filter id="lift" x="-10%" y="-20%" width="120%" height="160%">'
+                    '<feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#13283B" flood-opacity="0.06"/>'
+                    '<feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#13283B" flood-opacity="0.05"/></filter>'
+                    '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
+                    f'<stop offset="0" stop-color="#F4F7F9"/><stop offset="1" stop-color="{CHAMBER}"/></linearGradient>')
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" '
                 f'height="{self.h}" role="img" aria-label="{html.escape(self.title)}">'
                 f'<title>{html.escape(self.title)}</title><defs>{markers}</defs>'
-                f'<rect width="{self.w}" height="{self.h}" rx="18" fill="{CHAMBER}"/>'
+                f'<rect width="{self.w}" height="{self.h}" rx="18" fill="url(#bg)"/>'
                 + "".join(self.parts) + "</svg>\n")
 
 
@@ -309,7 +326,7 @@ def how_it_works(t) -> SVG:
         s.rect(x0 + 24, 236, 392, 96, CHAMBER if col else "#EAF4F1", SEALED if col == 0 else LEAK, rx=12, sw=2)
         s.text(x0 + 40, 262, t["nic"], 14, 600, INK)
         s.text(x0 + 40, 284, t["fw"], 14, 700, SEALED if col == 0 else LEAK)
-        s.text(x0 + 40, 306, t["fw_rule"], 12, 400, MUTED)
+        s.text(x0 + 40, 306, t["fw_rule_wrap" if col == 0 else "fw_rule"], 12, 400, MUTED)
         if col == 0:
             s.box(x0 + 276, 254, 130, 60, t["first_hop"], "ok")
             s.arrow(x0 + 348, 314, x0 + 348, 362, SEALED)
@@ -368,6 +385,7 @@ def topologies(t) -> SVG:
         s.path(f"M{ax+HW},{y+86} C{ax+HW+36},{y+86} {ax+HW+30},{by+16} {sx-8},{by+16}", INK)
         s.text(sx, by + 21, t[svc], 13, 600, MUTED)
         if land:
+            s.arrow(sx + tw(t[svc], 13) + 10, by + 17, lx - 6, by + 17, MUTED)
             s.box(lx, by, 140, 34, t[land], "ok")
             s.arrow(lx + 144, by + 17, lx + 144 + GAP - 8, by + 17)
             s.box(lx + 144 + GAP, by, 88, 34, t["site"], "site")
@@ -411,15 +429,15 @@ def udp_trap(t) -> SVG:
 # ---------------------------------------------------------------- figure 4: kill switch rules
 def killswitch_rules(t) -> SVG:
     rows = t["kr_rows"]
-    x0, cw, rh, top = 40, 230, 54, 176
-    W = x0 * 2 + 300 + 3 * cw
+    x0, cw, rh, top, lw = 40, 236, 54, 176, 324
+    W = x0 * 2 + lw + 3 * cw
     s = SVG(W, top + len(rows) * rh + 92, t["kr_title"])
     s.text(x0, 52, t["kr_title"], 24, 700)
     s.text(x0, 80, t["kr_sub"], 14, 400, MUTED)
     s.rect(x0, 100, W - 2 * x0, len(rows) * rh + 80, PLATE, SEAM, rx=16)
     s.text(x0 + 24, 132, t["kr_traffic"], 13, 700, MUTED)
     for i, (os_, where) in enumerate(zip(t["kr_os"], t["kr_where"])):
-        cx = x0 + 300 + i * cw
+        cx = x0 + lw + i * cw
         s.text(cx + 12, 132, os_, 14, 700, INK)
         s.text(cx + 12, 152, where, 11, 400, MUTED, mono=True)
     for r, (label, res, how) in enumerate(rows):
@@ -429,8 +447,9 @@ def killswitch_rules(t) -> SVG:
         (s.check if ok else s.cross)(x0 + 38, y + rh / 2, 11)
         s.text(x0 + 58, y + rh / 2 + 5, label, 14, 600, INK)
         for i, h in enumerate(how):
-            cx = x0 + 300 + i * cw
-            s.text(cx + 12, y + rh / 2 + 4, h, 12, 400, SEALED if ok else LEAK, mono=True)
+            cx = x0 + lw + i * cw
+            # "—": that system has nothing to do here
+            s.text(cx + 12, y + rh / 2 + 4, h, 12, 400, MUTED if h == "—" else SEALED if ok else LEAK, mono=True)
     yl = top + len(rows) * rh + 34
     s.check(x0 + 30, yl - 4, 9); s.text(x0 + 46, yl + 1, t["kr_allow"], 13, 600, SEALED)
     lx = x0 + 60 + tw(t["kr_allow"], 13)

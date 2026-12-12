@@ -40,7 +40,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 
 Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer. Its Protect page turns the kill switch on and off, runs a leak test, sends a system notification if the kill switch's own check finds a way out, can start at login and stay in the tray, and updates itself from signed releases. On Windows it also lists the third-party background programs that run as SYSTEM, which can still connect directly while the proxy is down, and blocks the ones you tick. The app and the web pages turn dark when the system is set to dark, where the browser or web view reports it (on Linux, newer WebKitGTK builds with desktop portal support).
 
-<p align="center"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/app-protect-dark.png"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></picture></p>
 <p align="center"><sub><b>The Protect page</b>, switched on, right after a leak test (simulated status). Rendered by <code>tools/readme_shots.mjs</code>.</sub></p>
 
 Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
@@ -232,8 +232,8 @@ What they check:
 
 The script ends with one of three verdicts: **sealed** (every check ran and passed), **leaking** (at least one leak), or **not proven** (no leak found, but a check could not run, so it is not a pass). Exit codes 0, 1 and 3.
 
-<p align="center"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></p>
-<p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/checker-result-dark.png"><img src="docs/images/en/checker-result.png" alt="Leak checker result (simulated data)" width="320"></picture></p>
+<p align="center"><sub><b>Leak checker result</b>, the real page after a run with simulated network answers (documentation addresses). Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 ```bash
 python3 check/airtight_check.py
