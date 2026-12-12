@@ -121,3 +121,91 @@ Assert-Eq 'svc-verdict-client' @([bool]($v[2].Text -match 'blocking it blocks DI
 # Doctor: SYSTEM let out, from the rules when on (Windows reports no user filter as Any), else from the saved options
 Assert-Eq 'skips-system' @((Test-SkipsSystem $true @('Any', 'D:(D;;CC;;;S-1-5-18)(A;;CC;;;WD)', 'Any') $true), (Test-SkipsSystem $true @('Any', 'Any', '') $false),
     (Test-SkipsSystem $false @() $false), (Test-SkipsSystem $false @() $true)) @('True', 'False', 'True', 'False')
+# Services (the app's card): the verdict's kind, then the report as JSON, one line, ASCII only, arrays kept as arrays
+Assert-Eq 'svc-verdict-kind' @($v.Kind) @('blockable', 'nosid', 'client', 'nosid', 'name')
+$svcs = @([pscustomobject]@{ Name = 'CoworkVMService'; Display = 'Claude'; Product = 'Claude'; Image = 'C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe'; NameOk = $true; Sid = $true },
+          [pscustomobject]@{ Name = 'clash_verge_service'; Display = 'Clash Verge Service'; Product = $null; Image = 'C:\Program Files\Clash Verge\resources\clash-verge-service.exe'; NameOk = $true; Sid = $true },
+          [pscustomobject]@{ Name = 'UpdSvc'; Display = "Upd$([char]0x66f4)"; Product = $null; Image = 'C:\x\updater.exe'; NameOk = $true; Sid = $false },
+          [pscustomobject]@{ Name = 'Odd Name'; Display = 'Odd'; Product = $null; Image = 'C:\x\odd.exe'; NameOk = $false; Sid = $false },
+          [pscustomobject]@{ Name = 'WinDefend'; Display = 'Microsoft Defender Antivirus Service'; Product = 'Microsoft Windows'; Image = 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe'; NameOk = $true; Sid = $true; Microsoft = $true; Defender = $true })
+$copy = [pscustomobject]@{ Guard = $true; Helper = $false; Differs = $true }
+$json = ConvertTo-AsciiJson (ConvertTo-ServicesReport $svcs @('coworkvmservice', 'Gone') @('UpdSvc') @('clash_verge_service') $true $true $false $copy $false)
+Assert-Eq 'svcs-json-line' @(($json -split "`n").Count, [bool]($json -match '[^\x00-\x7f]'), [bool]($json -match '\\u66f4')) @(1, 'False', 'True')
+$r = $json | ConvertFrom-Json
+Assert-Eq 'svcs-head' @($r.v, $r.elevated, $r.on, $r.systemExempt, $r.coreRunning, $r.copy.guard, $r.copy.helper, $r.copy.differs) @(1, 'False', 'True', 'True', 'False', 'True', 'False', 'True')
+Assert-Eq 'svcs-lists' @(($r.policy -join ' '), ($r.args -join ' ')) @('coworkvmservice Gone', 'UpdSvc')
+Assert-Eq 'svcs-names' @($r.services.name) @('CoworkVMService', 'clash_verge_service', 'UpdSvc', 'Odd Name', 'WinDefend')
+Assert-Eq 'svcs-verdicts' @($r.services.verdict) @('blockable', 'client', 'nosid', 'name', 'blockable')
+Assert-Eq 'svcs-files' @($r.services.file) @('cowork-svc.exe', 'clash-verge-service.exe', 'updater.exe', 'odd.exe', 'MsMpEng.exe')
+Assert-Eq 'svcs-listed' @($r.services | ForEach-Object { "$($_.listed)/$($_.policy)/$($_.args)" }) @('True/True/False', 'False/False/False', 'True/False/True', 'False/False/False', 'False/False/False')
+Assert-Eq 'svcs-microsoft' @($r.services.microsoft) @('False', 'False', 'False', 'False', 'True')
+Assert-Eq 'svcs-defender' @($r.services.defender) @('False', 'False', 'False', 'False', 'True')
+Assert-Eq 'svcs-display' @($r.services[2].display, [string]$r.services[1].product) @("Upd$([char]0x66f4)", '')
+$one = ConvertTo-AsciiJson (ConvertTo-ServicesReport @($svcs[0]) @('A') @() @() $false $false $true $copy $true)
+Assert-Eq 'svcs-arrays' @([bool]($one -match '"policy":\["A"\]'), [bool]($one -match '"args":\[\]'), [bool]($one -match '"services":\[\{')) @('True', 'True', 'True')
+$none = ConvertTo-AsciiJson (ConvertTo-ServicesReport @() @() @() @() $false $true $false $copy $false)
+Assert-Eq 'svcs-empty' @([bool]($none -match '"services":\[\]'), [bool]($none -match '"policy":\[\]')) @('True', 'True')
+# Without administrator rights the installed copy is told by what the install left where everyone may read
+function Test-IsAdmin { $false }
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("airtight-copy-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+$GuardFile = Join-Path $tmp 'guard.json'; $HelperFile = Join-Path $tmp 'helper.json'; $CopyStamp = Join-Path $tmp 'installed.sha256'; $SelfSha = 'AB12'
+$InstallDir = Join-Path $tmp 'Program Files Airtight'
+$st = @()
+$st += Get-InstalledCopyState                                   # nothing installed
+Set-Content -LiteralPath $GuardFile '{}'
+$st += Get-InstalledCopyState                                   # guard.json from a one-off Guard run, no install folder
+New-Item -ItemType Directory -Path $InstallDir | Out-Null
+$st += Get-InstalledCopyState                                   # a guard from before the stamp: different
+Set-Content -LiteralPath $CopyStamp "ab12`r`n"
+$st += Get-InstalledCopyState                                   # the same copy
+Remove-Item -LiteralPath $GuardFile; Set-Content -LiteralPath $HelperFile '{}'; Set-Content -LiteralPath $CopyStamp 'CD34'
+$st += Get-InstalledCopyState                                   # the helper, another copy
+# InstallGuard / InstallHelper install the bytes they read once, and only when they are the script that was checked:
+# a source changed after the check is refused before the install folder is touched
+$src = Join-Path $tmp 'airtight.ps1'
+[System.IO.File]::WriteAllText($src, "# swapped`n")
+$SelfPath = $src; $InstallDir = Join-Path $tmp 'install'; $InstalledScript = Join-Path $InstallDir 'airtight.ps1'
+$env:AIRTIGHT_SHA = Get-BytesSha256 ([System.Text.Encoding]::UTF8.GetBytes("# checked`n"))
+$m = try { Install-ScriptCopy; 'installed' } catch { $_.Exception.Message }
+Assert-Eq 'copy-swapped' @([bool]($m -match 'changed on disk after it was checked'), (Test-Path -LiteralPath $InstallDir)) @('True', 'False')
+$env:AIRTIGHT_SHA = $null; $SelfSha = $null
+$m = try { Install-ScriptCopy; 'installed' } catch { $_.Exception.Message }
+Assert-Eq 'copy-no-hash' @([bool]($m -match 'changed on disk after it was checked'), (Test-Path -LiteralPath $InstallDir)) @('True', 'False')
+Assert-Eq 'bytes-sha' @(Get-BytesSha256 ([System.Text.Encoding]::ASCII.GetBytes('abc'))) @('BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD')
+Remove-Item -LiteralPath $tmp -Recurse -Force
+# Signed by Microsoft: a valid signature whose subject has O=Microsoft Corporation as a field of its own; and why not
+$dn = { param($s) [System.Security.Cryptography.X509Certificates.X500DistinguishedName]::new($s) }
+$sig = { param($st, $s) [pscustomobject]@{ Status = $st; StatusMessage = 'msg'; SignerCertificate = [pscustomobject]@{ SubjectName = (& $dn $s) } } }
+$msSig = & $sig 'Valid' 'CN=Microsoft Windows Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US'
+Assert-Eq 'ms-signer' @(@((Get-MicrosoftSignerProblem $msSig),
+    (Get-MicrosoftSignerProblem (& $sig 'NotSigned' 'CN=Microsoft Windows, O=Microsoft Corporation, C=US')), (Get-MicrosoftSignerProblem (& $sig 'HashMismatch' 'O=Microsoft Corporation')),
+    (Get-MicrosoftSignerProblem (& $sig 'Valid' 'CN=Contoso Updater, O=Contoso Ltd, C=US')), (Get-MicrosoftSignerProblem (& $sig 'Valid' 'CN="x, O=Microsoft Corporation", O=Evil')),
+    (Get-MicrosoftSignerProblem (& $sig 'Valid' 'CN=x, O=Microsoft Corporation Evil')), (Get-MicrosoftSignerProblem $null),
+    (Get-MicrosoftSignerProblem ([pscustomobject]@{ Status = 'Valid'; SignerCertificate = $null })), (Get-MicrosoftSignerProblem 'Access is denied')) | ForEach-Object { ($_ -split ':')[0] -replace ' by .*', ' by' }) `
+  @('', 'signature NotSigned', 'signature HashMismatch', 'signed by', 'signed by', 'signed by', 'no signature', 'no signer certificate', 'signature not read')
+# Defender's own services, and only they, leave the counts: its names, its programs, in its folders, with no arguments
+$plat = 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.24090.11-0'
+$def = { param($n, $img, $s = $msSig) Get-DefenderProblem $n $img $s 'C:\ProgramData' 'C:\Program Files' }
+Assert-Eq 'defender-real' @((& $def 'WinDefend' "`"$plat\MsMpEng.exe`""), (& $def 'MDCoreSvc' "`"$plat\MpDefenderCoreService.exe`""), (& $def 'WdNisSvc' "`"$plat\NisSrv.exe`""),
+    (& $def 'WinDefend' '"C:\Program Files\Windows Defender\MsMpEng.exe"'), (& $def 'Sense' '"C:\Program Files\Windows Defender Advanced Threat Protection\MsSense.exe"')) @('', '', '', '', '')
+$why = @(
+  (& $def 'WinDefend' "`"$plat\MsMpEng.exe`" -x"),                                                    # arguments
+  (& $def 'WinDefend' "`"C:\Program Files\dotnet\dotnet.exe`" $plat\MsMpEng.exe"),                     # dotnet hosting something
+  (& $def 'WinDefend' '"C:\Program Files\PowerShell\7\pwsh.exe" -File C:\x\MsMpEng.ps1'),              # pwsh running a script
+  (& $def 'WinDefend' "`"$plat\..\..\..\..\..\Temp\MsMpEng.exe`""),                                    # out of the folder with ..
+  (& $def 'WinDefend' '"C:\ProgramData\Microsoft\Windows Defender\Platform\evil\MsMpEng.exe"'),        # not a version folder
+  (& $def 'WinDefend' '"C:\Tools\MsMpEng.exe"'),                                                        # a copy elsewhere
+  (& $def 'WinDefend' "`"$plat\NisSrv.exe`""),                                                         # another Defender program
+  (& $def 'Sense' "`"$plat\MsSense.exe`""),                                                            # Sense lives in its ATP folder
+  (& $def 'WinDefend' "`"$plat\MsMpEng.exe`"" 'Access is denied'),                                     # the signature could not be read
+  (& $def 'WinDefend' "`"$plat\MsMpEng.exe`"" (& $sig 'Valid' 'CN=Contoso, O=Contoso Ltd')),          # signed by someone else
+  (& $def 'FakeSvc' 'C:\Tools\svchost.exe -k netsvcs'),                                                 # a host copied outside %SystemRoot%
+  (& $def 'SQLWriter' '"C:\Program Files\Microsoft SQL Server\90\Shared\sqlwriter.exe"'))               # another Microsoft product
+Assert-Eq 'defender-not' @($why | ForEach-Object { ($_ -split '[:,(]')[0] -replace '^signed by .*', 'signed by' }) @('not one program without arguments', 'not one program without arguments', 'not one program without arguments',
+  'not a plain path', "not in Defender's folder", "not in Defender's folder", 'runs NisSrv.exe', "not in Defender's folder", 'signature not read', 'signed by', 'not a Defender service', 'not a Defender service')
+# Doctor and the card: Defender's own are not counted; anything else signed by Microsoft is, with a label
+$vd = Get-ServiceVerdict ([pscustomobject]@{ Name = 'WinDefend'; NameOk = $true; Sid = $true; Microsoft = $true; Defender = $true }) @() @()
+$vs = Get-ServiceVerdict ([pscustomobject]@{ Name = 'SQLWriter'; NameOk = $true; Sid = $true; Microsoft = $true; Defender = $false }) @() @()
+Assert-Eq 'defender-not-counted' @($vd.Open, $vd.Kind, [bool]($vd.Text -match 'Defender'), $vs.Open, [bool]($vs.Text -match 'signed by Microsoft$')) @('False', 'blockable', 'True', 'True', 'True')
+Assert-Eq 'copy-state' @($st | ForEach-Object { "$($_.Guard)/$($_.Helper)/$($_.Differs)" }) @('False/False/False', 'False/False/False', 'True/False/True', 'True/False/False', 'False/True/True')

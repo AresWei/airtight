@@ -54,16 +54,18 @@ Check the rules at any time with `.\killswitch\windows\airtight.ps1 Status`, or 
 
 **Other services that run as SYSTEM.** Letting SYSTEM through lets every service that runs as LocalSystem through too, not just the core, so a third-party one (an updater, a sync agent, an app's own service) can connect straight out while the core or the TUN is down. `-BlockServices` gives each service you name a block rule of its own, matched by its service SID, on the same cards and addresses as the main rule; the core and other SYSTEM processes keep going direct, and nothing is blocked unless you name it. Reported in [#1](https://github.com/AresWei/airtight/issues/1).
 
-1. `.\airtight.ps1 Doctor` lists the third-party LocalSystem services that start by themselves or are running, and says for each whether a rule can match it.
+1. `.\airtight.ps1 Doctor` lists the third-party LocalSystem services that start by themselves or are running, and says for each whether a rule can match it. Microsoft Defender's own services (WinDefend, MDCoreSvc, WdNisSvc, Sense) are listed too but not counted, when the service runs Defender's own signed program from Defender's folder with no arguments; anything else signed by Microsoft (SQL Server, Office) is counted like any other service.
 2. `.\airtight.ps1 Up -Config auto -BlockServices CoworkVMService` (several names: `A,B`). Refresh, the guard and trusted-LAN switching keep the list; a new `Up` needs it again.
 3. For the desktop app and the helper, whose `Up` takes no options, put it in the policy: `.\airtight.ps1 Policy -Key block-services -Value CoworkVMService -Apply`.
+
+In the desktop app, the Protect page does steps 1 and 3 for you: the card **Background programs that run as SYSTEM**, under the kill switch, lists the same services (`.\airtight.ps1 Services` prints them as JSON, without administrator rights), leaves a proxy client's own service unticked, says why a service without a SID can't be blocked and gives its `sc.exe sidtype` line, and **Apply** writes the ticked ones to `block-services` with one password prompt. If the installed guard runs a different copy of the script, the card offers **Reinstall the guard**.
 
 Limits:
 - A service without a service SID cannot be told apart from other SYSTEM processes; `Up` warns and adds the rule anyway. `sc.exe sidtype NAME unrestricted` and a restart of that service give it one (this changes that service's own configuration); otherwise only `-NoCoreDirect` blocks it.
 - `Up` refuses the service your running core belongs to, and warns about one that looks like a proxy client's when no core is running, since blocking it blocks DIRECT. With `-NoCoreDirect` SYSTEM is blocked already, and no service rule is added.
 - Third-party services hosted inside `svchost.exe` are not listed by `Doctor` and not covered here.
 - Traffic from a service's virtual machine (for example the Hyper-V VM behind CoworkVMService) goes through NAT, not through the service, so these rules do not cover it; see the Hyper-V row under [Leak paths specific to Windows](#leak-paths-specific-to-windows).
-- After updating Airtight with the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once: an older copy in `%ProgramFiles%\Airtight` would rebuild the service rules without their filter (they then block all of SYSTEM) and ignore `block-services`. `Up` warns while that copy differs from the script you run.
+- After updating Airtight with the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once: an older copy in `%ProgramFiles%\Airtight` would rebuild the service rules without their filter (they then block all of SYSTEM) and ignore `block-services`. `Up` warns while that copy differs from the script you run, and so does the app's card.
 
 ## Client settings
 

@@ -35,6 +35,8 @@
                                              # (an empty value or off clears the key);
                                              # with no options it shows the policy. Takes effect at the next Up or Refresh
   .\airtight.ps1 Nodes -Config auto          # preview the first-hop addresses to allow
+  .\airtight.ps1 Services                    # no administrator rights needed: the LocalSystem services Doctor lists, as JSON
+                                             # (for the desktop app's card), with the block list and the installed copy's state
   # Bootstrap DNS is read from the config (dns.default-nameserver / proxy-server-nameserver); -Bootstrap overrides it
   .\airtight.ps1 Pause -Seconds 120          # allow direct traffic (Wi-Fi sign-in), restore when done or on Ctrl-C
   .\airtight.ps1 Refresh | Status | Down
@@ -65,6 +67,8 @@
                                   每次 Up 都会加上的选项（%ProgramData%\Airtight\policy）：trusted-lan on|off、
                                   allow-vpn "主机 ..."、block-services "服务名 ..."（值为空或 off 即清除该键）；
                                   不带选项时显示策略；下次 Up 或 Refresh 时生效
+  Services                        无需管理员权限：以 JSON 输出 Doctor 列出的 LocalSystem 服务（供桌面应用的卡片使用），
+                                  以及封锁列表和已安装副本的状态
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
   Guard [-Loop]                   守护：规则被删除或改动、或出现新网卡时，只按已保存的规则集恢复（不重新解析 DNS、
                                   不新增放行地址，只会恢复或收紧）；kill switch 关闭时什么也不做，绝不自行开启
@@ -75,13 +79,12 @@
   Down 只关闭 kill switch，守护和助手仍保持安装；用 UninstallGuard / UninstallHelper 卸载它们。
   守护的最近结果在 %ProgramData%\Airtight\guard.json，助手命令的输出在 helper-<名称>.txt。
 #>
-#Requires -RunAsAdministrator
 [CmdletBinding()]
 param(
   [Parameter(Position = 0)]
   [ValidateSet('Up', 'Refresh', 'Down', 'Status', 'Detect', 'Doctor', 'Nodes', 'Pause',
                'Guard', 'InstallGuard', 'UninstallGuard', 'InstallHelper', 'UninstallHelper',
-               'Trust', 'Untrust', 'Networks', 'Policy', 'Selftest')]
+               'Trust', 'Untrust', 'Networks', 'Policy', 'Selftest', 'Services')]
   [string]$Action = 'Status',
   [string[]]$Config = @(),
   [string]$NodesFile,
@@ -140,6 +143,7 @@ $PolicyFile   = Join-Path $StateDir 'policy'
 $HelperFile = Join-Path $StateDir 'helper.json'
 $InstallDir      = Join-Path $env:ProgramFiles 'Airtight'
 $InstalledScript = Join-Path $InstallDir 'airtight.ps1'
+$CopyStamp       = Join-Path $StateDir 'installed.sha256'   # SHA-256 of that copy, where everyone may read it
 $TaskFolderName  = 'Airtight'
 $TaskPath        = '\Airtight\'
 $PsExe     = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -517,13 +521,62 @@ function ConvertTo-ServiceImage([string]$ImagePath) {
   $t
 }
 
+# Why a signature is not a valid one from Microsoft, or '' when it is: valid (its chain ends at a root this machine
+# trusts) and from a certificate whose subject has O=Microsoft Corporation as a field of its own (a quoted CN that merely
+# contains it does not count). A signature that could not be read at all is passed in as the error's text.
+function Get-MicrosoftSignerProblem($Signature) {
+  if (-not $Signature) { return 'no signature' }
+  if ($Signature -is [string]) { return "signature not read: $Signature" }
+  if ([string]$Signature.Status -ne 'Valid') { return "signature $($Signature.Status): $($Signature.StatusMessage)".TrimEnd(': ') }
+  $dn = $null
+  if ($Signature.SignerCertificate) { $dn = $Signature.SignerCertificate.SubjectName }
+  if (-not $dn) { return 'no signer certificate' }
+  $fields = @($dn.Decode([System.Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+  if ($fields -ccontains 'O=Microsoft Corporation') { return '' }
+  return "signed by $($fields -join ', ')"
+}
+
+# Microsoft Defender's own services, the only Microsoft programs outside %SystemRoot% that are left out of the counts: each
+# by its name and its own program, which must sit in Defender's folders (a Platform version folder, or Windows Defender /
+# its ATP folder under %ProgramFiles%) and must be all the service runs, with no arguments: a host such as dotnet.exe or
+# pwsh.exe running something else, a copied program elsewhere, or another Microsoft product (SQL Server, Office, Edge
+# Update) never counts as Defender.
+# Why a service is not one of Defender's own, or '' when it is. $Signature: the program's Authenticode signature, or the
+# error text when it could not be read.
+function Get-DefenderProblem([string]$Name, [string]$ImagePath, $Signature, [string]$ProgramData, [string]$ProgramFiles) {
+  $DefenderServices = @{ WinDefend = 'MsMpEng.exe'; WdNisSvc = 'NisSrv.exe'; MDCoreSvc = 'MpDefenderCoreService.exe'; Sense = 'MsSense.exe' }
+  $want = $null
+  foreach ($k in $DefenderServices.Keys) { if ($k -eq $Name) { $want = $DefenderServices[$k] } }
+  if (-not $want) { return 'not a Defender service' }
+  $t = ([string]$ImagePath).Trim()
+  if ($t -match '^"([^"]+)"$') { $path = $Matches[1] }
+  elseif ($t -notmatch '[\s"]') { $path = $t }
+  else { return "not one program without arguments: $t" }
+  if ($path.Contains('/') -or $path -match '(^|\\)\.{1,2}(\\|$)' -or $path.Contains('%') -or $path.StartsWith('\\')) { return "not a plain path: $path" }
+  $dir = $path.Substring(0, [Math]::Max(0, $path.LastIndexOf('\')))
+  $file = $path.Substring($path.LastIndexOf('\') + 1)
+  if ($file -ne $want) { return "runs $file, not $want" }
+  $pd = $ProgramData.TrimEnd('\'); $pf = $ProgramFiles.TrimEnd('\')
+  $parent = $dir.Substring(0, [Math]::Max(0, $dir.LastIndexOf('\'))); $leaf = $dir.Substring($dir.LastIndexOf('\') + 1)
+  $inPlace = $(if ($Name -eq 'Sense') { $dir -eq "$pf\Windows Defender Advanced Threat Protection" }
+               else { $dir -eq "$pf\Windows Defender" -or ($parent -eq "$pd\Microsoft\Windows Defender\Platform" -and $leaf -match '^\d+(\.\d+)+(-\d+)?$') })
+  if (-not $inPlace) { return "not in Defender's folder: $dir" }
+  return (Get-MicrosoftSignerProblem $Signature)
+}
+
 # Third-party services that run as LocalSystem, from the registry: own- or shared-process services (packaged ones,
 # 0x210, too; no drivers, no per-user services) that start automatically or are running, whose program is not under
-# %SystemRoot% (so third-party services hosted in svchost.exe are not listed). Name, Image, Sid (whether a service
-# SID lets a firewall rule match it) and NameOk (whether -BlockServices takes its name).
+# %SystemRoot% (so third-party services hosted in svchost.exe are not listed). Name, Display (its display name), Image,
+# Sid (whether a service SID lets a firewall rule match it), NameOk (whether -BlockServices takes its name), Microsoft
+# (its program is signed by Microsoft: a label only) and Defender (one of Defender's own services, which are not counted;
+# DefenderWhy says why one of Defender's names is not). Every service listed here has its program's signature read, for
+# the Microsoft label; these are the few third-party candidates left after the filters above, not every service.
 function Get-LocalSystemServices {
-  $running = @{}
-  foreach ($s in @(Get-Service -ErrorAction SilentlyContinue | Where-Object { [string]$_.Status -eq 'Running' })) { $running[[string]$s.Name] = $true }
+  $running = @{}; $display = @{}
+  foreach ($s in @(Get-Service -ErrorAction SilentlyContinue)) {
+    $display[[string]$s.Name] = [string]$s.DisplayName
+    if ([string]$s.Status -eq 'Running') { $running[[string]$s.Name] = $true }
+  }
   $root = ([string]$env:SystemRoot).TrimEnd('\') + '\'
   foreach ($k in @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue)) {
     $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
@@ -535,11 +588,17 @@ function Get-LocalSystemServices {
     $img = ConvertTo-ServiceImage ([string]$p.ImagePath)
     if (-not $img -or $img.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
     $ok = Test-ServiceName $name
-    [pscustomobject]@{ Name = $name; Image = $img; NameOk = $ok; Sid = ($ok -and [bool](Get-ServiceSidType $name $p)) }
+    $sig = $null
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $img -ErrorAction Stop } catch { $sig = [string]$_.Exception.Message }
+    $def = Get-DefenderProblem $name ([string]$p.ImagePath) $sig ([Environment]::GetFolderPath('CommonApplicationData')) ([Environment]::GetFolderPath('ProgramFiles'))
+    [pscustomobject]@{ Name = $name; Display = $display[$name]; Image = $img; NameOk = $ok; Sid = ($ok -and [bool](Get-ServiceSidType $name $p))
+      Microsoft = (-not (Get-MicrosoftSignerProblem $sig)); Defender = (-not $def); DefenderWhy = $(if ($def -eq 'not a Defender service') { '' } else { $def }) }
   }
 }
 
-# How Doctor reports one such service: blocked only when it is listed and has a service SID for the rule to match
+# How Doctor reports one such service: blocked only when it is listed and has a service SID for the rule to match.
+# Open: not blocked, and counted (Defender's own services are listed but not counted; anything else signed by Microsoft is).
+# Kind, for the app: name (not a name -BlockServices takes), nosid, client (looks like a proxy client's) or blockable.
 function Get-ServiceVerdict($Service, [string[]]$Listed, [string[]]$CoreLike) {
   $isListed = @($Listed) -contains $Service.Name
   $how = L 'no service SID: a rule cannot match it (sc.exe sidtype NAME unrestricted, then restart it; or -NoCoreDirect)' '没有服务 SID：规则无法匹配它（sc.exe sidtype 服务名 unrestricted 后重启该服务；或用 -NoCoreDirect）'
@@ -548,7 +607,11 @@ function Get-ServiceVerdict($Service, [string[]]$Listed, [string[]]$CoreLike) {
   if ($isListed -and $Service.Sid) { $how = L 'blocked' '已封锁' }
   if (-not $Service.NameOk) { $how = L 'name not supported by -BlockServices (only -NoCoreDirect blocks it)' '名称不受 -BlockServices 支持（只有 -NoCoreDirect 能封锁）' }
   if (@($CoreLike) -contains $Service.Name) { $how += L "; looks like a proxy client's service: blocking it blocks DIRECT" '；看起来是代理客户端的服务：封锁它会挡住直连' }
-  [pscustomobject]@{ Open = -not ($Service.Sid -and $isListed); Text = $how }
+  if ($Service.Defender) { $how += L "; Microsoft Defender's own service, part of Windows (not counted)" '；Microsoft Defender 自己的服务，属于 Windows（不计入）' }
+  elseif ($Service.Microsoft) { $how += L '; signed by Microsoft' '；由 Microsoft 签名' }
+  $kind = 'blockable'
+  if (-not $Service.NameOk) { $kind = 'name' } elseif (-not $Service.Sid) { $kind = 'nosid' } elseif (@($CoreLike) -contains $Service.Name) { $kind = 'client' }
+  [pscustomobject]@{ Open = -not ($Service.Sid -and $isListed) -and -not $Service.Defender; Text = $how; Kind = $kind }
 }
 
 # Whether the kill switch lets SYSTEM out. On: from the rules (a user filter on the egress rule; Windows reports no
@@ -562,11 +625,83 @@ function Test-SkipsSystem([bool]$On, [string[]]$LocalUsers, [bool]$SavedNoCoreDi
 # would rebuild the service rules without it (they then block all of SYSTEM, and so DIRECT) and its helper's Up would
 # ignore block-services. Read-only: say so, and leave updating the copy to InstallGuard / InstallHelper.
 function Test-InstalledCopy {
-  if (-not (Test-AirtightTask 'Guard') -and -not (Test-HelperInstalled)) { return }
-  $got = $null
-  try { $got = (Get-FileHash -LiteralPath $InstalledScript -Algorithm SHA256 -ErrorAction Stop).Hash } catch { }
-  if ($SelfSha -and $got -eq $SelfSha) { return }
+  if (-not (Get-InstalledCopyState).Differs) { return }
   Write-Warning (L "The installed guard or helper ($InstalledScript) is not this script, likely an older copy: run InstallGuard / InstallHelper again. Until then the guard may rebuild the -BlockServices rules so that they block all of SYSTEM (DIRECT breaks), and the helper may ignore block-services" "已安装的守护或助手（$InstalledScript）与本脚本不同，可能是旧副本：请重新执行 InstallGuard / InstallHelper。在此之前，守护可能把 -BlockServices 规则重建成封锁全部 SYSTEM（直连会断），助手也可能忽略 block-services")
+}
+
+function Test-IsAdmin {
+  try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+  catch { return $false }
+}
+
+# Whether the guard or the helper is installed, and whether the installed copy differs from this script (older, or newer
+# from the command line). As administrator from the tasks and the copy itself; without (the app's Services), from what
+# an install leaves where everyone may read: the install folder, guard.json or helper.json, and the copy's SHA-256 (an
+# install older than that file has none, so it counts as different). A one-off Guard run leaves guard.json, no folder.
+function Get-InstalledCopyState {
+  $got = $null
+  if (Test-IsAdmin) {
+    $g = Test-AirtightTask 'Guard'; $h = Test-HelperInstalled
+    if ($g -or $h) { try { $got = (Get-FileHash -LiteralPath $InstalledScript -Algorithm SHA256 -ErrorAction Stop).Hash } catch { } }
+  } else {
+    $dir = Test-Path -LiteralPath $InstallDir
+    $g = $dir -and (Test-Path -LiteralPath $GuardFile); $h = $dir -and (Test-Path -LiteralPath $HelperFile)
+    if ($g -or $h) { try { $got = ([string](Get-Content -LiteralPath $CopyStamp -Raw -ErrorAction Stop)).Trim() } catch { } }
+  }
+  [pscustomobject]@{ Guard = [bool]$g; Helper = [bool]$h; Differs = [bool](($g -or $h) -and -not ($SelfSha -and $got -eq $SelfSha)) }
+}
+
+# Services: what the desktop app's card shows. Each LocalSystem service Doctor lists with its verdict and whether the
+# block list names it (the policy's block-services, and -BlockServices that the last Up saved: both reach every Up);
+# whether SYSTEM is let out at all (not with -NoCoreDirect) and the installed copy's state.
+function ConvertTo-ServicesReport($Services, [string[]]$Policy, [string[]]$SavedArgs, [string[]]$CoreLike, [bool]$On, [bool]$SkipsSystem, [bool]$CoreRunning, $Copy, [bool]$Elevated) {
+  $Policy = @($Policy | Where-Object { $_ }); $SavedArgs = @($SavedArgs | Where-Object { $_ })
+  $listed = @($Policy) + @($SavedArgs)
+  $rows = @(foreach ($s in @($Services)) {
+    $v = Get-ServiceVerdict $s $listed $CoreLike
+    [pscustomobject][ordered]@{
+      name = [string]$s.Name; display = [string]$s.Display; product = [string]$s.Product; image = [string]$s.Image
+      file = (([string]$s.Image) -split '\\')[-1]; verdict = [string]$v.Kind
+      listed = ($listed -contains $s.Name); policy = ($Policy -contains $s.Name); args = ($SavedArgs -contains $s.Name)
+      microsoft = [bool]$s.Microsoft; defender = [bool]$s.Defender; defenderWhy = [string]$s.DefenderWhy
+    }
+  })
+  [pscustomobject][ordered]@{
+    v = 1; elevated = $Elevated; on = $On; systemExempt = $SkipsSystem; coreRunning = $CoreRunning
+    policy = [string[]]$Policy; args = [string[]]$SavedArgs
+    copy = [pscustomobject][ordered]@{ guard = [bool]$Copy.Guard; helper = [bool]$Copy.Helper; differs = [bool]$Copy.Differs }
+    services = [object[]]$rows
+  }
+}
+
+# JSON on one line with everything past ASCII escaped, so it reads the same whatever the console's code page
+function ConvertTo-AsciiJson($InputObject) {
+  $j = ConvertTo-Json -InputObject $InputObject -Depth 5 -Compress
+  [regex]::Replace($j, '[^\x00-\x7f]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+
+# Read-only and without administrator rights: nothing here changes anything or needs more than a user may read
+function Invoke-Services {
+  $WarningPreference = 'SilentlyContinue'
+  $saved = $null
+  try { if (Test-Path -LiteralPath $ArgsFile) { $saved = Get-Content -LiteralPath $ArgsFile -Raw | ConvertFrom-Json } } catch { }
+  $rules = @(); $users = @()
+  try {
+    $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
+    $users = @($rules | ForEach-Object { [string]($_ | Get-NetFirewallSecurityFilter).LocalUser })
+  } catch { $rules = @(); $users = @() }
+  $core = Get-CoreServices
+  $svcs = @(Get-LocalSystemServices | Where-Object { $core.Names -notcontains $_.Name } | Sort-Object Name)
+  foreach ($s in $svcs) {
+    $prod = $null
+    try { $prod = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($s.Image).ProductName } catch { }
+    $s | Add-Member -NotePropertyName Product -NotePropertyValue $prod
+  }
+  $coreLike = @($svcs | Where-Object { Test-ProxyClientService $_.Name $_.Image } | ForEach-Object Name)
+  $pol = Get-Policy
+  $report = ConvertTo-ServicesReport $svcs @($pol.BlockServices) @($saved.BlockServices | ForEach-Object { [string]$_ }) $coreLike `
+    (Test-Path -LiteralPath $ActiveFile) (Test-SkipsSystem ([bool]$rules.Count) $users ([bool]$saved.NoCoreDirect)) ([bool]$core.Running) (Get-InstalledCopyState) (Test-IsAdmin)
+  ConvertTo-AsciiJson $report
 }
 
 # A MAC address as aa:bb:cc:dd:ee:ff, or $null when it is not one (Windows writes AA-BB-CC-DD-EE-FF)
@@ -1419,7 +1554,7 @@ function Invoke-Doctor {
     $verdicts = @($svcs | ForEach-Object { Get-ServiceVerdict $_ $listed $coreLike })
     $open = @($verdicts | Where-Object { $_.Open })
     if (-not $svcs.Count) { Pass (L 'No third-party service runs as LocalSystem (services hosted in svchost.exe are not checked)' '没有以 LocalSystem 运行的第三方服务（不检查寄宿在 svchost.exe 中的服务）') }
-    elseif (-not $open.Count) { Pass (L "Every third-party LocalSystem service is blocked (-BlockServices): $($svcs.Name -join ', ')" "以 LocalSystem 运行的第三方服务都已封锁（-BlockServices）：$($svcs.Name -join ', ')") }
+    elseif (-not $open.Count) { Pass (L "Every third-party LocalSystem service is blocked (-BlockServices), or is Microsoft Defender's own: $($svcs.Name -join ', ')" "以 LocalSystem 运行的第三方服务都已封锁（-BlockServices），或是 Microsoft Defender 自己的服务：$($svcs.Name -join ', ')") }
     else {
       Warn (L "$($open.Count) third-party service(s) run as LocalSystem, which the kill switch lets out with SYSTEM (so a core in service mode keeps DIRECT): they can connect directly while the core or the TUN is down. Block the ones you do not trust with -BlockServices NAME[,NAME], or block SYSTEM as a whole with -NoCoreDirect" "有 $($open.Count) 个第三方服务以 LocalSystem 运行，kill switch 随 SYSTEM 一起放行（为了让服务模式的内核能直连）：内核或 TUN 停掉时它们可以直接连出去。不信任的用 -BlockServices 服务名[,服务名] 封锁，或用 -NoCoreDirect 封锁全部 SYSTEM 进程")
       for ($i = 0; $i -lt $svcs.Count; $i++) { Write-Host "         $($svcs[$i].Name) · $($svcs[$i].Image) · $($verdicts[$i].Text)" }
@@ -1686,25 +1821,40 @@ function Invoke-GuardLoop {
 }
 
 # ------------------------------------------------------------------ installed copy and scheduled tasks
+function Get-BytesSha256([byte[]]$Bytes) {
+  $h = [System.Security.Cryptography.SHA256]::Create()
+  try { ([System.BitConverter]::ToString($h.ComputeHash($Bytes))).Replace('-', '') } finally { $h.Dispose() }
+}
+
+# The source is read once, and those bytes are what gets installed: they must be the script that was checked before it
+# ran (the app passes the SHA-256 it checked in AIRTIGHT_SHA; from the command line, the hash taken when it started).
+# The app's copy sits in a folder its user can write, so reading it twice would let that user swap it in between.
 function Install-ScriptCopy {
   if (-not $SelfPath -or -not (Test-Path -LiteralPath $SelfPath)) { throw (L 'Cannot find this script on disk to install it' '找不到本脚本文件，无法安装') }
+  $bytes = [System.IO.File]::ReadAllBytes([System.IO.Path]::GetFullPath($SelfPath))
+  $want = Get-BytesSha256 $bytes
+  $expect = $(if ($env:AIRTIGHT_SHA) { $env:AIRTIGHT_SHA } else { $SelfSha })
+  if (-not $expect -or $want -ne $expect) {
+    throw (L "This script changed on disk after it was checked (SHA-256 $want, not $expect); nothing was installed" "本脚本在校验之后被改动过（SHA-256 为 $want，而不是 $expect）；没有安装任何东西")
+  }
   if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null }
   Set-AdminOnlyDir $InstallDir
-  $src = [System.IO.Path]::GetFullPath($SelfPath)
-  if ($src -ne [System.IO.Path]::GetFullPath($InstalledScript)) { Copy-Item -LiteralPath $src -Destination $InstalledScript -Force }
+  try { [System.IO.File]::WriteAllBytes($InstalledScript, $bytes) }
+  catch { Remove-Item -LiteralPath $InstalledScript -Force -ErrorAction SilentlyContinue; throw }
   $null = Invoke-Native 'icacls.exe' @($InstalledScript, '/setowner', '*S-1-5-32-544', '/Q')
   $null = Invoke-Native 'icacls.exe' @($InstalledScript, '/reset', '/Q')
-  $want = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
   $got = (Get-FileHash -LiteralPath $InstalledScript -Algorithm SHA256).Hash
   if ($want -ne $got) {
     Remove-Item -LiteralPath $InstalledScript -Force -ErrorAction SilentlyContinue
     throw (L "The copy in $InstallDir does not match this script (SHA-256)" "$InstallDir 中的副本与本脚本不一致（SHA-256）")
   }
+  Write-AtomicFile $CopyStamp $got       # for Services, which runs without the rights to read the copy itself
   Write-Host (L "airtight: installed $InstalledScript (SHA-256 $got)" "airtight: 已安装 $InstalledScript（SHA-256 $got）")
 }
 
 function Remove-ScriptCopy {
   Remove-Item -LiteralPath $InstalledScript -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $CopyStamp -Force -ErrorAction SilentlyContinue
   if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue)) {
     Remove-Item -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue
   }
@@ -1886,6 +2036,12 @@ function Invoke-Refresh {
   Invoke-Up
 }
 
+# Every command but Services changes or reads what only administrators may (the script used to say #Requires
+# -RunAsAdministrator, which would refuse Services too)
+if ($Action -ne 'Services' -and -not (Test-IsAdmin)) {
+  throw (L "airtight: run $Action in an administrator PowerShell" "airtight: 请在管理员 PowerShell 中运行 $Action")
+}
+
 switch ($Action) {
   'Up'      { Invoke-Up }
   'Refresh' { Invoke-Refresh }
@@ -1931,4 +2087,5 @@ switch ($Action) {
   'Untrust'         { Invoke-Untrust }
   'Networks'        { Invoke-Networks }
   'Policy'          { Invoke-Policy }
+  'Services'        { Invoke-Services }
 }

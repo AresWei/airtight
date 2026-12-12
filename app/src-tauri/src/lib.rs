@@ -165,7 +165,7 @@ struct KsStatus {
     selftest: Option<serde_json::Value>,
     /// on, off and pause run through the helper, without a password prompt
     helper: bool,
-    /// the policy file: the options every "on" adds (trusted-lan, any-tun, allow-vpn, tun)
+    /// the policy file: the options every "on" adds (trusted-lan, any-tun, allow-vpn, tun; block-services on Windows)
     policy: std::collections::BTreeMap<String, String>,
     /// the networks where the LAN stays open with trusted-lan
     networks: Vec<killswitch::Network>,
@@ -211,6 +211,15 @@ fn ks_status(app: tauri::AppHandle, lang: Option<String>) -> KsStatus {
 async fn ks_policy(app: tauri::AppHandle, key: String, value: String, lang: String) -> Result<killswitch::Outcome, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || killswitch::set_policy(&dir, &key, &value, &lang))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// The services that run as SYSTEM and the block list, for the Protect page (Windows only; no administrator rights)
+#[tauri::command]
+async fn ks_services(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || killswitch::services(&dir))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -306,6 +315,7 @@ pub fn run() {
             ks_status,
             ks_run,
             ks_policy,
+            ks_services,
             update::check_update,
             update::install_update,
             bg::bg_status,

@@ -8,6 +8,9 @@
   :root {
     --chamber: #E6ECF0; --plate: #F5F8FA; --ink: #13283B; --muted: #5C7080; --seam: #C9D4DC;
     --sealed: #0E7A6B; --amber: #B7791F; --leak: #D23F2A; --focus: #2B63D9;
+    --item: #FFFFFF; --bar: #EEF2F5; --code-bg: #F5F8FA; --check: #13283B; --focus-bg: #E8EFFC;
+    --amber-bg: #FBF3E6; --amber-ink: #6B4510; --amber-text: #8E5D13;
+    --seam-halo: rgba(201, 212, 220, .45); --sealed-halo: rgba(14, 122, 107, .18); --amber-halo: rgba(183, 121, 31, .18);
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -60,6 +63,45 @@
   ul.nets code { font: 12px var(--mono); color: var(--muted); }
   #net-box button, #pol-vpn-save { padding: 9px 13px; font-size: 14px; }
   .warn { color: var(--amber); }
+
+  /* -- services that run as SYSTEM (Windows) -- */
+  a.svc-gap { display: flex; gap: 10px; align-items: center; margin-top: 14px; padding: 10px 12px; min-height: 44px; border-radius: 10px; font-size: 14px; text-decoration: none; background: var(--amber-bg); color: var(--amber-ink); }
+  a.svc-gap svg, .svc-old svg { flex: none; stroke: var(--amber); }
+  a.svc-gap #ks-gap-text { flex: 1; }
+  a.svc-gap .go { font-weight: 600; white-space: nowrap; }
+  #svc-card h2:focus { outline: none; }
+  #svc-card button { min-height: 44px; padding: 9px 13px; font-size: 14px; }
+  .svc-head { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+  .svc-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--seam); box-shadow: 0 0 0 4px var(--seam-halo); }
+  .svc-dot.sealed { background: var(--sealed); box-shadow: 0 0 0 4px var(--sealed-halo); }
+  .svc-dot.amber { background: var(--amber); box-shadow: 0 0 0 4px var(--amber-halo); }
+  #svc-sum { flex: 1; font-size: 15px; font-weight: 600; }
+  #svc-state-note.indent { margin: 8px 0 0 24px; }
+  ul.svcs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  ul.svcs li { border-radius: 12px; background: var(--item); border: 1px solid var(--seam); }
+  ul.svcs label { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; cursor: pointer; }
+  ul.svcs li.locked label { cursor: default; }
+  ul.svcs input { width: 18px; height: 18px; margin: 4px 0 0; flex: none; accent-color: var(--check); cursor: inherit; }
+  .svc-body { flex: 1; min-width: 0; }
+  .svc-top { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; }
+  .svc-app { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+  .svc-chip { font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+  .svc-chip.sealed { color: var(--sealed); } .svc-chip.amber { color: var(--amber-text); } .svc-chip.pending { color: var(--focus); }
+  .svc-id { display: block; font: 12px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .svc-signed { display: block; font-size: 12px; color: var(--muted); }
+  .svc-note { display: block; font-size: 13px; margin-top: 6px; color: var(--muted); }
+  .svc-note.amber { color: var(--amber-text); }
+  .svc-help { margin-top: 10px; padding: 12px 14px; border-radius: 10px; font-size: 13px; background: var(--item); border: 1px dashed var(--seam); color: var(--muted); }
+  .svc-help code { font: 12px/1.5 var(--mono); padding: 2px 5px; border-radius: 4px; background: var(--code-bg); color: var(--ink); overflow-wrap: anywhere; }
+  .svc-bar { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--bar); color: var(--muted); }
+  .svc-bar.on { background: var(--focus-bg); color: var(--ink); }
+  #svc-bar-text { flex: 1; min-width: min(220px, 100%); font-size: 14px; }
+  .svc-old { display: flex; gap: 12px; align-items: flex-start; margin: 0 0 14px; padding: 14px 16px; border-radius: 12px; background: var(--amber-bg); color: var(--amber-ink); }
+  .svc-old svg { margin-top: 2px; }
+  .svc-old div { flex: 1; min-width: 0; }
+  .svc-old b { display: block; font-size: 15px; font-weight: 600; }
+  .svc-old p { margin: 4px 0 12px; font-size: 14px; }
+  #svc-old-msg { margin: 0 0 14px; }
 
   /* -- self-test -- */
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
@@ -124,6 +166,7 @@
       <button type="button" id="ks-doctor"></button>
       <button type="button" id="ks-selftest"></button>
     </div>
+    <a class="svc-gap" id="ks-gap" href="#svc-card" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"></path><path d="M12 10v4"></path><path d="M12 17.5v.5"></path></svg><span id="ks-gap-text"></span><span class="go" data-t="gapGo"></span></a>
     <label class="opt"><input type="checkbox" id="ks-strict"><span><span data-t="strict"></span><small data-t="strictSub"></small></span></label>
     <p class="note" id="ks-busy" hidden></p>
     <pre class="log" id="ks-log" hidden></pre>
@@ -132,6 +175,28 @@
     <p class="note" id="ks-helper" hidden></p>
     <label class="opt" id="bg-row"><input type="checkbox" id="bg-on"><span><span data-t="bg"></span><small data-t="bgSub"></small></span></label>
     <p class="note" id="bg-note" hidden></p>
+  </section>
+
+  <section class="card" aria-labelledby="svc-title" id="svc-card" hidden>
+    <h2 id="svc-title" data-t="svcTitle" tabindex="-1"></h2>
+    <p class="sub" id="svc-what" data-t="svcWhat"></p>
+    <div class="svc-old" id="svc-old" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20z"></path><path d="M12 10v4"></path><path d="M12 17.5v.5"></path></svg><div>
+      <b id="svc-old-title"></b><p id="svc-old-text"></p>
+      <button type="button" class="primary" id="svc-reinstall" data-t="svcOldButton"></button>
+    </div></div>
+    <p class="note" id="svc-old-msg" aria-live="polite" hidden></p>
+    <div class="svc-head"><span class="svc-dot" id="svc-dot"></span><span id="svc-sum" aria-live="polite"></span><button type="button" id="svc-recheck" data-t="svcRecheck"></button></div>
+    <p class="note" id="svc-state-note" hidden></p>
+    <ul class="svcs" id="svc-list"></ul>
+    <div id="svc-help"></div>
+    <div class="svc-bar" id="svc-bar">
+      <span id="svc-bar-text" aria-live="polite"></span>
+      <button type="button" id="svc-undo" data-t="svcUndo"></button><button type="button" class="primary" id="svc-apply" data-t="svcApply"></button>
+    </div>
+    <p class="note" id="svc-foot" data-t="svcFoot"></p>
+    <p class="note" id="svc-vm" data-t="svcVm"></p>
+    <p class="note" id="svc-old-note" data-t="svcOldNote" hidden></p>
+    <pre class="log" id="svc-log" hidden></pre>
   </section>
 
   <section class="card" aria-labelledby="pol-title" id="pol-card">
@@ -196,6 +261,10 @@
     AU: ["Australia", "澳大利亚"], DE: ["Germany", "德国"], FR: ["France", "法国"], JP: ["Japan", "日本"], KR: ["South Korea", "韩国"],
     SG: ["Singapore", "新加坡"], HK: ["Hong Kong", "香港"], TW: ["Taiwan", "台湾"], RU: ["Russia", "俄罗斯"], IR: ["Iran", "伊朗"] };
 
+  // the stricter mode's box shows only while protection is off: say where it is, or how to get to it
+  const enStrictHow = (on) => on ? "turn protection off, tick “Don’t let the proxy itself go direct either” and turn it on again, which blocks every SYSTEM process"
+    : "tick “Don’t let the proxy itself go direct either” above to block every SYSTEM process";
+  const zhStrictHow = (on) => on ? "先关闭保护，勾选「代理程序自己也不许直连」，再重新开启，所有系统进程一律拦住" : "在上方勾选「代理程序自己也不许直连」，所有系统进程一律拦住";
   const L = zh ? {
     nav: { generate: "生成配置", audit: "配置体检", check: "泄漏检测", protect: "保护与自检" }, switchTo: "English",
     title: "保护与自检",
@@ -245,6 +314,36 @@
     polAnyTunSub: "更宽松：其他程序的 TUN 网卡也能联网。只有在你的代理的 TUN 没被识别出来时才需要。",
     polNote: "这些设置保存在系统里，免密助手和命令行开启时也会用到。",
     polBusy: "正在修改设置，请在系统对话框里输入密码或确认…", polSaved: "已保存。",
+    gap: (n) => `有 ${n} 个后台程序在代理停下时仍能直接联网。`, gapGo: "去拦住",
+    svcTitle: "以系统身份运行的后台程序",
+    svcWhat: "代理停下时，这些程序不受 kill switch 约束，可以直接联网。勾选的会被单独拦住；代理自己的直连不受影响。",
+    svcRecheck: "重新检查", svcChecking: "正在检查…", svcFail: (e) => `没能检查：${e}`,
+    svcOpen: (n) => `${n} 个后台程序在代理停下时仍能联网`,
+    svcAllDone: (n) => n ? `能拦的都已拦住，另有 ${n} 个拦不住` : "能拦的都已拦住",
+    svcChip: { blocked: "已拦住", open: "未拦住", client: "代理客户端", cant: "拦不住", defender: "Microsoft Defender", toBlock: "待应用：拦住", toOpen: "待应用：放开" },
+    svcNote: {
+      open: "代理停下时，它仍能直接联网。", blocked: "代理停下时，它连不出去。",
+      client: "这像是代理客户端自己的服务，拦住它会断开直连（比如本地网站打不开）。一般不要勾选。",
+      nosid: "Windows 防火墙没法单独认出这个服务，勾选也不会生效。办法见下方。",
+      name: (on) => `这个服务的名称含有防火墙规则不接受的字符，没法单独拦住。要拦住它，可以${zhStrictHow(on)}。`,
+      args: "是命令行里的 -BlockServices 拦住了它；要放开，请在命令行里改。",
+      defender: "Microsoft Defender 自己的服务，属于 Windows，所以不计入上面的数字。只有想连它一起拦住时才勾选。",
+    },
+    svcHelp: (app, on) => [`想拦住「${app}」：以管理员身份运行 `, `，重启这个服务后点「重新检查」。这会改动该服务自己的设置。也可以${zhStrictHow(on)}。`],
+    svcNone: "没有未应用的改动。", svcPending: (n) => `有 ${n} 项改动还没生效。`, svcUndo: "撤销", svcApply: "应用",
+    svcFoot: "应用时会请你输入一次管理员密码；保护开着时，规则会立即重建。",
+    svcEmpty: "没有发现能绕过 kill switch 的第三方程序", svcEmptyNote: "新装了软件后，可以回来再检查一次。",
+    svcStrict: "所有系统进程都已拦住，这里不需要设置",
+    svcStrictNote: (on) => on ? "保护正以更严格的模式开着（「代理程序自己也不许直连」）。之后如果不勾这一项重新开启，这里勾选过的程序会照样被拦住。"
+      : "你在上方选了更严格的模式。之后如果取消它，这里勾选过的程序会照样被拦住。",
+    svcApplyBusy: "正在修改要拦住的程序，请在系统对话框里输入密码或确认…", svcApplied: "已应用。",
+    svcOldTitle: "后台守护运行的脚本与本应用不同",
+    svcOldText: "其他版本的守护重建规则时，可能会把所有系统进程一起拦住，代理的直连会断。重新安装一次守护，换成本应用的副本（如果你用命令行装了更新的版本，它也会被替换）。",
+    svcOldButton: "重新安装守护", svcOldNote: "勾选和应用照常可用。重新安装之前，守护重建这些规则时可能会把所有系统进程一起拦住：只会多拦，不会少拦。",
+    svcGuardBusy: "正在重新安装守护，请在系统对话框里输入密码或确认…", svcOldDone: "守护已重新安装。",
+    svcOldHelperTitle: "助手运行的脚本与本应用不同", svcOldHelperText: "其他版本的助手开启保护时，可能会忽略这里勾选的程序。请在管理员 PowerShell 里重新运行一次 InstallHelper -User 用户名。",
+    svcVm: "服务自带的虚拟机（例如 Hyper-V）的流量不受这些规则约束，见 docs/zh-CN/windows.md 的「Windows 特有的泄漏路径」。",
+    svcSigned: "由 Microsoft 签名",
     stTitle: "完整自检",
     stWhat: "按顺序做五步，每一步完成后点「运行」。不方便做的可以跳过，但跳过的步骤会让结论变成「证据不足」。",
     home: "你在哪里", expect: "预期出口（可选）：国家代码或落地 IP",
@@ -319,6 +418,36 @@
     polAnyTunSub: "Looser: other programs’ TUN cards can go online too. Only needed when your proxy’s TUN card isn’t recognised.",
     polNote: "These settings are kept by the system, so the helper and the command line use them too.",
     polBusy: "Changing the settings. Enter your password or approve in the system dialog…", polSaved: "Saved.",
+    gap: (n) => `${n} background program${n === 1 ? "" : "s"} can still connect directly when the proxy stops.`, gapGo: "Block it",
+    svcTitle: "Background programs that run as SYSTEM",
+    svcWhat: "When the proxy stops, these programs aren’t held by the kill switch and can connect directly. The ones you tick are blocked on their own; the proxy’s own direct connections are unaffected.",
+    svcRecheck: "Check again", svcChecking: "Checking…", svcFail: (e) => `Could not check: ${e}`,
+    svcOpen: (n) => `${n} background program${n === 1 ? "" : "s"} can still connect when the proxy stops`,
+    svcAllDone: (n) => n ? `Everything that can be blocked is blocked; ${n} can’t be` : "Everything that can be blocked is blocked",
+    svcChip: { blocked: "Blocked", open: "Not blocked", client: "Proxy client", cant: "Can’t block", defender: "Microsoft Defender", toBlock: "Pending: block", toOpen: "Pending: allow" },
+    svcNote: {
+      open: "When the proxy stops, it can still connect directly.", blocked: "When the proxy stops, it can’t get out.",
+      client: "This looks like a proxy client’s own service. Blocking it cuts DIRECT (local sites stop loading). Usually leave it unticked.",
+      nosid: "Windows Firewall can’t tell this service apart, so ticking it would do nothing. See below.",
+      name: (on) => `Its name has characters a firewall rule doesn’t take, so it can’t be blocked on its own. To block it anyway, ${enStrictHow(on)}.`,
+      args: "-BlockServices on the command line blocks it; to allow it, change it there.",
+      defender: "Microsoft Defender’s own service, part of Windows, so it isn’t counted above. Tick it only if you want it blocked too.",
+    },
+    svcHelp: (app, on) => [`To block ${app}, run as administrator `, `, restart that service and press Check again. This changes the service’s own settings. Or ${enStrictHow(on)}.`],
+    svcNone: "No changes waiting.", svcPending: (n) => `${n} change${n === 1 ? "" : "s"} not applied yet.`, svcUndo: "Undo", svcApply: "Apply",
+    svcFoot: "Applying asks for your administrator password once; when protection is on, the rules are rebuilt at once.",
+    svcEmpty: "No third-party program can get around the kill switch", svcEmptyNote: "After you install new software, check again here.",
+    svcStrict: "Every SYSTEM process is blocked, so nothing to set here",
+    svcStrictNote: (on) => on ? "Protection is on in the stricter mode (“Don’t let the proxy itself go direct either”). If you later turn it on without that box, the programs you ticked here stay blocked."
+      : "You chose the stricter mode above. If you turn it off later, the programs you ticked here stay blocked.",
+    svcApplyBusy: "Changing which programs are blocked. Enter your password or approve in the system dialog…", svcApplied: "Applied.",
+    svcOldTitle: "The guard runs a different copy of the script",
+    svcOldText: "A guard from another version may rebuild the rules so that they block every SYSTEM process, which cuts the proxy’s direct connections. Reinstall it once to put this app’s copy in place (this also replaces a newer copy installed from the command line).",
+    svcOldButton: "Reinstall the guard", svcOldNote: "Ticking and applying still work. Until it is reinstalled, the guard may rebuild these rules so that they block every SYSTEM process: more, not less.",
+    svcGuardBusy: "Reinstalling the guard. Enter your password or approve in the system dialog…", svcOldDone: "The guard is reinstalled.",
+    svcOldHelperTitle: "The helper runs a different copy of the script", svcOldHelperText: "A helper from another version may ignore the programs ticked here when it turns protection on. Run InstallHelper -User NAME again once in an administrator PowerShell.",
+    svcVm: "A service’s own virtual machine (Hyper-V, for example) isn’t covered by these rules: see “Leak paths specific to Windows” in docs/windows.md.",
+    svcSigned: "Signed by Microsoft",
     stTitle: "Full self-test",
     stWhat: "Five steps in order; press Run after each. You can skip one, but a skipped step makes the result “not proven”.",
     home: "You are in", expect: "Expected exit (optional): country code or landing IP",
@@ -387,6 +516,8 @@
     $("#ks-helper").hidden = !ks.helper;
     if (ks.helper) $("#ks-helper").textContent = L.helper;
     showPolicy();
+    // the scan runs once, and again when protection goes on or off (whether SYSTEM is let out comes from the rules)
+    if (ks.os === "windows" && ks.on !== svcOn) { svcOn = ks.on; scanServices(); } else showServices();
   }
 
   // -- start at login, in the tray: the login entry is the only record, so the box shows what the system says --
@@ -433,6 +564,141 @@
       busy = false; await refresh();
     }
   }
+  // -- services that run as SYSTEM (Windows): the scan needs no rights; applying is one policy change, one prompt --
+  let svc = null, svcErr = "", svcOn = null, svcChecking = false, svcBusy = "", svcMsg = "", svcOldMsg = "", svcBuilt = null, svcBuiltOn = null, svcSeq = 0;
+  const picks = new Map();   // ticks not applied yet: service name -> ticked
+  // the program's product name names the app; Defender's all say "Microsoft Windows", so they go by the service's
+  const svcApp = (s) => (s.defender ? s.display : s.product || s.display) || s.name;
+  async function scanServices() {
+    const seq = ++svcSeq;   // scans can overlap (a click, a change of on/off): only the last one counts
+    svcChecking = true; svcErr = ""; showServices();
+    let got = null, err = "";
+    try { got = await invoke("ks_services"); } catch (e) { err = String(e); }
+    if (seq !== svcSeq) return;
+    svc = got; svcErr = err; svcChecking = false; showServices();
+  }
+  // what each row shows: a name the rule can't take or a service with no SID can't be ticked, nor one the command line blocks
+  // Microsoft Defender's own services come last and are not counted (anything else signed by Microsoft is)
+  function svcModel() {
+    const list = ((svc && svc.services) || []).slice().sort((a, b) => !!a.defender - !!b.defender);
+    return list.map((s, i) => {
+      const locked = s.verdict === "nosid" || s.verdict === "name" || !!s.args;
+      const applied = !!s.listed;
+      const checked = !locked && picks.has(s.name) ? picks.get(s.name) : applied;
+      const changed = !locked && checked !== applied;
+      let chip = "open", tone = "", note = "open", noteTone = "";
+      if (s.verdict === "blockable" && applied) { chip = "blocked"; tone = "sealed"; note = "blocked"; }
+      if (s.defender && s.verdict === "blockable") { note = "defender"; if (!applied) chip = "defender"; }
+      if (s.verdict === "client") { chip = applied ? "blocked" : "client"; tone = "amber"; note = "client"; noteTone = "amber"; }
+      if (s.verdict === "nosid" || s.verdict === "name") { chip = "cant"; note = s.verdict; }
+      else if (s.args) { note = "args"; noteTone = ""; }
+      if (changed) { chip = checked ? "toBlock" : "toOpen"; tone = "pending"; }
+      return { ...s, i, locked, applied, checked, changed, chip, tone, note, noteTone };
+    });
+  }
+  function svcBuild(rows) {
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+    $("#svc-list").replaceChildren(...rows.map((r) => {
+      const li = el("li"), label = el("label"), cb = el("input"), body = el("span", "svc-body"), top = el("span", "svc-top");
+      cb.type = "checkbox"; cb.id = `svc-cb-${r.i}`; label.htmlFor = cb.id;
+      cb.setAttribute("aria-labelledby", `svc-app-${r.i} svc-chip-${r.i}`);
+      cb.setAttribute("aria-describedby", `svc-id-${r.i} svc-note-${r.i}`);
+      cb.addEventListener("change", () => { picks.set(r.name, cb.checked); svcMsg = ""; showServices(); });
+      const app = el("span", "svc-app", svcApp(r)), chip = el("span", "svc-chip"), id = el("span", "svc-id", `${r.name} · ${r.file || r.image}`), note = el("span", "svc-note");
+      app.id = `svc-app-${r.i}`; chip.id = `svc-chip-${r.i}`; id.id = `svc-id-${r.i}`; note.id = `svc-note-${r.i}`;
+      top.append(app, chip); body.append(top, id);
+      if (r.microsoft && !r.defender) body.append(el("span", "svc-signed", L.svcSigned));
+      body.append(note); label.append(cb, body); li.append(label);
+      return li;
+    }));
+    // a service with no SID: the one command that gives it one
+    $("#svc-help").replaceChildren(...rows.filter((r) => r.verdict === "nosid").map((r) => {
+      const d = el("div", "svc-help"), [a, b] = L.svcHelp(svcApp(r), ks.on);
+      d.append(a, el("code", "", `sc.exe sidtype ${r.name} unrestricted`), b);
+      return d;
+    }));
+  }
+  function showServices() {
+    const win = ks.os === "windows";
+    $("#svc-card").hidden = !win;
+    if (!win) { $("#ks-gap").hidden = true; return; }
+    // SYSTEM blocked as a whole: with protection on, as the rules say; off, as the next Turn on will do it
+    const strict = ks.on ? !!svc && svc.systemExempt === false : $("#ks-strict").checked;
+    const rows = svc && !strict ? svcModel() : [];
+    const open = rows.filter((r) => r.verdict === "blockable" && !r.applied && !r.defender).length;
+    const cant = rows.filter((r) => r.verdict === "nosid" || r.verdict === "name").length;
+    const empty = !!svc && !strict && !rows.length;
+    const key = strict ? null : svc;
+    if (svcBuilt !== key || svcBuiltOn !== ks.on) { svcBuild(rows); svcBuilt = key; svcBuiltOn = ks.on; }
+    rows.forEach((r) => {
+      const cb = $(`#svc-cb-${r.i}`);
+      cb.checked = r.checked; cb.disabled = r.locked || busy;
+      cb.closest("li").className = r.locked ? "locked" : "";
+      const chip = $(`#svc-chip-${r.i}`), note = $(`#svc-note-${r.i}`);
+      chip.textContent = L.svcChip[r.chip]; chip.className = "svc-chip" + (r.tone ? " " + r.tone : "");
+      const t = L.svcNote[r.note];
+      note.textContent = typeof t === "function" ? t(ks.on) : t; note.className = "svc-note" + (r.noteTone ? " " + r.noteTone : "");
+    });
+    $("#svc-dot").className = "svc-dot" + (svcChecking || svcErr || !svc ? "" : open ? " amber" : " sealed");
+    $("#svc-sum").textContent = svcChecking ? L.svcChecking : svcErr ? L.svcFail(svcErr) : !svc ? "" : strict ? L.svcStrict
+      : empty ? L.svcEmpty : open ? L.svcOpen(open) : L.svcAllDone(cant);
+    $("#svc-what").hidden = strict;
+    $("#svc-recheck").hidden = strict; $("#svc-recheck").disabled = busy || svcChecking;
+    const sn = $("#svc-state-note");
+    sn.hidden = !(svc && (strict || empty)); sn.textContent = strict ? L.svcStrictNote(ks.on) : L.svcEmptyNote;
+    sn.className = "note" + (strict ? " indent" : "");
+    const pending = rows.filter((r) => r.changed).length;
+    $("#svc-bar").hidden = $("#svc-foot").hidden = $("#svc-vm").hidden = !rows.length;
+    $("#svc-bar").className = "svc-bar" + (pending || svcBusy ? " on" : "");
+    $("#svc-bar-text").textContent = svcBusy || svcMsg || (pending ? L.svcPending(pending) : L.svcNone);
+    $("#svc-undo").disabled = $("#svc-apply").disabled = !pending || busy;
+    // an installed copy older than this script (the guard's or the helper's): not with SYSTEM blocked as a whole
+    const copy = (svc && svc.copy) || {}, old = !!copy.differs && !strict;
+    $("#svc-old").hidden = !old;
+    $("#svc-old-note").hidden = !(old && copy.guard);   // what an older guard may do; a helper's copy is another matter
+    $("#svc-old-title").textContent = copy.guard ? L.svcOldTitle : L.svcOldHelperTitle;
+    $("#svc-old-text").textContent = copy.guard ? L.svcOldText : L.svcOldHelperText;
+    $("#svc-reinstall").hidden = !copy.guard; $("#svc-reinstall").disabled = busy;
+    $("#svc-old-msg").hidden = !svcOldMsg; $("#svc-old-msg").textContent = svcOldMsg;
+    // the kill switch card says so too, while protection is on
+    $("#ks-gap").hidden = !(ks.on && !strict && open > 0);
+    $("#ks-gap-text").textContent = L.gap(open);
+  }
+  async function svcRun(what, run) {
+    busy = true; if (what === "apply") svcBusy = L.svcApplyBusy; else svcOldMsg = L.svcGuardBusy;
+    svcMsg = ""; $("#svc-log").hidden = true; await refresh();
+    let msg;
+    try {
+      const r = await run();
+      msg = r.cancelled ? L.cancelled : r.ok ? (what === "apply" ? L.svcApplied : L.svcOldDone) : L.failed;
+      if (r.ok && what === "apply") picks.clear();
+      if (!r.ok && r.output) { $("#svc-log").hidden = false; $("#svc-log").textContent = r.output; }
+    } catch (e) { msg = String(e); }
+    if (what === "apply") svcMsg = msg; else svcOldMsg = msg;
+    busy = false; svcBusy = ""; await refresh(); await scanServices();
+  }
+  $("#svc-apply").addEventListener("click", () => {
+    const changes = svcModel().filter((r) => r.changed);
+    svcRun("apply", async () => {
+      // the policy as it is now (it may have changed since the scan), with this card's ticks: names the scan does not
+      // show (not installed now) stay as they are
+      const now = await invoke("ks_status", { lang });
+      const cur = String(((now && now.policy) || {})["block-services"] || "").split(/[\s,]+/).filter((n) => n && n !== "off");
+      const want = new Map(cur.map((n) => [n.toLowerCase(), n]));
+      for (const r of changes) { if (r.checked) want.set(r.name.toLowerCase(), r.name); else want.delete(r.name.toLowerCase()); }
+      return invoke("ks_policy", { key: "block-services", value: [...want.values()].join(" ") || "off", lang });
+    });
+  });
+  $("#svc-undo").addEventListener("click", () => { picks.clear(); svcMsg = ""; showServices(); });
+  $("#svc-recheck").addEventListener("click", () => { svcMsg = ""; svcOldMsg = ""; scanServices(); });
+  $("#svc-reinstall").addEventListener("click", () => svcRun("guard", () => invoke("ks_run", { action: "installguard", lang, noCoreDirect: false })));
+  $("#ks-strict").addEventListener("change", showServices);
+  $("#ks-gap").addEventListener("click", (e) => {
+    e.preventDefault();
+    $("#svc-card").scrollIntoView({ block: "start" });
+    $("#svc-title").focus({ preventScroll: true });
+  });
+
   // The script's last line counts the attempts, in either language: "Result: 5 blocked, 0 got out"
   function selftestVerdict(r) {
     const m = /Result: (\d+) blocked, (\d+) got out|结果：(\d+) 次被拦截，(\d+) 次出去了/.exec(r.output || "");
