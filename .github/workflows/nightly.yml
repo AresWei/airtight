@@ -47,7 +47,7 @@ jobs:
           if (Get-NetRoute -DestinationPrefix 1.1.1.0/24 -ErrorAction SilentlyContinue) { Get-NetRoute -DestinationPrefix 1.1.1.0/24 | Remove-NetRoute -Confirm:$false; throw 'LocalNet route left behind' }
           if (Get-ScheduledTask -TaskPath '\Airtight\' -ErrorAction SilentlyContinue) { Get-ScheduledTask -TaskPath '\Airtight\' | Unregister-ScheduledTask -Confirm:$false; throw 'Airtight tasks left behind' }
           $g = Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'airtight\.ps1"?\s+Guard\s+-Loop' }; if ($g) { $g | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; throw 'guard left running' }
-          if (Test-Path "$env:ProgramFiles\Airtight") { Remove-Item "$env:ProgramFiles\Airtight" -Recurse -Force; throw 'installed copy left behind' }
+          foreach ($d in "$env:ProgramFiles\Airtight Kill Switch\bin", "$env:ProgramFiles\Airtight") { if (Test-Path $d) { Remove-Item $d -Recurse -Force; throw "installed copy left behind: $d" } }
           foreach ($u in 'at-e2e-u1','at-e2e-u2') { if (Get-CimInstance Win32_UserAccount -Filter "LocalAccount=True AND Name='$u'") { net user $u /delete; throw "test user $u left behind" } }
           $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
 

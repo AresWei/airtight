@@ -42,7 +42,7 @@
   .\airtight.ps1 Refresh | Status | Down
   .\airtight.ps1 Guard [-Loop]               # put back rules that were removed or changed, and cover a new card, from the
                                              # saved rule set only (no new DNS, no new addresses); never turns the switch on
-  .\airtight.ps1 InstallGuard                # run Guard -Loop as SYSTEM from startup (copy in %ProgramFiles%\Airtight)
+  .\airtight.ps1 InstallGuard                # run Guard -Loop as SYSTEM from startup (copy in %ProgramFiles%\Airtight Kill Switch\bin)
   .\airtight.ps1 InstallHelper -User NAME    # off by default: let one standard user start fixed commands (Up, UpNoCoreDirect,
                                              # Down, Pause, Refresh, Status, Trust, Untrust) as SYSTEM tasks under \Airtight\,
                                              # nobody else (Trust with no label, Untrust of the current network)
@@ -72,7 +72,7 @@
   Pause -Seconds 120              临时放行直连（Wi-Fi 认证），到时或 Ctrl-C 自动恢复
   Guard [-Loop]                   守护：规则被删除或改动、或出现新网卡时，只按已保存的规则集恢复（不重新解析 DNS、
                                   不新增放行地址，只会恢复或收紧）；kill switch 关闭时什么也不做，绝不自行开启
-  InstallGuard / UninstallGuard   安装 / 卸载开机以 SYSTEM 运行的 Guard -Loop 计划任务（脚本副本在 %ProgramFiles%\Airtight）
+  InstallGuard / UninstallGuard   安装 / 卸载开机以 SYSTEM 运行的 Guard -Loop 计划任务（脚本副本在 %ProgramFiles%\Airtight Kill Switch\bin）
   InstallHelper -User 用户名       默认关闭：只允许这一个普通用户启动固定命令（Up、UpNoCoreDirect、Down、Pause、Refresh、
                                   Status、Trust、Untrust），以 SYSTEM 计划任务运行，不接受调用者参数，不开网络端口；
                                   Trust 不带备注，Untrust 只取消当前网络；UninstallHelper 卸载
@@ -141,8 +141,14 @@ $ProfileFile  = Join-Path $PrivDir 'profile'     # which of the two is up now: l
 # Administrators may write; read only when SYSTEM or Administrators own it and nobody else may change it.
 $PolicyFile   = Join-Path $StateDir 'policy'
 $HelperFile = Join-Path $StateDir 'helper.json'
-$InstallDir      = Join-Path $env:ProgramFiles 'Airtight'
+# The copy the guard and the helper run. Not Program Files\Airtight: that is where the MSI installs the app (its
+# product name), and locking it to administrators left a standard user unable to start the app. 2.1 and earlier
+# installed the copy there; InstallGuard / InstallHelper move it, and any elevated run puts that folder's ACL back.
+$ProgramFilesDir = [Environment]::GetFolderPath('ProgramFiles')   # from Windows, not from the environment
+if (-not $ProgramFilesDir) { throw (L 'airtight: Windows did not say where Program Files is' 'airtight: Windows 没有给出 Program Files 的位置') }
+$InstallDir      = Join-Path $ProgramFilesDir 'Airtight Kill Switch\bin'
 $InstalledScript = Join-Path $InstallDir 'airtight.ps1'
+$LegacyInstallDir = Join-Path $ProgramFilesDir 'Airtight'
 $CopyStamp       = Join-Path $StateDir 'installed.sha256'   # SHA-256 of that copy, where everyone may read it
 $TaskFolderName  = 'Airtight'
 $TaskPath        = '\Airtight\'
@@ -626,7 +632,7 @@ function Test-SkipsSystem([bool]$On, [string[]]$LocalUsers, [bool]$SavedNoCoreDi
 # ignore block-services. Read-only: say so, and leave updating the copy to InstallGuard / InstallHelper.
 function Test-InstalledCopy {
   if (-not (Get-InstalledCopyState).Differs) { return }
-  Write-Warning (L "The installed guard or helper ($InstalledScript) is not this script, likely an older copy: run InstallGuard / InstallHelper again. Until then the guard may rebuild the -BlockServices rules so that they block all of SYSTEM (DIRECT breaks), and the helper may ignore block-services" "已安装的守护或助手（$InstalledScript）与本脚本不同，可能是旧副本：请重新执行 InstallGuard / InstallHelper。在此之前，守护可能把 -BlockServices 规则重建成封锁全部 SYSTEM（直连会断），助手也可能忽略 block-services")
+  Write-Warning (L "The installed guard or helper is not this script, likely an older copy: run InstallGuard / InstallHelper again. Until then the guard may rebuild the -BlockServices rules so that they block all of SYSTEM (DIRECT breaks), and the helper may ignore block-services" "已安装的守护或助手与本脚本不同，可能是旧副本：请重新执行 InstallGuard / InstallHelper。在此之前，守护可能把 -BlockServices 规则重建成封锁全部 SYSTEM（直连会断），助手也可能忽略 block-services")
 }
 
 function Test-IsAdmin {
@@ -644,7 +650,7 @@ function Get-InstalledCopyState {
     $g = Test-AirtightTask 'Guard'; $h = Test-HelperInstalled
     if ($g -or $h) { try { $got = (Get-FileHash -LiteralPath $InstalledScript -Algorithm SHA256 -ErrorAction Stop).Hash } catch { } }
   } else {
-    $dir = Test-Path -LiteralPath $InstallDir
+    $dir = (Test-Path -LiteralPath $InstallDir) -or (Test-LegacyCopy)
     $g = $dir -and (Test-Path -LiteralPath $GuardFile); $h = $dir -and (Test-Path -LiteralPath $HelperFile)
     if ($g -or $h) { try { $got = ([string](Get-Content -LiteralPath $CopyStamp -Raw -ErrorAction Stop)).Trim() } catch { } }
   }
@@ -1837,8 +1843,14 @@ function Install-ScriptCopy {
   if (-not $expect -or $want -ne $expect) {
     throw (L "This script changed on disk after it was checked (SHA-256 $want, not $expect); nothing was installed" "本脚本在校验之后被改动过（SHA-256 为 $want，而不是 $expect）；没有安装任何东西")
   }
-  if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null }
-  Set-AdminOnlyDir $InstallDir
+  $top = Split-Path -Parent $InstallDir
+  if (-not (Test-Path -LiteralPath $top)) { New-AdminOnlyFolder $top }   # as the app's launcher makes it, whoever owns new folders
+  elseif (-not (Test-AdminWriteOnly $top)) {    # the app's launcher refuses such a folder too
+    throw (L "$top is not for administrators only (a link, another owner, or others may change it); nothing was installed" "$top 不是只有管理员能改（是链接、所有者不对，或其他人可以修改）；没有安装任何东西")
+  }
+  if (-not (Test-Path -LiteralPath $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir | Out-Null }
+  # anyone may read the copy (the app compares it with its own before using the helper); only administrators write
+  Set-AdminOnlyDir $InstallDir -UsersRead
   try { [System.IO.File]::WriteAllBytes($InstalledScript, $bytes) }
   catch { Remove-Item -LiteralPath $InstalledScript -Force -ErrorAction SilentlyContinue; throw }
   $null = Invoke-Native 'icacls.exe' @($InstalledScript, '/setowner', '*S-1-5-32-544', '/Q')
@@ -1855,9 +1867,112 @@ function Install-ScriptCopy {
 function Remove-ScriptCopy {
   Remove-Item -LiteralPath $InstalledScript -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $CopyStamp -Force -ErrorAction SilentlyContinue
-  if ((Test-Path -LiteralPath $InstallDir) -and -not (Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue)) {
-    Remove-Item -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue
+  foreach ($d in $InstallDir, (Split-Path -Parent $InstallDir)) {   # bin, then Airtight Kill Switch (the app's run folder may stay)
+    if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) {
+      Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+    }
   }
+  if (Test-LegacyDirPlain) { Remove-Item -LiteralPath (Join-Path $LegacyInstallDir 'airtight.ps1') -Force -ErrorAction SilentlyContinue }
+  Repair-LegacyInstallDir
+}
+
+# A folder owned by Administrators, for SYSTEM and Administrators only (the SDDL the app's launcher uses)
+function New-AdminOnlyFolder([string]$Path) {
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+  $ext = 'System.IO.FileSystemAclExtensions' -as [type]   # PowerShell 7 (.NET); Windows PowerShell 5.1 has the overload
+  if ($ext -and $ext.GetMethod('CreateDirectory')) { $null = $ext::CreateDirectory($acl, $Path) }
+  else { $null = [System.IO.Directory]::CreateDirectory($Path, $acl) }
+}
+
+# Not a link; owned by SYSTEM or Administrators; nobody else (TrustedInstaller aside) may change it. The same test as
+# the app's launcher applies to this folder.
+function Test-AdminWriteOnly([string]$Path) {
+  try {
+    if ([System.IO.File]::GetAttributes($Path) -band [System.IO.FileAttributes]::ReparsePoint) { return $false }
+    $admins = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $acl = Get-Acl -LiteralPath $Path
+    if ($acl.GetSecurityDescriptorSddlForm('Access') -cnotmatch '^D:[A-Z]*\(') { return $false }
+    if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -notin $admins) { return $false }
+    foreach ($ace in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+      $applies = -not ($ace.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly)
+      if ($applies -and $ace.AccessControlType -eq 'Allow' -and ([int]$ace.FileSystemRights -band 0x500D0156) -and
+          $ace.IdentityReference.Value -notin $admins) { return $false }
+    }
+    return $true
+  } catch { return $false }
+}
+
+# The old folder itself, not a link to somewhere else (nothing is deleted through one)
+function Test-LegacyDirPlain {
+  try { -not ([System.IO.File]::GetAttributes($LegacyInstallDir) -band [System.IO.FileAttributes]::ReparsePoint) } catch { $false }
+}
+
+# A guard or helper of 2.1 or earlier: its copy is in the old folder, or that folder is still locked to administrators
+# (this user may not list it)
+function Test-LegacyCopy {
+  if (-not (Test-Path -LiteralPath $LegacyInstallDir -PathType Container)) { return $false }
+  if (Test-Path -LiteralPath (Join-Path $LegacyInstallDir 'airtight.ps1')) { return $true }
+  try { $null = Get-ChildItem -LiteralPath $LegacyInstallDir -Force -ErrorAction Stop; return $false } catch { return $true }
+}
+
+# 2.1 and earlier: the copy in Program Files\Airtight, which was made for administrators only (owner Administrators,
+# nothing inherited). When anything else is in that folder (the app, from the MSI), give the folder back Program
+# Files' inherited ACL, so a standard user can start the app again; the old copy, if still there for 2.1's tasks,
+# gets an ACL of its own that only administrators can write. Only a folder that is empty is removed.
+# Runs before every elevated command (the only way back for someone who can no longer start the app), so it never
+# stops one: a problem here is a warning.
+function Repair-LegacyInstallDir {   # the work is in ...Core; this only turns its errors into a warning
+  try { Repair-LegacyInstallDirCore } catch { Write-Warning (L "Cannot check ${LegacyInstallDir}: $($_.Exception.Message)" "无法检查 ${LegacyInstallDir}：$($_.Exception.Message)") }
+}
+
+function Repair-LegacyInstallDirCore {
+  if (-not (Test-Path -LiteralPath $LegacyInstallDir -PathType Container)) { return }
+  $item = Get-Item -LiteralPath $LegacyInstallDir -Force -ErrorAction SilentlyContinue
+  if (-not $item -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }   # gone, or not a folder this script made
+  $inside = @(Get-ChildItem -LiteralPath $LegacyInstallDir -Force -ErrorAction SilentlyContinue)
+  if (-not $inside.Count) { Remove-Item -LiteralPath $LegacyInstallDir -Force -ErrorAction SilentlyContinue; return }
+  if (-not @($inside | Where-Object { $_.Name -ne 'airtight.ps1' }).Count) { return }   # only our copy: still in use
+  if (-not (Test-LegacyLock $LegacyInstallDir)) { return }
+  $r = Invoke-Native 'icacls.exe' @($LegacyInstallDir, '/reset', '/T', '/C', '/Q')
+  $old = Join-Path $LegacyInstallDir 'airtight.ps1'
+  if (Test-Path -LiteralPath $old) {
+    $k = Invoke-Native 'icacls.exe' @($old, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:RX', '/Q')
+    if ($k.Code -ne 0) { Write-Warning (L "Cannot lock ${old}: $($k.Text)" "无法锁定 ${old}：$($k.Text)") }
+  }
+  if ($r.Code -eq 0) { Write-Host (L "airtight: gave $LegacyInstallDir back the permissions it inherits from Program Files (an older guard or helper had locked it)" "airtight: 已恢复 $LegacyInstallDir 从 Program Files 继承的权限（旧版守护或助手曾把它锁住）") }
+  else { Write-Warning (L "Cannot restore the permissions of ${LegacyInstallDir}: $($r.Text)" "无法恢复 $LegacyInstallDir 的权限：$($r.Text)") }
+}
+
+# The lock 2.1 put on that folder, and nothing else: owner Administrators, nothing inherited, and only SYSTEM and
+# Administrators in the ACL. A folder with any other ACL is someone else's choice and is left alone.
+function Test-LegacyLock([string]$Path) {
+  try {
+    $acl = Get-Acl -LiteralPath $Path
+    if (-not $acl.AreAccessRulesProtected) { return $false }
+    if ($acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544') { return $false }
+    $ids = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value })
+    return ($ids.Count -gt 0 -and -not @($ids | Where-Object { $_ -ne 'S-1-5-18' -and $_ -ne 'S-1-5-32-544' }).Count)
+  } catch { return $false }
+}
+
+# After InstallGuard / InstallHelper put the copy in its new folder: point the other one's tasks there too, then
+# remove the copy that 2.1 and earlier left in Program Files\Airtight
+function Complete-LegacyMove {
+  $old = Join-Path $LegacyInstallDir 'airtight.ps1'
+  if (-not (Test-Path -LiteralPath $old)) { Repair-LegacyInstallDir; return }
+  $keep = $false
+  if ($Action -ne 'InstallGuard' -and (Test-AirtightTask 'Guard')) { Register-GuardTask }
+  if ($Action -ne 'InstallHelper' -and (Test-HelperInstalled)) {
+    $sid = $null; try { $sid = [string](Get-Content -LiteralPath $HelperFile -Raw | ConvertFrom-Json).sid } catch { }
+    if ($sid -match '^S-1-5-21-[0-9-]+$') { Register-HelperTasks $sid }
+    else {                                 # its tasks still run the old copy: leave it for them
+      $keep = $true
+      Write-Warning (L "The helper's tasks still run $old; run InstallHelper -User NAME again" "助手的计划任务仍在运行 $old；请重新执行 InstallHelper -User 用户名")
+    }
+  }
+  if (-not $keep -and (Test-LegacyDirPlain)) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
+  Repair-LegacyInstallDir
 }
 
 function Get-TaskService {
@@ -1963,14 +2078,19 @@ function Stop-GuardProcesses {
   }
 }
 
-function Invoke-InstallGuard {
-  Protect-StateDir
-  Install-ScriptCopy
+function Register-GuardTask {
   Remove-AirtightTask 'Guard'             # a running loop of an older copy stops here
   Stop-GuardProcesses
   $argLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" Guard -Loop' -f $InstalledScript
   Register-AirtightTask 'Guard' $PsExe $argLine $AdminSddl $true
   Start-ScheduledTask -TaskPath $TaskPath -TaskName 'Guard'
+}
+
+function Invoke-InstallGuard {
+  Protect-StateDir
+  Install-ScriptCopy
+  Register-GuardTask
+  Complete-LegacyMove
   Write-Host (L "airtight: guard installed and running (task ${TaskPath}Guard, SYSTEM, from startup). It only re-arms the rules while the switch is on; its last result is in $GuardFile" "airtight: 守护已安装并运行（计划任务 ${TaskPath}Guard，SYSTEM，开机启动）。只在 kill switch 开启时恢复规则；最近结果见 $GuardFile")
 }
 
@@ -1997,6 +2117,12 @@ function Invoke-InstallHelper {
   Protect-StateDir
   Install-ScriptCopy
   Write-AtomicFile $HelperFile (ConvertTo-Json -InputObject ([pscustomobject][ordered]@{ user = $User; sid = $sid }) -Compress)
+  Register-HelperTasks $sid
+  Complete-LegacyMove
+  Write-Host (L "airtight: helper installed for $User ($sid): tasks ${TaskPath}{$(@($HelperTasks.Keys) -join ',')}; output in $StateDir\helper-<Name>.txt. Example: schtasks /run /tn ${TaskPath}Status" "airtight: 助手已为 $User（$sid）安装：计划任务 ${TaskPath}{$(@($HelperTasks.Keys) -join ',')}；输出在 $StateDir\helper-<名称>.txt。示例：schtasks /run /tn ${TaskPath}Status")
+}
+
+function Register-HelperTasks([string]$sid) {
   $sddl = $AdminSddl + "(A;;FRFX;;;$sid)"   # read and execute: the user can start a task, not change it
   foreach ($e in $HelperTasks.GetEnumerator()) {
     $out = Join-Path $StateDir "helper-$($e.Key).txt"
@@ -2008,7 +2134,6 @@ function Invoke-InstallHelper {
     $argLine = '/c ""{0}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" {2} > "{3}" 2>&1"' -f $PsExe, $InstalledScript, $e.Value, $out
     Register-AirtightTask $e.Key $CmdExe $argLine $sddl $false
   }
-  Write-Host (L "airtight: helper installed for $User ($sid): tasks ${TaskPath}{$(@($HelperTasks.Keys) -join ',')}; output in $StateDir\helper-<Name>.txt. Example: schtasks /run /tn ${TaskPath}Status" "airtight: 助手已为 $User（$sid）安装：计划任务 ${TaskPath}{$(@($HelperTasks.Keys) -join ',')}；输出在 $StateDir\helper-<名称>.txt。示例：schtasks /run /tn ${TaskPath}Status")
 }
 
 function Invoke-UninstallHelper {
@@ -2041,6 +2166,7 @@ function Invoke-Refresh {
 if ($Action -ne 'Services' -and -not (Test-IsAdmin)) {
   throw (L "airtight: run $Action in an administrator PowerShell" "airtight: 请在管理员 PowerShell 中运行 $Action")
 }
+if ($Action -ne 'Services') { Repair-LegacyInstallDir }   # an older guard or helper may have locked the app's folder
 
 switch ($Action) {
   'Up'      { Invoke-Up }

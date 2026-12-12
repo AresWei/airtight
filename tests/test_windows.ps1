@@ -150,7 +150,7 @@ function Test-IsAdmin { $false }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("airtight-copy-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $GuardFile = Join-Path $tmp 'guard.json'; $HelperFile = Join-Path $tmp 'helper.json'; $CopyStamp = Join-Path $tmp 'installed.sha256'; $SelfSha = 'AB12'
-$InstallDir = Join-Path $tmp 'Program Files Airtight'
+$InstallDir = Join-Path $tmp 'Program Files Airtight Kill Switch'; $LegacyInstallDir = Join-Path $tmp 'Program Files Airtight'
 $st = @()
 $st += Get-InstalledCopyState                                   # nothing installed
 Set-Content -LiteralPath $GuardFile '{}'
@@ -161,6 +161,13 @@ Set-Content -LiteralPath $CopyStamp "ab12`r`n"
 $st += Get-InstalledCopyState                                   # the same copy
 Remove-Item -LiteralPath $GuardFile; Set-Content -LiteralPath $HelperFile '{}'; Set-Content -LiteralPath $CopyStamp 'CD34'
 $st += Get-InstalledCopyState                                   # the helper, another copy
+Remove-Item -LiteralPath $InstallDir; Remove-Item -LiteralPath $HelperFile; Set-Content -LiteralPath $GuardFile '{}'
+Remove-Item -LiteralPath $CopyStamp; New-Item -ItemType Directory -Path $LegacyInstallDir | Out-Null
+Set-Content -LiteralPath (Join-Path $LegacyInstallDir 'Airtight.exe') 'app'
+$st += Get-InstalledCopyState                                   # the MSI's app folder and a one-off guard.json: nothing installed
+Set-Content -LiteralPath (Join-Path $LegacyInstallDir 'airtight.ps1') '# 2.1'
+$st += Get-InstalledCopyState                                   # a guard of 2.1, its copy in that folder: different
+Remove-Item -LiteralPath $LegacyInstallDir -Recurse; Remove-Item -LiteralPath $GuardFile
 # InstallGuard / InstallHelper install the bytes they read once, and only when they are the script that was checked:
 # a source changed after the check is refused before the install folder is touched
 $src = Join-Path $tmp 'airtight.ps1'
@@ -172,6 +179,51 @@ Assert-Eq 'copy-swapped' @([bool]($m -match 'changed on disk after it was checke
 $env:AIRTIGHT_SHA = $null; $SelfSha = $null
 $m = try { Install-ScriptCopy; 'installed' } catch { $_.Exception.Message }
 Assert-Eq 'copy-no-hash' @([bool]($m -match 'changed on disk after it was checked'), (Test-Path -LiteralPath $InstallDir)) @('True', 'False')
+# 2.1 locked Program Files\Airtight (where the MSI puts the app) to administrators. Locking a folder for real needs an
+# elevated token (CI runs these as administrator)
+$elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($elevated) {
+  $LegacyInstallDir = Join-Path $tmp 'Airtight'
+  $exe = Join-Path $LegacyInstallDir 'Airtight.exe'; $old = Join-Path $LegacyInstallDir 'airtight.ps1'
+  New-Item -ItemType Directory -Path $LegacyInstallDir | Out-Null
+  Set-Content -LiteralPath $exe 'app'; Set-Content -LiteralPath $old '# 2.1'
+  Set-AdminOnlyDir $LegacyInstallDir
+  Assert-Eq 'legacy-lock-seen' @(Test-LegacyLock $LegacyInstallDir) @('True')
+  # with the app in it, the folder gets Program Files' inherited ACL back; the app stays, the old copy keeps a lock of its own
+  Repair-LegacyInstallDir
+  # folder protected, app still there, old copy protected, whether Users may write the old copy
+  Assert-Eq 'legacy-app-unlocked' @((Get-Acl -LiteralPath $LegacyInstallDir).AreAccessRulesProtected, (Test-Path -LiteralPath $exe),
+    (Get-Acl -LiteralPath $old).AreAccessRulesProtected, [bool]((Get-Acl -LiteralPath $old).Access | Where-Object { $_.IdentityReference -match 'Users$' -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl' })) @('False', 'True', 'True', 'False')
+  # only the old copy in it: 2.1's tasks still run it, the folder stays locked
+  Remove-Item -LiteralPath $exe; Set-AdminOnlyDir $LegacyInstallDir
+  Repair-LegacyInstallDir
+  Assert-Eq 'legacy-copy-only-kept' @(Test-LegacyLock $LegacyInstallDir) @('True')
+  # an ACL that is not exactly 2.1's lock (here Users may read) is someone else's: left alone
+  Set-AdminOnlyDir $LegacyInstallDir -UsersRead; Set-Content -LiteralPath (Join-Path $LegacyInstallDir 'other.txt') 'x'
+  Repair-LegacyInstallDir
+  Assert-Eq 'legacy-other-acl-left' @((Get-Acl -LiteralPath $LegacyInstallDir).AreAccessRulesProtected) @('True')
+  # empty: removed
+  Get-ChildItem -LiteralPath $LegacyInstallDir -Force | Remove-Item -Force
+  Repair-LegacyInstallDir
+  Assert-Eq 'legacy-empty-removed' @(Test-Path -LiteralPath $LegacyInstallDir) @('False')
+  # the folder above the copy, made as the app's launcher makes it (in 5.1 and in 7)
+  $top = Join-Path $tmp 'Airtight Kill Switch'
+  New-AdminOnlyFolder $top
+  $sd = (Get-Acl -LiteralPath $top).GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]'Owner, Access')
+  Assert-Eq 'top-folder-admin-only' @(($sd -replace '\(A;OICI;FA;;;(SY|BA)\)', ''), ([regex]::Matches($sd, '\(A;OICI;FA;;;(SY|BA)\)').Count)) @('O:BAD:P', '2')
+  # an existing top folder is used only if it passes the launcher's test: not when Users may change it, not a link
+  $loose = Join-Path $tmp 'loose'; New-Item -ItemType Directory -Path $loose | Out-Null
+  $null = Invoke-Native 'icacls.exe' @($loose, '/setowner', '*S-1-5-32-544', '/Q')   # so only the Users entry can make it fail
+  $null = Invoke-Native 'icacls.exe' @($loose, '/grant', '*S-1-5-32-545:(OI)(CI)M', '/Q')
+  $link = Join-Path $tmp 'link'; $null = Invoke-Native 'cmd.exe' @('/c', 'mklink', '/J', $link, $top)
+  Assert-Eq 'top-folder-checked' @((Test-AdminWriteOnly $top), (Test-AdminWriteOnly $loose), (Test-AdminWriteOnly $link)) @('True', 'False', 'False')
+  # the old copy is never deleted through a link put in place of the old folder
+  $LegacyInstallDir = $link
+  Assert-Eq 'legacy-link-refused' @(Test-LegacyDirPlain) @('False')
+  $LegacyInstallDir = $loose
+  Assert-Eq 'legacy-plain-folder' @(Test-LegacyDirPlain) @('True')
+  [System.IO.Directory]::Delete($link)   # the junction only, not what it points to
+} else { Write-Host 'SKIP legacy-folder: needs an elevated PowerShell' }
 Assert-Eq 'bytes-sha' @(Get-BytesSha256 ([System.Text.Encoding]::ASCII.GetBytes('abc'))) @('BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD')
 Remove-Item -LiteralPath $tmp -Recurse -Force
 # Signed by Microsoft: a valid signature whose subject has O=Microsoft Corporation as a field of its own; and why not
@@ -208,4 +260,25 @@ Assert-Eq 'defender-not' @($why | ForEach-Object { ($_ -split '[:,(]')[0] -repla
 $vd = Get-ServiceVerdict ([pscustomobject]@{ Name = 'WinDefend'; NameOk = $true; Sid = $true; Microsoft = $true; Defender = $true }) @() @()
 $vs = Get-ServiceVerdict ([pscustomobject]@{ Name = 'SQLWriter'; NameOk = $true; Sid = $true; Microsoft = $true; Defender = $false }) @() @()
 Assert-Eq 'defender-not-counted' @($vd.Open, $vd.Kind, [bool]($vd.Text -match 'Defender'), $vs.Open, [bool]($vs.Text -match 'signed by Microsoft$')) @('False', 'blockable', 'True', 'True', 'True')
-Assert-Eq 'copy-state' @($st | ForEach-Object { "$($_.Guard)/$($_.Helper)/$($_.Differs)" }) @('False/False/False', 'False/False/False', 'True/False/True', 'True/False/False', 'False/True/True')
+Assert-Eq 'copy-state' @($st | ForEach-Object { "$($_.Guard)/$($_.Helper)/$($_.Differs)" }) @('False/False/False', 'False/False/False', 'True/False/True', 'True/False/False', 'False/True/True', 'False/False/False', 'True/False/True')
+# After InstallGuard / InstallHelper put the copy in its new folder, the other one's tasks (installed by 2.1) are pointed
+# there before the old copy goes; when the helper's user can't be read, its tasks keep the old copy. (Stubs from here on.)
+$mv = Join-Path ([System.IO.Path]::GetTempPath()) ("airtight-move-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $mv | Out-Null
+$LegacyInstallDir = $mv; $HelperFile = Join-Path $mv 'helper.json'; $old = Join-Path $mv 'airtight.ps1'
+function Repair-LegacyInstallDir { }
+function Test-AirtightTask([string]$Name) { $script:hasGuard }
+function Test-HelperInstalled { $script:hasHelper }
+function Register-GuardTask { $script:calls += 'guard' }
+function Register-HelperTasks([string]$sid) { $script:calls += "helper:$sid" }
+$move = { param($act, $g, $h, $json)
+  $script:Action = $act; $script:hasGuard = $g; $script:hasHelper = $h; $script:calls = @()
+  Set-Content -LiteralPath $old '# 2.1'
+  if ($json) { Set-Content -LiteralPath $HelperFile $json } else { Remove-Item -LiteralPath $HelperFile -ErrorAction SilentlyContinue }
+  $w = @(Complete-LegacyMove 3>&1)
+  "$($script:calls -join '+')|$(Test-Path -LiteralPath $old)|$([bool]($w -match 'still run'))" }
+Assert-Eq 'move-helper-repoints-guard' @(& $move 'InstallHelper' $true $true '{"user":"u","sid":"S-1-5-21-1-2-3-1001"}') @('guard|False|False')
+Assert-Eq 'move-guard-repoints-helper' @(& $move 'InstallGuard' $true $true '{"user":"u","sid":"S-1-5-21-1-2-3-1001"}') @('helper:S-1-5-21-1-2-3-1001|False|False')
+Assert-Eq 'move-guard-alone' @(& $move 'InstallGuard' $true $false $null) @('|False|False')
+Assert-Eq 'move-helper-user-unknown' @(& $move 'InstallGuard' $true $true '{"user":"u"}') @('|True|True')
+Remove-Item -LiteralPath $mv -Recurse -Force

@@ -65,7 +65,7 @@ Limits:
 - `Up` refuses the service your running core belongs to, and warns about one that looks like a proxy client's when no core is running, since blocking it blocks DIRECT. With `-NoCoreDirect` SYSTEM is blocked already, and no service rule is added.
 - Third-party services hosted inside `svchost.exe` are not listed by `Doctor` and not covered here.
 - Traffic from a service's virtual machine (for example the Hyper-V VM behind CoworkVMService) goes through NAT, not through the service, so these rules do not cover it; see the Hyper-V row under [Leak paths specific to Windows](#leak-paths-specific-to-windows).
-- After updating Airtight with the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once: an older copy in `%ProgramFiles%\Airtight` would rebuild the service rules without their filter (they then block all of SYSTEM) and ignore `block-services`. `Up` warns while that copy differs from the script you run, and so does the app's card.
+- After updating Airtight with the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once: an older copy (in `%ProgramFiles%\Airtight Kill Switch\bin`, or in `%ProgramFiles%\Airtight` for 2.1 and earlier) would rebuild the service rules without their filter (they then block all of SYSTEM) and ignore `block-services`. `Up` warns while that copy differs from the script you run, and so does the app's card.
 
 ## Client settings
 
@@ -139,11 +139,13 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 .\airtight.ps1 InstallGuard      # remove with .\airtight.ps1 UninstallGuard
 ```
 
-**Helper: on, off and pause without a password prompt.** Off by default. SYSTEM scheduled tasks `\Airtight\Up`, `UpNoCoreDirect`, `Down`, `Pause`, `Refresh`, `Status`, `Trust` and `Untrust` (this network only) that only this one user may start (not change); each runs a fixed command line from the copy in `%ProgramFiles%\Airtight`, takes no arguments, and writes its output to `helper-<Name>.txt`. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
+**Helper: on, off and pause without a password prompt.** Off by default. SYSTEM scheduled tasks `\Airtight\Up`, `UpNoCoreDirect`, `Down`, `Pause`, `Refresh`, `Status`, `Trust` and `Untrust` (this network only) that only this one user may start (not change); each runs a fixed command line from the copy in `%ProgramFiles%\Airtight Kill Switch\bin` (standard users may read it, only administrators change it), takes no arguments, and writes its output to `helper-<Name>.txt`. The desktop app uses it only when the installed copy is byte for byte the script built into the app, and asks for administrator rights as before otherwise. No network port is opened.
 
 ```powershell
 .\airtight.ps1 InstallHelper -User $env:USERNAME      # remove with .\airtight.ps1 UninstallHelper
 ```
+
+**The app installed from the MSI won't start?** Installing the guard or the helper with 2.1 or earlier locked `%ProgramFiles%\Airtight`, the app's own folder, to administrators. Run `icacls "C:\Program Files\Airtight" /reset /T` in an administrator PowerShell, or, once you have this version, open the app as administrator (right-click, Run as administrator) and press Diagnose: every command that needs administrator rights gives that folder its permissions back. Then run `InstallGuard` / `InstallHelper` again, which moves the copy to `%ProgramFiles%\Airtight Kill Switch\bin`.
 
 ## Getting your connection back
 

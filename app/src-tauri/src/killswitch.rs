@@ -83,13 +83,15 @@ pub fn selftest_file(os: Os) -> std::path::PathBuf {
     state_dir(os).join("selftest.json")
 }
 
-/// The copy of the script that the helper runs (installed by helper-install)
+/// The copy of the script that the helper runs (installed by helper-install). On Windows not Program Files\Airtight,
+/// where the MSI installs the app: InstallHelper locks its folder to administrators (anyone may read the copy).
 pub fn helper_copy(os: Os) -> std::path::PathBuf {
     match os {
         Os::Linux => "/usr/local/sbin/airtight".into(),
         Os::MacOs => "/Library/Application Support/Airtight/bin/airtight.sh".into(),
         Os::Windows => Path::new(&std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into()))
-            .join("Airtight")
+            .join("Airtight Kill Switch")
+            .join("bin")
             .join("airtight.ps1"),
     }
 }
