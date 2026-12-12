@@ -1,6 +1,6 @@
 [package]
 name = "airtight"
-version = "2.1.0"
+version = "2.2.0"
 description = "Airtight: leak-proof configs for mihomo / Clash and Shadowrocket"
 edition = "2021"
 license = "MIT"
