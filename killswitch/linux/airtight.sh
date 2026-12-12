@@ -799,7 +799,7 @@ cmd_detect() {
   echo "== $(L "Configs that --config auto will use" "可用于 --config auto 的配置")"
   auto_configs | sort -u | sed 's/^/  /'
   echo "== $(L "Suggested command" "建议命令")"
-  echo "  sudo $0 up --config auto"
+  echo "  sudo ${AIRTIGHT_SHOWN:-$0} up --config auto"   # from the app, $0 is a temporary copy: AIRTIGHT_SHOWN names the file it keeps
 }
 
 cmd_doctor() {
