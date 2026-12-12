@@ -2,7 +2,7 @@
 // macOS and Linux), with the app's commands answered by a stand-in. It checks what the page shows for each
 // kind of system and state, what it sends when the Networks and other VPNs card and the Windows card for
 // services that run as SYSTEM are used, that nothing spills out sideways at a phone's width or a desktop's,
-// and it saves screenshots to look at.
+// that the dark theme (the system's setting) keeps every text readable, and it saves screenshots to look at.
 //
 //   node tests/ui/protect.mjs [ui-dist folder] [screenshot folder]
 // Needs the playwright package and its browsers (npx playwright install chromium webkit).
@@ -10,6 +10,7 @@ import { chromium, webkit } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { DARK, LIGHT_BY_DESIGN, audit, colours } from "./theme.mjs";
 
 const dist = path.resolve(process.argv[2] || "app/ui-dist");
 const shots = path.resolve(process.argv[3] || "ui-shots");
@@ -78,8 +79,8 @@ const scenes = {
       { name: "CoworkVMService", display: "Claude", product: "Claude", image: "C:\\x\\cowork-svc.exe", file: "cowork-svc.exe", verdict: "blockable" }] } },
 };
 
-async function open(browser, scene, lang, width) {
-  const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US" });
+async function open(browser, scene, lang, width, colorScheme = "light") {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme });
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -130,6 +131,17 @@ async function open(browser, scene, lang, width) {
 }
 
 const visible = (page, sel) => page.locator(sel).isVisible();
+// The system switches to dark in the middle of a scene: the tokens follow, every text shown stays readable and
+// no box stays light; then back to light for the rest of the scene
+async function darkPass(page, tag, what, shot) {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const c = await colours(page, ["body", "section.card"]);
+  const a = await audit(page, { allowLight: LIGHT_BY_DESIGN });
+  check(`[${tag}] dark, ${what}: the dark tokens`, c.body.bg === DARK.chamber && c.body.ink === DARK.ink && c["section.card"].bg === DARK.plate, JSON.stringify(c));
+  check(`[${tag}]   … every text shown readable (AA, ${a.texts} checked), no light box`, a.texts > 30 && !a.low.length && !a.light.length, a.low.concat(a.light).slice(0, 6).join("; "));
+  if (shot) await page.screenshot({ path: path.join(shots, shot), fullPage: true });
+  await page.emulateMedia({ colorScheme: "light" });
+}
 const calls = (page, cmd) => page.evaluate((c) => window.__calls.filter((x) => x[0] === c).map((x) => x[1]), cmd);
 // Something in the card wider than the card itself, or the page scrolling sideways
 const spills = (page, sel = "#pol-card") => page.evaluate((sel) => {
@@ -224,6 +236,17 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       await page.screenshot({ path: path.join(shots, `${tag}-selftest-pass.png`), fullPage: true });
       check(`[${tag}] Linux on: start at login already on: the box is ticked`, await page.isChecked("#bg-on"));
       check(`[${tag}] Linux on: no script errors`, errors.length === 0, errors.join(" | "));
+      // the full self-test's states, as its render() writes them (its steps run real probes, not stood in here)
+      await page.evaluate(() => {
+        ["established", "violated", "incomplete"].forEach((v, i) => {
+          const step = document.querySelector(`#step-${i}`);
+          step.querySelector(".badge").className = "badge " + v;
+          step.insertAdjacentHTML("beforeend", `<ul><li class="st-pass"><b>Pass</b> · a</li><li class="st-fail"><b>Leak</b> · b</li><li class="st-warn"><b>Notice</b> · c</li></ul>`);
+        });
+        document.querySelector("#verdict").className = "verdict violated";
+        document.querySelector("#v-big").textContent = "Leak";
+      });
+      await darkPass(page, tag, "on, after a leak test, with the self-test's states", `${tag}-dark-selftest.png`);
       await ctx.close();
 
       // macOS, long values; the leak test finds a leak here
@@ -242,6 +265,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] start at login refused: the box goes back to unticked and says why`, !(await page.isChecked("#bg-on")) && await visible(page, "#bg-note")
         && (await page.textContent("#bg-note")).includes("access denied"));
       check(`[${tag}] long values: no script errors`, errors.length === 0, errors.join(" | "));
+      await darkPass(page, tag, "a leak found (the automatic test's warning)");
       await ctx.close();
 
       // No policy keys: hidden
@@ -295,6 +319,11 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
         && /1/.test(await page.textContent("#svc-bar-text")) && (await page.getAttribute("#svc-bar", "class")).includes("on") && !(await page.isDisabled("#svc-apply")));
       check(`[${tag}]   … and the summary still says what holds now`, (await page.textContent("#svc-sum")) === sum);
       await page.locator("#svc-card").screenshot({ path: path.join(shots, `${tag}-windows-services-pending.png`) });
+      await page.emulateMedia({ colorScheme: "dark" });
+      const svcDark = await colours(page, ["#svc-list li", "#svc-bar", "#ks-gap"]);
+      check(`[${tag}] dark: the rows, the waiting change's bar and the kill switch card's line take the dark tokens`, svcDark["#svc-list li"].bg === DARK.item
+        && svcDark["#svc-bar"].bg === "rgb(27, 42, 70)" && svcDark["#ks-gap"].bg === "rgb(43, 35, 22)" && svcDark["#ks-gap"].ink === "rgb(240, 199, 131)", JSON.stringify(svcDark));
+      await darkPass(page, tag, "services that run as SYSTEM, a change waiting", `${tag}-dark-windows-services.png`);
       await page.click("#svc-undo");
       check(`[${tag}] Undo: unticked again, nothing waiting`, !(await page.isChecked(`${rowSel(0)} input`)) && (await page.isDisabled("#svc-apply")));
       await page.check(`${rowSel(0)} input`);
@@ -347,6 +376,10 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
         && (await visible(page, "#svc-reinstall")) && (await visible(page, "#svc-old-note")));
       check(`[${tag}]   … nothing spills out`, (await spills(page, "#svc-card")).length === 0, (await spills(page, "#svc-card")).join(", "));
       await page.locator("#svc-card").screenshot({ path: path.join(shots, `${tag}-windows-services-old.png`) });
+      await page.emulateMedia({ colorScheme: "dark" });
+      const oldDark = await colours(page, ["#svc-old"]);
+      check(`[${tag}] dark: the old guard's warning takes the amber tokens`, oldDark["#svc-old"].bg === "rgb(43, 35, 22)" && oldDark["#svc-old"].ink === "rgb(240, 199, 131)", JSON.stringify(oldDark));
+      await darkPass(page, tag, "the old guard's warning");
       await page.click("#svc-reinstall");
       await page.waitForFunction(() => window.__calls.some((c) => c[0] === "ks_run"));
       check(`[${tag}]   … the button installs the guard again (with the password prompt)`, (await calls(page, "ks_run"))[0].action === "installguard");
@@ -361,6 +394,23 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       check(`[${tag}] only the helper runs another copy: the warning names the helper, no Reinstall the guard, no note about the guard`,
         (await page.textContent("#svc-old")).includes("InstallHelper") && !(await visible(page, "#svc-reinstall")) && !(await visible(page, "#svc-old-note")));
       check(`[${tag}] helper copy: no script errors`, errors.length === 0, errors.join(" | "));
+      await ctx.close();
+
+      // The confirmation before turning protection on, opened in the dark theme (English at both widths, Chinese at
+      // 1000px only: the theme doesn't depend on the language)
+      if (lang === "zh" && width === 380) continue;
+      ({ ctx, page, errors } = await open(browser, "linux_on", lang, width, "dark"));
+      await page.evaluate(() => { window.__status.on = false; });
+      await page.click("#ks-down");
+      await page.waitForFunction(() => !document.querySelector("#ks-up").hidden && !document.querySelector("#ks-up").disabled);
+      await page.click("#ks-up");
+      await page.waitForSelector("dialog[open]");
+      const dlg = await colours(page, ["dialog"]);
+      const a = await audit(page, { root: "dialog", allowLight: LIGHT_BY_DESIGN });
+      check(`[${tag}] dark: the confirmation is a dark card and its text is readable`, dlg.dialog.bg === DARK.item && dlg.dialog.ink === DARK.ink
+        && a.texts > 3 && a.low.length === 0 && a.light.length === 0, JSON.stringify(dlg) + " " + a.low.concat(a.light).join("; "));
+      await page.screenshot({ path: path.join(shots, `${tag}-dark-confirm.png`) });
+      check(`[${tag}] dark confirmation: no script errors`, errors.length === 0, errors.join(" | "));
       await ctx.close();
       } catch (e) {
         // a step that could not run counts as a failure; carry on with the next width or language

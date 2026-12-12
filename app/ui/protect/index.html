@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Airtight · Protection and self-test</title>
 <style>
   :root {
@@ -11,7 +12,20 @@
     --item: #FFFFFF; --bar: #EEF2F5; --code-bg: #F5F8FA; --check: #13283B; --focus-bg: #E8EFFC;
     --amber-bg: #FBF3E6; --amber-ink: #6B4510; --amber-text: #8E5D13;
     --seam-halo: rgba(201, 212, 220, .45); --sealed-halo: rgba(14, 122, 107, .18); --amber-halo: rgba(183, 121, 31, .18);
+    --primary-ink: #FFFFFF;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {   /* follows the system (the app's window follows the OS theme) */
+    :root {
+      --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
+      --sealed: #3DBFA8; --amber: #E2A84B; --leak: #F06A55; --focus: #7AA2FF;
+      --item: #1B2935; --bar: #1B2935; --code-bg: #0E1720; --check: #7AA2FF; --focus-bg: #1B2A46;
+      --amber-bg: #2B2316; --amber-ink: #F0C783; --amber-text: #E8B562;
+      --seam-halo: rgba(46, 63, 77, .6); --sealed-halo: rgba(61, 191, 168, .22); --amber-halo: rgba(226, 168, 75, .22);
+      --primary-ink: #0E1720;
+    }
+    ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */
   }
   * { box-sizing: border-box; }
   body {
@@ -33,24 +47,24 @@
 
   /* -- kill switch state: the page's one visual focus -- */
   .state { display: flex; align-items: center; gap: 14px; margin: 6px 0 14px; }
-  .lamp { width: 18px; height: 18px; border-radius: 50%; background: var(--seam); flex: none; box-shadow: 0 0 0 5px rgba(201, 212, 220, .45); }
-  .lamp.on { background: var(--sealed); box-shadow: 0 0 0 5px rgba(14, 122, 107, .18); }
+  .lamp { width: 18px; height: 18px; border-radius: 50%; background: var(--seam); flex: none; box-shadow: 0 0 0 5px var(--seam-halo); }
+  .lamp.on { background: var(--sealed); box-shadow: 0 0 0 5px var(--sealed-halo); }
   .state strong { font-size: 20px; font-weight: 600; }
   .state small { display: block; color: var(--muted); font-size: 13px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   button {
     font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer;
-    color: var(--ink); background: #fff; border: 1px solid var(--seam);
+    color: var(--ink); background: var(--item); border: 1px solid var(--seam);
   }
-  button.primary { color: #fff; background: var(--ink); border-color: var(--ink); }
-  button.danger { color: #fff; background: var(--leak); border-color: var(--leak); }
+  button.primary { color: var(--primary-ink); background: var(--ink); border-color: var(--ink); }
+  button.danger { color: var(--primary-ink); background: var(--leak); border-color: var(--leak); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   label.opt { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin: 14px 0 0; cursor: pointer; }
-  label.opt input { margin-top: 4px; accent-color: var(--ink); }
+  label.opt input { margin-top: 4px; accent-color: var(--check); }
   label.opt small { display: block; color: var(--muted); font-size: 13px; }
   pre.log {
-    margin: 14px 0 0; padding: 12px; background: #fff; border: 1px solid var(--seam); border-radius: 10px;
+    margin: 14px 0 0; padding: 12px; background: var(--item); border: 1px solid var(--seam); border-radius: 10px;
     font: 12px/1.55 var(--mono); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   }
   .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
@@ -107,11 +121,11 @@
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
   .fields label { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
   select, input[type=text] {
-    font: 15px inherit; font-family: inherit; color: var(--ink); background: #fff;
+    font: 15px inherit; font-family: inherit; color: var(--ink); background: var(--item);
     border: 1px solid var(--seam); border-radius: 10px; padding: 9px 11px; width: 100%;
   }
   ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-  .step { background: #fff; border: 1px solid var(--seam); border-radius: 12px; padding: 14px 16px; }
+  .step { background: var(--item); border: 1px solid var(--seam); border-radius: 12px; padding: 14px 16px; }
   .step header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
   .step h3 { font-size: 16px; margin: 0; font-weight: 600; }
   .step h3 .n { font: 600 13px var(--mono); color: var(--muted); margin-right: 8px; }
@@ -124,15 +138,16 @@
   .step li { margin: 2px 0; }
   .step li b { font-weight: 600; }
   .st-pass b { color: var(--sealed); } .st-fail b { color: var(--leak); } .st-warn b, .st-unknown b, .st-skip b { color: var(--amber); }
-  .verdict { display: flex; gap: 16px; align-items: center; margin-top: 16px; padding: 16px; background: #fff; border-radius: 12px; border: 1px solid var(--seam); }
+  .verdict { display: flex; gap: 16px; align-items: center; margin-top: 16px; padding: 16px; background: var(--item); border-radius: 12px; border: 1px solid var(--seam); }
   .verdict .big { font-size: 22px; font-weight: 600; }
   .verdict.established .big { color: var(--sealed); } .verdict.violated .big { color: var(--leak); } .verdict.incomplete .big { color: var(--amber); }
   .verdict p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
   iframe.runner { position: absolute; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
 
   /* -- confirmation before turning the kill switch on -- */
-  dialog { border: 0; border-radius: 16px; padding: 22px; max-width: 520px; width: calc(100% - 32px); color: var(--ink); }
-  dialog::backdrop { background: rgba(19, 40, 59, .45); }
+  dialog { border: 0; border-radius: 16px; padding: 22px; max-width: 520px; width: calc(100% - 32px); color: var(--ink); background: var(--item); }
+  dialog::backdrop { background: rgba(19, 40, 59, .45); }   /* literal: older engines give ::backdrop no custom properties */
+  @media (prefers-color-scheme: dark) { dialog::backdrop { background: rgba(0, 0, 0, .6); } }
   dialog h3 { margin: 0 0 10px; font-size: 19px; }
   dialog ul { padding-left: 1.2em; margin: 0 0 12px; font-size: 14px; }
   dialog li { margin: 6px 0; }

@@ -28,15 +28,18 @@
   };
   const css = document.createElement("style");
   css.textContent = `
-    #app-actions { margin-top: 16px; padding: 14px 16px; background: #fff; border: 1px solid var(--seam); border-radius: 12px; display: grid; gap: 10px; }
+    #app-actions { margin-top: 16px; padding: 14px 16px; background: var(--item, #fff); border: 1px solid var(--seam); border-radius: 12px; display: grid; gap: 10px; }
     #app-actions h3 { margin: 0; font-size: 15px; }
     #app-actions p { margin: 0; font-size: 13px; color: var(--muted); }
     #app-actions .go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     #app-actions code { font: 12px var(--mono); word-break: break-all; }
     #app-actions .qr { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
     #app-actions .qr svg { width: 168px; height: 168px; display: block; }
-    #app-actions .warn { color: #B7791F; }
-    @media (max-width: 460px) { #app-actions .qr { grid-template-columns: 1fr; } }`;
+    #app-actions .warn { color: var(--direct, #B7791F); }
+    @media (max-width: 460px) { #app-actions .qr { grid-template-columns: 1fr; } }
+    /* dark theme: the code stays dark on white (its own margin is only 2px, the light box was its quiet zone),
+       in a white frame of about four modules, the code itself the same size */
+    @media (prefers-color-scheme: dark) { #app-actions .qr svg { width: 208px; height: 208px; padding: 20px; background: #fff; border-radius: 8px; } }`;
   document.head.append(css);
 
   let last = null, shareTimer = 0;
