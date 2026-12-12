@@ -291,7 +291,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile("$PWD\killswitch\windows\airtight.ps1", [ref]$t, [ref]$e) | Out-Null
           if ($e) { $e | ForEach-Object { Write-Error $_.Message }; exit 1 }
           'parsed OK'
-      - name: a Block rule that skips SYSTEM blocks other users and spares SYSTEM
+      - name: a Block rule that skips SYSTEM blocks other users and spares SYSTEM; a service rule blocks that service
         shell: pwsh
         run: ./tests/test_windows_firewall.ps1
 

@@ -4,6 +4,12 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+- **Windows kill switch: `-BlockServices` for services that run as SYSTEM.** The main block rule lets SYSTEM through so a core in service mode keeps DIRECT, and that let every LocalSystem service through too, so a third-party one could connect straight out while the core or the TUN was down. `Up -BlockServices NAME[,NAME]`, or the policy key `block-services` for the desktop app and the helper, gives each named service its own block rule, matched by its service SID; the core and other SYSTEM processes are unchanged. `Doctor` lists third-party LocalSystem services and says which a rule can match. If you have the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once after updating Airtight: an older installed copy would rebuild these rules without their service filter (they then block all of SYSTEM) and ignore `block-services`; `Up` warns while the copy differs. Tested on a real firewall in CI. Reported in #1, thanks to @SouleRed.
+
+中文说明：
+
+- **Windows kill switch：新增 `-BlockServices`，拦截以 SYSTEM 运行的服务**：主拦截规则放行 SYSTEM，好让服务模式的内核能直连，但这也放行了所有以 LocalSystem 运行的服务，第三方服务在内核或 TUN 停掉时可以直接连出去。`Up -BlockServices 服务名[,服务名]`，或桌面应用和助手用的策略键 `block-services`，给每个列出的服务加一条自己的拦截规则，按服务 SID 匹配；内核和其他 SYSTEM 进程不受影响。`Doctor` 会列出以 LocalSystem 运行的第三方服务，并说明规则能匹配哪些。装了守护或助手的用户，更新 Airtight 后请重新执行一次 `InstallGuard` / `InstallHelper`：旧的已安装副本重建这些规则时会丢掉服务筛选条件（规则会变成封锁全部 SYSTEM），也会忽略 `block-services`；副本不一致时 `Up` 会提示。CI 在真实防火墙上测试过。问题由 #1 报告，感谢 @SouleRed。
+
 ## [2.0.0]
 
 - **App: start at login and keep running in the tray (optional).** A box on the Protect page, off by default. On: the app starts at login with no window, a tray icon opens it or quits, and closing the window hides it, so the leak notification arrives without the window open. The login entry is the only record of the choice, so the box always shows what the system will do, and it is always your own user's (the Windows check caught the first version writing a machine-wide entry, for every user, whenever the app ran as administrator). CI flips it in the real app on Linux and Windows and checks the login entry appears with `--background` and goes again, and the notification check now starts the app the way the login entry does. The app now remembers the page's language, so a notification sent after a start at login is in it (CI checks the Chinese one after the Chinese page).

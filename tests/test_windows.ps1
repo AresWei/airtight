@@ -56,3 +56,68 @@ $bad = @(@('tun', 'Meta'), @('any-tun', 'on'), @('lan-everywhere', 'on'), @('tru
 Assert-Eq 'policy-refused' @($bad | ForEach-Object { $kv = $_; try { $null = ConvertTo-PolicyLine $kv[0] @($kv[1]); 'accepted' } catch { 'refused' } }) @($bad | ForEach-Object { 'refused' })
 $m = try { ConvertTo-PolicyLine 'tun' @('Meta') } catch { $_.Exception.Message }
 Assert-Eq 'policy-tun-msg' @([bool]($m -match 'Linux and macOS only')) @('True')
+# -BlockServices (#1): Windows service names only, never "Any" (no filter at all in a firewall rule); a list split at
+# commas and spaces, each service once whatever its case, and a bad name refused before anything is looked up
+Assert-Eq 'svc-ok'  @('CoworkVMService', 'clash_verge_service', 'MSSQL$SQLEXPRESS', 'a.b-c', ('s' * 256) | ForEach-Object { Test-ServiceName $_ }) @('True', 'True', 'True', 'True', 'True')
+Assert-Eq 'svc-bad' @('', 'Any', 'any', 'a b', 'a\b', 'a/b', 'a;b', '*', '-x', '.x', "a`nb", 'a,b', 'Dienst-ä', ('s' * 257), "Foo`n", 'Foo (x)' | ForEach-Object { Test-ServiceName $_ }) @('False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False', 'False')
+Assert-Eq 'svc-list' @(ConvertTo-ServiceList @('CoworkVMService,Foo', ' coworkvmservice  Bar ', 'foo')) @('CoworkVMService', 'Foo', 'Bar')
+Assert-Eq 'svc-list-none' @(ConvertTo-ServiceList @()).Count @(0)
+$m = try { $null = ConvertTo-ServiceList @('Good', 'bad;name'); 'accepted' } catch { $_.Exception.Message }
+Assert-Eq 'svc-list-refused' @([bool]($m -match 'not a Windows service name: bad;name')) @('True')
+# Doctor reads a service's program out of its ImagePath the way the service manager does
+$env:SystemRoot = 'C:\Windows'
+Assert-Eq 'svc-image' @((ConvertTo-ServiceImage '"C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe" --service'),
+    (ConvertTo-ServiceImage 'C:\Program Files\Foo\foo.exe -k bar'), (ConvertTo-ServiceImage '%SystemRoot%\System32\svchost.exe -k netsvcs'),
+    (ConvertTo-ServiceImage '\SystemRoot\System32\x.exe'), (ConvertTo-ServiceImage 'system32\y.exe'), (ConvertTo-ServiceImage '\??\C:\z\z.exe')) `
+  @('C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe', 'C:\Program Files\Foo\foo.exe', 'C:\Windows\System32\svchost.exe',
+    'C:\Windows\System32\x.exe', 'C:\Windows\system32\y.exe', 'C:\z\z.exe')
+# Policy: block-services like allow-vpn, every name checked
+$p = ConvertFrom-PolicyText @('block-services=CoworkVMService, Foo  bad;svc Any', 'block-services=Foo Bar')
+Assert-Eq 'policy-svc'         @($p.BlockServices) @('CoworkVMService', 'Foo', 'Bar')
+Assert-Eq 'policy-svc-ignored' @($p.Ignored)       @('block-services bad;svc', 'block-services Any')
+Assert-Eq 'policy-svc-args'    @(Format-PolicyArgs $p) @('-BlockServices CoworkVMService,Foo,Bar')
+# block-services=off (or empty), as Policy -Key block-services -Value off would leave it, clears the list
+Assert-Eq 'policy-svc-off' @((ConvertFrom-PolicyText @('block-services=Foo', 'block-services=off')).BlockServices.Count, (ConvertFrom-PolicyText @('block-services=Foo', 'block-services=')).BlockServices.Count,
+    (ConvertFrom-PolicyText @('block-services=off')).Ignored.Count) @(0, 0, 0)
+Assert-Eq 'policy-svc-set' @((ConvertTo-PolicyLine 'block-services' @('CoworkVMService,Foo', 'Foo')), (ConvertTo-PolicyLine 'Block-Services' @('off'))) @('block-services=CoworkVMService Foo', '')
+$bad = @(@('block-services', 'a;b'), @('block-services', 'Any'), @('block-services', 'ok a\b'))
+Assert-Eq 'policy-svc-refused' @($bad | ForEach-Object { $kv = $_; try { $null = ConvertTo-PolicyLine $kv[0] @($kv[1]); 'accepted' } catch { 'refused' } }) @($bad | ForEach-Object { 'refused' })
+# The rule set: with SYSTEM let out, one Block rule per listed service, on the cards, with the egress rule's ranges and
+# no user filter; with -NoCoreDirect none (SYSTEM is blocked already); with no list, the rule set it always was
+$SkipSystemSddl = 'D:(D;;CC;;;S-1-5-18)(A;;CC;;;WD)'
+$LanDns4 = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
+$script:LandAddrs = @()
+$egressName = 'Airtight · Block non-TUN egress (IPv4)'
+$NoCoreDirect = $false; $BlockServices = @()
+$plain = @(New-RuleSpecSet @('203.0.113.50') $false)
+Assert-Eq 'spec-plain' @($plain.DisplayName) @($egressName, 'Airtight · Block IPv6 on physical cards', 'Airtight · Block DoT 853')
+Assert-Eq 'spec-plain-svc' @($plain | Where-Object { $_.Service }).Count @(0)
+$BlockServices = @('CoworkVMService', 'Foo')
+$spec = @(New-RuleSpecSet @('203.0.113.50') $false)
+Assert-Eq 'spec-svc-names' @($spec.DisplayName) @($egressName, 'Airtight · Block service CoworkVMService (IPv4)', 'Airtight · Block service Foo (IPv4)', 'Airtight · Block IPv6 on physical cards', 'Airtight · Block DoT 853')
+$eg = $spec[0]; $s1 = $spec[1]
+Assert-Eq 'spec-egress-user' @($eg.LocalUser) @($SkipSystemSddl)
+Assert-Eq 'spec-svc-fields' @($s1.Service, $s1.Bound, [string]$s1.LocalUser, [string]$s1.Protocol, @($s1.RemotePort).Count) @('CoworkVMService', 'True', '', '', 0)
+Assert-Eq 'spec-svc-ranges' @($s1.RemoteAddress) @($eg.RemoteAddress)
+Assert-Eq 'spec-svc-ranges-v' @($s1.RemoteAddress) @('0.0.0.0-203.0.113.49', '203.0.113.51-255.255.255.255')
+# saved as rules.json (and the LAN variants) and read back by the guard with the service filter intact
+$back = @((ConvertTo-RuleSetJson $spec | ConvertFrom-Json).Rules)
+Assert-Eq 'spec-svc-json' @($back | ForEach-Object { [string]$_.Service }) @('', 'CoworkVMService', 'Foo', '', '')
+$NoCoreDirect = $true
+$strict = @(New-RuleSpecSet @('203.0.113.50') $false)
+Assert-Eq 'spec-strict' @($strict.DisplayName) @($plain.DisplayName)
+Assert-Eq 'spec-strict-user' @([string]$strict[0].LocalUser) @('')
+$NoCoreDirect = $false; $BlockServices = @()
+# Doctor: which accounts mean SYSTEM, which services look like a proxy client's, and when a service counts as blocked
+Assert-Eq 'svc-account' @('', 'LocalSystem', 'localsystem', '.\LocalSystem', 'NT AUTHORITY\SYSTEM', 'NT AUTHORITY\LocalService', '.\alice' | ForEach-Object { Test-LocalSystemAccount $_ }) @('True', 'True', 'True', 'True', 'True', 'False', 'False')
+Assert-Eq 'svc-client' @((Test-ProxyClientService 'clash_verge_service' 'C:\Program Files\Clash Verge\resources\clash-verge-service.exe'),
+    (Test-ProxyClientService 'PartySvc' 'C:\x\mihomo-party-service.exe'), (Test-ProxyClientService 'CoworkVMService' 'C:\x\cowork-svc.exe')) @('True', 'True', 'False')
+$v = @(@{ Name = 'A'; NameOk = $true; Sid = $true }, @{ Name = 'B'; NameOk = $true; Sid = $false }, @{ Name = 'C'; NameOk = $true; Sid = $true },
+       @{ Name = 'D'; NameOk = $true; Sid = $false }, @{ Name = 'E F'; NameOk = $false; Sid = $false }) |
+  ForEach-Object { Get-ServiceVerdict ([pscustomobject]$_) @('A', 'B') @('C') }
+Assert-Eq 'svc-verdict-open' @($v.Open) @('False', 'True', 'True', 'True', 'True')
+Assert-Eq 'svc-verdict-text' @($v | ForEach-Object { ($_.Text -split '[:;(]')[0].Trim() }) @('blocked', 'listed, but no service SID', 'has a service SID', 'no service SID', 'name not supported by -BlockServices')
+Assert-Eq 'svc-verdict-client' @([bool]($v[2].Text -match 'blocking it blocks DIRECT')) @('True')
+# Doctor: SYSTEM let out, from the rules when on (Windows reports no user filter as Any), else from the saved options
+Assert-Eq 'skips-system' @((Test-SkipsSystem $true @('Any', 'D:(D;;CC;;;S-1-5-18)(A;;CC;;;WD)', 'Any') $true), (Test-SkipsSystem $true @('Any', 'Any', '') $false),
+    (Test-SkipsSystem $false @() $false), (Test-SkipsSystem $false @() $true)) @('True', 'False', 'True', 'False')

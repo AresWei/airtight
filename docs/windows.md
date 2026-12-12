@@ -52,6 +52,19 @@ Check the rules at any time with `.\killswitch\windows\airtight.ps1 Status`, or 
 
 **Sites that go direct** (your own country's sites, or Chinese sites when you are in China) are opened by the proxy core itself. The main block rule skips processes running as SYSTEM, so they keep working when the core runs in your client's **service mode**; every other program stays blocked. `Doctor` shows which account the core runs as. `-NoCoreDirect` blocks SYSTEM too. Landing nodes stay blocked for everyone, the core included.
 
+**Other services that run as SYSTEM.** Letting SYSTEM through lets every service that runs as LocalSystem through too, not just the core, so a third-party one (an updater, a sync agent, an app's own service) can connect straight out while the core or the TUN is down. `-BlockServices` gives each service you name a block rule of its own, matched by its service SID, on the same cards and addresses as the main rule; the core and other SYSTEM processes keep going direct, and nothing is blocked unless you name it. Reported in [#1](https://github.com/AresWei/airtight/issues/1).
+
+1. `.\airtight.ps1 Doctor` lists the third-party LocalSystem services that start by themselves or are running, and says for each whether a rule can match it.
+2. `.\airtight.ps1 Up -Config auto -BlockServices CoworkVMService` (several names: `A,B`). Refresh, the guard and trusted-LAN switching keep the list; a new `Up` needs it again.
+3. For the desktop app and the helper, whose `Up` takes no options, put it in the policy: `.\airtight.ps1 Policy -Key block-services -Value CoworkVMService -Apply`.
+
+Limits:
+- A service without a service SID cannot be told apart from other SYSTEM processes; `Up` warns and adds the rule anyway. `sc.exe sidtype NAME unrestricted` and a restart of that service give it one (this changes that service's own configuration); otherwise only `-NoCoreDirect` blocks it.
+- `Up` refuses the service your running core belongs to, and warns about one that looks like a proxy client's when no core is running, since blocking it blocks DIRECT. With `-NoCoreDirect` SYSTEM is blocked already, and no service rule is added.
+- Third-party services hosted inside `svchost.exe` are not listed by `Doctor` and not covered here.
+- Traffic from a service's virtual machine (for example the Hyper-V VM behind CoworkVMService) goes through NAT, not through the service, so these rules do not cover it; see the Hyper-V row under [Leak paths specific to Windows](#leak-paths-specific-to-windows).
+- After updating Airtight with the guard or the helper installed, run `InstallGuard` / `InstallHelper` again once: an older copy in `%ProgramFiles%\Airtight` would rebuild the service rules without their filter (they then block all of SYSTEM) and ignore `block-services`. `Up` warns while that copy differs from the script you run.
+
 ## Client settings
 
 ### FlClash
@@ -109,7 +122,7 @@ Messages are in English, or in Chinese when the Windows display language is Chin
 .\airtight.ps1 Trust -Label home       # mark this network; Untrust removes it, Networks lists them
 ```
 
-**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off` and `allow-vpn "HOST HOST"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `Up` or `Refresh`; add `-Apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
+**Settings every Up uses: the policy file.** `Policy -Key KEY -Value VALUE` keeps a setting in `%ProgramData%\Airtight\policy` (only SYSTEM and administrators can change it, everyone can read it), and every `Up` and `Refresh` adds it to the options you typed. Keys: `trusted-lan on|off`, `allow-vpn "HOST HOST"` and `block-services "NAME NAME"`; `off` or an empty value removes a key, `Policy` shows them, `Policy -Reset` removes the file. A policy file others can change is ignored. The desktop app's switches and the helper use the same file. A change holds from the next `Up` or `Refresh`; add `-Apply` to rebuild the rules at once when the kill switch is on (the desktop app does this, so a change asks for your password once).
 
 ```powershell
 .\airtight.ps1 Policy -Key trusted-lan -Value on
