@@ -75,7 +75,7 @@ dns = "balanced"   # local DoH: faster local sites, but the local DNS provider s
 
 With Shadowrocket on, open the [leak checker](https://areswei.github.io/airtight/check/) in Safari, enter your landing IP and run the checks.
 
-<p align="center"><img src="images/en/checker-result.png" alt="Leak checker result (simulated data)" width="300"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="images/en/checker-result-dark.png"><img src="images/en/checker-result.png" alt="Leak checker result (simulated data)" width="300"></picture></p>
 <p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 - Chain configs include **exit probe** rules: the checker's requests travel through the AI service group, so you see the landing path's real exit.

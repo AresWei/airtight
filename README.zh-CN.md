@@ -170,7 +170,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
 | 🧭 | [场景方案](docs/zh-CN/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
 
-<p align="center"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/app-protect-dark.png"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></picture></p>
 <p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
 
 三端 kill switch 提供相同的子命令：
@@ -240,7 +240,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 手机上用浏览器打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，通过 GitHub Pages 发布，也可以下载后在本地打开）；电脑上也可以运行脚本：
 
-<p align="center"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/checker-result-dark.png"><img src="docs/images/zh/checker-result.png" alt="检测页结果示例（模拟数据）" width="320"></picture></p>
 <p align="center"><sub><b>检测页结果示例</b>（模拟数据）。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 ```bash

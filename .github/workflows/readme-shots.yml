@@ -1,11 +1,11 @@
 name: readme-shots
 
-# Renders the README's 2.0 pictures (docs/images/{en,zh}/app-protect.png, guard.png, tested.png) with
+# Renders the README's pictures (docs/images/{en,zh}/app-protect*.png, checker-result*.png, guard.png, tested.png) with
 # tools/readme_shots.mjs and commits them to the branch that changed the script. Never runs on main.
 on:
   push:
     branches-ignore: [main]
-    paths: ["tools/readme_shots.mjs", ".github/workflows/readme-shots.yml"]
+    paths: ["tools/readme_shots.mjs", "docs/check/index.html", ".github/workflows/readme-shots.yml"]
   workflow_dispatch:
 
 permissions:
