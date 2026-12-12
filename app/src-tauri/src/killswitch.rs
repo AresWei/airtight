@@ -1296,9 +1296,11 @@ mod tests {
         let f = &f[..f.find("\n}").unwrap() + 2];
         let ask = format!("{f}\n[Environment]::GetFolderPath('Windows') + '|' + (Get-CommonDataDir ([Environment]::GetFolderPath('Windows'))) + '|' + [Environment]::GetFolderPath('ProgramFiles')");
         let ask = ask.as_str();
-        let poison = |c: &mut Command| {
+        let poison = |c: &mut Command, windows_too: bool| {
             for (k, v) in [("SystemRoot", r"D:\NotWindows"), ("windir", r"D:\NotWindows"), ("SystemDrive", "D:"), ("ProgramData", r"D:\Evil"), ("ALLUSERSPROFILE", r"D:\Evil"), ("ProgramFiles", r"D:\Evil")] {
-                c.env(k, v);
+                if windows_too || !["SystemRoot", "windir"].contains(&k) {
+                    c.env(k, v);
+                }
             }
         };
         if let Ok(want) = std::env::var("AIRTIGHT_KF_WANT") {
@@ -1309,12 +1311,14 @@ mod tests {
         assert!(want.split('|').all(|p| p.len() > 3), "{want}");
         let mut me = Command::new(std::env::current_exe().unwrap());
         me.args(["--exact", "killswitch::tests::known_folders_do_not_come_from_the_environment", "--nocapture"]).env("AIRTIGHT_KF_WANT", &want);
-        poison(&mut me);
+        poison(&mut me, true);
         let o = me.output().unwrap();
         assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        // Windows PowerShell's own lookups (the launcher's and the script's), from its full path
+        // Windows PowerShell's own lookups (the launcher's and the script's), from its full path. With SystemRoot
+        // elsewhere it does not start at all (its runtime fails to load: nothing runs, so nothing is misled), so
+        // there only the others are set elsewhere
         let mut ps = new_command(Os::Windows, &powershell(), &["-NoProfile", "-Command", ask].map(String::from));
-        poison(&mut ps);
+        poison(&mut ps, false);
         let o = ps.output().unwrap();
         let theirs = String::from_utf8_lossy(&o.stdout).trim().to_string();
         assert!(theirs.eq_ignore_ascii_case(&want), "PowerShell's, with the environment set elsewhere: {theirs} (not {want}) {}", String::from_utf8_lossy(&o.stderr));
