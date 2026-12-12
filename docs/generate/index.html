@@ -10,11 +10,12 @@
     --chamber: #E6ECF0;      /* background: the leak checker's pressure-chamber grey-blue */
     --plate:   #F5F8FA;      /* panels */
     --ink:     #13283B;      /* text: deep navy */
-    --muted:   #5C7080;
+    --muted:   #586B7B;
     --seam:    #C9D4DC;      /* dividers */
-    --sealed:  #0E7A6B;      /* through the proxy */
+    --sealed:  #0E7668;      /* through the proxy */
     --direct:  #B7791F;      /* direct, made by the core (same amber dashes as the docs' diagrams) */
-    --leak:    #D23F2A;
+    --direct-text: #8F5E18;   /* as small text (AA on every panel) */
+    --leak:    #BF3926;
     --focus:   #2B63D9;
     --item:    #FFFFFF;      /* fields, buttons and stops on a panel */
     --primary-ink: #FFFFFF;  /* text on an ink background (primary buttons, chosen chips) */
@@ -26,7 +27,7 @@
   @media (prefers-color-scheme: dark) {   /* follows the system; the same dark palette as the app's Protect page */
     :root {
       --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
-      --sealed: #3DBFA8; --direct: #E2A84B; --leak: #F06A55; --focus: #7AA2FF;
+      --sealed: #3DBFA8; --direct: #E2A84B; --direct-text: #E2A84B; --leak: #F06A55; --focus: #7AA2FF;
       --item: #1B2935; --primary-ink: #0E1720; --primary-sub: #44576A; --check: #7AA2FF;
     }
     ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */

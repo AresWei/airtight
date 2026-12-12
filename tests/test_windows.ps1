@@ -66,11 +66,24 @@ $m = try { $null = ConvertTo-ServiceList @('Good', 'bad;name'); 'accepted' } cat
 Assert-Eq 'svc-list-refused' @([bool]($m -match 'not a Windows service name: bad;name')) @('True')
 # Doctor reads a service's program out of its ImagePath the way the service manager does
 $env:SystemRoot = 'D:\NotWindows'; $WindowsDir = 'C:\Windows'   # the folder from Windows, not the environment
+$CommonDataDir = Get-CommonDataDir 'C:\Windows'
+# ProgramData as stored, filled in from the Windows folder, not from SystemDrive (D:) or ProgramData in the environment
+$sd = $env:SystemDrive; $env:SystemDrive = 'D:'; $pd = $env:ProgramData; $env:ProgramData = 'D:\Evil'
+Assert-Eq 'common-data-dir' @($CommonDataDir, (Get-CommonDataDir 'C:\Windows'), (Get-CommonDataDir 'E:\Win'), [bool](Get-CommonDataDir '')) @('C:\ProgramData', 'C:\ProgramData', 'E:\ProgramData', 'False')
+$env:SystemDrive = $sd; $env:ProgramData = $pd
 Assert-Eq 'svc-image' @((ConvertTo-ServiceImage '"C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe" --service'),
     (ConvertTo-ServiceImage 'C:\Program Files\Foo\foo.exe -k bar'), (ConvertTo-ServiceImage '%SystemRoot%\System32\svchost.exe -k netsvcs'),
     (ConvertTo-ServiceImage '\SystemRoot\System32\x.exe'), (ConvertTo-ServiceImage 'system32\y.exe'), (ConvertTo-ServiceImage '\??\C:\z\z.exe')) `
   @('C:\Program Files\WindowsApps\Claude_1.0_x64__abc\cowork-svc.exe', 'C:\Program Files\Foo\foo.exe', 'C:\Windows\System32\svchost.exe',
     'C:\Windows\System32\x.exe', 'C:\Windows\system32\y.exe', 'C:\z\z.exe')
+# other %names% from Windows or the system's environment too, never this process's; an unknown one stays
+$pf = $env:ProgramFiles; $env:ProgramFiles = 'D:\Evil'; $env:AirtightNoSuchVar = 'D:\Evil'
+Assert-Eq 'svc-image-vars' @((ConvertTo-ServiceImage '"%ProgramFiles%\Foo\foo.exe" -k'), (ConvertTo-ServiceImage '%SystemDrive%\a\b.exe'),
+    (ConvertTo-ServiceImage '%AirtightNoSuchVar%\c.exe'), (ConvertTo-ServiceImage '%ProgramData%\d\d.exe')) `
+  @("$([Environment]::GetFolderPath('ProgramFiles'))\Foo\foo.exe", 'C:\a\b.exe', 'C:\Windows\%AirtightNoSuchVar%\c.exe', "$CommonDataDir\d\d.exe")
+Remove-Item Env:AirtightNoSuchVar; $env:ProgramFiles = $pf
+# a system variable as stored (ComSpec is %SystemRoot%\system32\cmd.exe), its %SystemRoot% from Windows, not this process's
+Assert-Eq 'svc-image-sysvar' @(ConvertTo-ServiceImage '%ComSpec% /c x') @('C:\Windows\system32\cmd.exe')
 # Policy: block-services like allow-vpn, every name checked
 $p = ConvertFrom-PolicyText @('block-services=CoworkVMService, Foo  bad;svc Any', 'block-services=Foo Bar')
 Assert-Eq 'policy-svc'         @($p.BlockServices) @('CoworkVMService', 'Foo', 'Bar')
@@ -179,6 +192,20 @@ Assert-Eq 'copy-swapped' @([bool]($m -match 'changed on disk after it was checke
 $env:AIRTIGHT_SHA = $null; $SelfSha = $null
 $m = try { Install-ScriptCopy; 'installed' } catch { $_.Exception.Message }
 Assert-Eq 'copy-no-hash' @([bool]($m -match 'changed on disk after it was checked'), (Test-Path -LiteralPath $InstallDir)) @('True', 'False')
+# whether 2.1's copy may still be there: no folder, a folder without it, with it, and one that cannot be listed (as
+# for a standard user when it is locked to administrators; here a Get-ChildItem that is refused stands in for that)
+$LegacyInstallDir = Join-Path $tmp 'legacy-probe'
+$probe = @((Test-LegacyCopy))
+New-Item -ItemType Directory -Path $LegacyInstallDir | Out-Null; Set-Content -LiteralPath (Join-Path $LegacyInstallDir 'Airtight.exe') 'app'
+$probe += Test-LegacyCopy
+Set-Content -LiteralPath (Join-Path $LegacyInstallDir 'airtight.ps1') '# 2.1'
+$probe += Test-LegacyCopy
+Remove-Item -LiteralPath (Join-Path $LegacyInstallDir 'airtight.ps1')
+function Get-ChildItem { throw [UnauthorizedAccessException]::new('Access is denied') }
+$probe += Test-LegacyCopy
+Remove-Item Function:\Get-ChildItem
+Assert-Eq 'legacy-copy-probe' $probe @('False', 'False', 'True', 'True')
+Remove-Item -LiteralPath $LegacyInstallDir -Recurse -Force
 # 2.1 locked Program Files\Airtight (where the MSI puts the app) to administrators. Locking a folder for real needs an
 # elevated token (CI runs these as administrator)
 $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

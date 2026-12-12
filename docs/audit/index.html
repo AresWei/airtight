@@ -10,11 +10,12 @@
     --chamber: #E6ECF0;      /* background: the same pressure-chamber grey-blue as the checker and generator */
     --plate:   #F5F8FA;
     --ink:     #13283B;
-    --muted:   #5C7080;
+    --muted:   #586B7B;
     --seam:    #C9D4DC;
-    --sealed:  #0E7A6B;      /* no risk */
+    --sealed:  #0E7668;      /* no risk */
     --amber:   #B7791F;      /* medium */
-    --leak:    #D23F2A;      /* high */
+    --amber-text: #8F5E18;   /* medium, as small text (AA on every panel) */
+    --leak:    #BF3926;      /* high */
     --low:     #3F6E8C;      /* low */
     --focus:   #2B63D9;
     --item:    #FFFFFF;      /* fields and buttons on a panel */
@@ -25,7 +26,7 @@
   @media (prefers-color-scheme: dark) {   /* follows the system; the same dark palette as the app's Protect page */
     :root {
       --chamber: #0E1720; --plate: #15212C; --ink: #E3EAF0; --muted: #97A7B5; --seam: #2E3F4D;
-      --sealed: #3DBFA8; --amber: #E2A84B; --leak: #F06A55; --low: #7DB3D6; --focus: #7AA2FF;
+      --sealed: #3DBFA8; --amber: #E2A84B; --amber-text: #E2A84B; --leak: #F06A55; --low: #7DB3D6; --focus: #7AA2FF;
       --item: #1B2935; --primary-ink: #0E1720;
     }
     ::placeholder { color: var(--muted); opacity: 1; }   /* the engines' grey placeholder is too faint on dark fields */
@@ -79,7 +80,7 @@
     font: 600 84px/1 var(--mono); width: 104px; height: 104px; display: grid; place-items: center;
     border-radius: 50%; border: 6px solid currentColor; color: var(--sealed);
   }
-  .letter.mid { color: var(--amber); } .letter.bad { color: var(--leak); }
+  .letter.mid { color: var(--amber-text); } .letter.bad { color: var(--leak); }
   .grade h2 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
   .grade p { margin: 0; color: var(--muted); font-size: 14px; }
   ol.findings { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
@@ -88,7 +89,7 @@
   .finding.low { border-left-color: var(--low); } .finding.info { border-left-color: var(--seam); }
   .finding h3 { font-size: 16px; margin: 0; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
   .level { font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .high .level { color: var(--leak); } .medium .level { color: var(--amber); } .low .level { color: var(--low); } .info .level { color: var(--muted); }
+  .high .level { color: var(--leak); } .medium .level { color: var(--amber-text); } .low .level { color: var(--low); } .info .level { color: var(--muted); }
   .finding p { margin: 6px 0 0; font-size: 14px; }
   .finding .fix { color: var(--ink); }
   .finding .fix b { font-weight: 600; }

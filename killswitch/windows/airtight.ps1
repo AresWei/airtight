@@ -120,7 +120,18 @@ $Group    = 'Airtight'
 # Folders from Windows, not from the environment: an elevated run gets the user's HKCU\Environment, which could point
 # ProgramData or SystemRoot (and so the programs the SYSTEM tasks run) somewhere the user can write
 $WindowsDir = [Environment]::GetFolderPath('Windows')
-$CommonDataDir = [Environment]::GetFolderPath('CommonApplicationData')
+# ProgramData as stored (ProfileList: %SystemDrive%\ProgramData), with SystemDrive and SystemRoot from the Windows
+# folder: the shell fills them in from this process's environment, which an elevated run takes from the user
+function Get-CommonDataDir([string]$Windows) {
+  if ($Windows.Length -lt 3) { return $null }
+  $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction SilentlyContinue
+  $v = if ($key) { [string]$key.GetValue('ProgramData', $null, 'DoNotExpandEnvironmentNames') }
+  if (-not $v) { $v = '%SystemDrive%\ProgramData' }
+  $v = $v -ireplace '%SystemDrive%', $Windows.Substring(0, 2).Replace('$', '$$') -ireplace '%(SystemRoot|windir)%', $Windows.TrimEnd('\').Replace('$', '$$')
+  if ($v -match '%') { return $null }
+  $v
+}
+$CommonDataDir = Get-CommonDataDir $WindowsDir
 if (-not $WindowsDir -or -not $CommonDataDir) { throw (L 'airtight: Windows did not say where its folders are' 'airtight: Windows 没有给出系统文件夹的位置') }
 $StateDir = Join-Path $CommonDataDir 'Airtight'
 $ArgsFile = Join-Path $StateDir 'windows.args.json'
@@ -519,13 +530,30 @@ function Test-BlockServices([string[]]$Names) {
   }
 }
 
+# A %name% in a service's image path as the service manager reads it: from Windows and the system's environment, never
+# this process's, which an elevated run takes from the user (HKCU\Environment). An unknown name stays as it is. A system
+# variable is read as stored (not expanded with this process's environment), and the %names% in it once more, the same way.
+function Get-SystemVariable([string]$Name, [string]$Else, [switch]$Inner) {
+  $root = ([string]$WindowsDir).TrimEnd('\')
+  switch -regex ($Name) {
+    '^(SystemRoot|windir)$' { return $root }
+    '^SystemDrive$' { return $root.Substring(0, 2) }
+    '^(ProgramFiles|ProgramW6432)$' { return [Environment]::GetFolderPath('ProgramFiles') }
+    '^ProgramFiles\(x86\)$' { return [Environment]::GetFolderPath('ProgramFilesX86') }
+    '^(ProgramData|ALLUSERSPROFILE)$' { return [string]$CommonDataDir }
+  }
+  if ($Inner) { return $Else }   # one level: a system variable inside a system variable stays as it is
+  $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -ErrorAction SilentlyContinue
+  $v = if ($key) { [string]$key.GetValue($Name, $null, 'DoNotExpandEnvironmentNames') }
+  if (-not $v) { return $Else }
+  [regex]::Replace($v, '%([^%\\]+)%', { param($m) Get-SystemVariable $m.Groups[1].Value $m.Value -Inner })
+}
+
 # The program of a service's ImagePath: quotes and arguments dropped, %variables% expanded, \??\ and \SystemRoot\
 # resolved, and a path that is not rooted read as one under %SystemRoot%, as the service manager reads it
 function ConvertTo-ServiceImage([string]$ImagePath) {
   $root = ([string]$WindowsDir).TrimEnd('\')
-  # %SystemRoot% and %windir% as the service manager reads them (the system's), not this process's environment
-  $t = ([string]$ImagePath).Trim() -ireplace '%(SystemRoot|windir)%', $root.Replace('$', '$$')
-  $t = [Environment]::ExpandEnvironmentVariables($t)
+  $t = [regex]::Replace(([string]$ImagePath).Trim(), '%([^%\\]+)%', { param($m) Get-SystemVariable $m.Groups[1].Value $m.Value })
   if ($t.StartsWith('"')) { $t = ($t.Substring(1) -split '"', 2)[0] }
   elseif ($t -match '^(.+?\.exe)(\s|$)') { $t = $Matches[1] }
   if ($t.StartsWith('\??\')) { $t = $t.Substring(4) }
@@ -603,7 +631,7 @@ function Get-LocalSystemServices {
     $ok = Test-ServiceName $name
     $sig = $null
     try { $sig = Get-AuthenticodeSignature -LiteralPath $img -ErrorAction Stop } catch { $sig = [string]$_.Exception.Message }
-    $def = Get-DefenderProblem $name ([string]$p.ImagePath) $sig ([Environment]::GetFolderPath('CommonApplicationData')) ([Environment]::GetFolderPath('ProgramFiles'))
+    $def = Get-DefenderProblem $name ([string]$p.ImagePath) $sig $CommonDataDir ([Environment]::GetFolderPath('ProgramFiles'))
     [pscustomobject]@{ Name = $name; Display = $display[$name]; Image = $img; NameOk = $ok; Sid = ($ok -and [bool](Get-ServiceSidType $name $p))
       Microsoft = (-not (Get-MicrosoftSignerProblem $sig)); Defender = (-not $def); DefenderWhy = $(if ($def -eq 'not a Defender service') { '' } else { $def }) }
   }

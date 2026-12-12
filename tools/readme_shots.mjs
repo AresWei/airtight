@@ -14,8 +14,8 @@ import { pathToFileURL } from "node:url";
 const dist = path.resolve(process.argv[2] || "app/ui-dist");
 const out = path.resolve(process.argv[3] || "docs/images");
 
-const C = { chamber: "#E6ECF0", plate: "#F5F8FA", ink: "#13283B", muted: "#5C7080", seam: "#C9D4DC",
-  sealed: "#0E7A6B", amber: "#B7791F", leak: "#D23F2A", sealedRgb: "14,122,107", inkRgb: "19,40,59",
+const C = { chamber: "#E6ECF0", plate: "#F5F8FA", ink: "#13283B", muted: "#586B7B", seam: "#C9D4DC",
+  sealed: "#0E7668", amber: "#B7791F", leak: "#BF3926", sealedRgb: "14,122,107", inkRgb: "19,40,59",
   top: "#F3F6F8", win: "#fff", bar: "#FBFCFD", dots: "rgba(19,40,59,.07)", glow: "rgba(14,122,107,.11)", glow2: "rgba(43,99,217,.07)" };
 // the app's own dark tokens (app/ui/protect/index.html)
 const D = { chamber: "#0E1720", plate: "#15212C", ink: "#E3EAF0", muted: "#97A7B5", seam: "#2E3F4D",

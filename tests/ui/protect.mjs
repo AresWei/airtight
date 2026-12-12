@@ -134,6 +134,9 @@ const visible = (page, sel) => page.locator(sel).isVisible();
 // The system switches to dark in the middle of a scene: the tokens follow, every text shown stays readable and
 // no box stays light; then back to light for the rest of the scene
 async function darkPass(page, tag, what, shot) {
+  // first as it is, in light: every text shown readable there too
+  const l = await audit(page);
+  check(`[${tag}] light, ${what}: every text shown readable (AA, ${l.texts} checked)`, l.texts > 30 && !l.low.length, l.low.slice(0, 6).join("; "));
   await page.emulateMedia({ colorScheme: "dark" });
   const c = await colours(page, ["body", "section.card"]);
   const a = await audit(page, { allowLight: LIGHT_BY_DESIGN });
