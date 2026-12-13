@@ -4,6 +4,8 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+## [2.2.1]
+
 - **Windows: what was left from 2.2.0's review.** The app's own Windows paths (its state folder, the helper's copy, the PowerShell it starts) now come from Windows too, not from environment variables the user can set. ProgramData, where the kill switch keeps its state, is read as Windows stores it (`%SystemDrive%\ProgramData`), with the drive taken from the Windows folder: the usual lookup fills it in from the environment, so an elevated run could have been pointed at a folder the user chose. In a service's image path, any `%name%` (not only `%SystemRoot%`) is read the way the service manager reads it, so an elevated `Doctor` names the right program. An elevated run ignores the leak test's test hook (`AIRTIGHT_SELFTEST_FORCE`) if it comes from the user's environment. When a later run clears out old run folders, it skips a junction before reading anything inside it. The launcher's own messages (a refused folder, a run that stopped early, a script that was not the checked one) are in the app's language.
 - **The app's window no longer flashes white in dark mode.** It opens with the page's own background for the system theme, and follows the theme when it changes.
 - **Light mode: small text meets WCAG AA everywhere.** In the app and on the website, the grey, green and red text colours are a shade darker (from as low as 3.9:1 to at least 4.6:1). Small amber text (and the audit's grade letter) uses a darker amber; amber borders and lines are unchanged. The diagrams use the same colours, and the UI tests now check every text in light mode too.
