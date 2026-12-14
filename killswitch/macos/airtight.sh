@@ -418,13 +418,25 @@ core_processes() {  # prints "pid name"
   return 0
 }
 
-core_args() {  # pid → "dir<TAB>file" (paths may contain spaces, e.g. Application Support; sing-box: -D DIR -c FILE -C DIR)
-  local args dir="" file="" re_d=' -[dDC] (.*)' re_f=' -[fc] (.*)'
+# The value of the first option matching NAMES (an ERE alternation) in a command line, up to the next option;
+# "OPT VALUE" or "OPT=VALUE". Values may contain spaces (Application Support), as ps joins the arguments.
+opt_value() {
+  local re=" ($2)[ =](.*)" v
+  [[ $1 =~ $re ]] || return 0
+  v=${BASH_REMATCH[2]}
+  printf '%s' "${v%% -[a-zA-Z-]*}"
+}
+
+core_args() {  # pid → "dir<TAB>file" (mihomo: -d DIR -f FILE; sing-box: -D/--directory DIR, -c/--config FILE,
+               # -C/--config-directory DIR, which names the configs and so wins over the working directory)
+  local args dir cdir file
   args=$(ps -o args= -p "$1" 2>/dev/null) || return 0
-  if [[ $args =~ $re_d ]]; then dir=${BASH_REMATCH[1]}; dir=${dir%% -[a-zA-Z]*}; fi
-  if [[ $args =~ $re_f ]]; then file=${BASH_REMATCH[1]}; file=${file%% -[a-zA-Z]*}; fi
+  dir=$(opt_value "$args" '-d|-D|--directory')
+  cdir=$(opt_value "$args" '-C|--config-directory')
+  file=$(opt_value "$args" '-f|-c|--config')
   [[ -z $dir ]] && dir=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
-  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"
+  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"   # relative to the working directory
+  [[ -n $cdir ]] && dir=$cdir
   [[ -z $file && -n $dir && -r $dir/config.yaml ]] && file="$dir/config.yaml"
   [[ -z $file && -n $dir && -r $dir/config.json ]] && file="$dir/config.json"
   printf '%s\t%s\n' "$dir" "$file"

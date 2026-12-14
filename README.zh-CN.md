@@ -109,7 +109,7 @@ profile 里的 `[region]` 说明你在哪里、哪些流量直连：
 | **FlClash** / Verge（覆写脚本，订阅照常更新） | mihomo JS | [`config/zh-CN/scripts/`](config/zh-CN/scripts/) |
 | **Shadowrocket**（iPhone / iPad / Mac） | `.conf` | [`config/zh-CN/shadowrocket/`](config/zh-CN/shadowrocket/) |
 
-sing-box（1.12 及以上）没有内置订阅，所以没有预设文件：生成器从机场的 Clash 订阅里读出节点写进配置（`--nodes-from` 可以是文件或链接；网页生成器和应用里粘贴订阅内容或打开文件即可）。
+sing-box（1.12 及以上）不能自己从机场订阅里取节点，所以没有预设文件：生成器从机场的 Clash（或 sing-box）订阅里读出节点写进配置（`--nodes-from` 可以是文件或链接；网页生成器和应用里粘贴订阅内容或打开文件即可）。
 
 以上是中文组名（如「🛫 前置节点」「🤖 AI 服务」）的版本；英文组名的同款预设在 [`config/`](config/) 下，由 [`profiles/`](profiles/) 生成。
 

@@ -85,8 +85,11 @@
           out.textContent = "";
           sb.dispatchEvent(new Event("input", { bubbles: true }));
         } catch (err) {
-          out.textContent = t(`Could not download it (${err}). Open the link in a browser and paste what it shows.`,
-                              `下载失败（${err}）。请在浏览器里打开这个链接，把显示的内容粘贴进来。`);
+          const e = String(err), code = /^http-(\d+)$/.exec(e);
+          const why = e === "bad-url" ? t("not a web address", "不是网址") : e === "too-large" ? t("over 16 MB", "超过 16 MB")
+                    : code ? t(`the server answered ${code[1]}`, `服务器返回 ${code[1]}`) : e;
+          out.textContent = t(`Could not download it (${why}). Open the link in a browser and paste what it shows.`,
+                              `下载失败（${why}）。请在浏览器里打开这个链接，把显示的内容粘贴进来。`);
         }
       };
     }
@@ -110,12 +113,21 @@
       return;
     }
     if (last.app === "singbox") {
-      box.innerHTML = `<h3>${t("One-click import", "一键导入")}</h3>
-        <p>${t("The sing-box app gets the config from this computer (127.0.0.1) and refreshes it from here while this app is open. Nothing is uploaded. On the command line, download the file instead.",
-               "sing-box App 从这台电脑（127.0.0.1）获取配置，本应用打开时会从这里更新。不会上传任何内容。命令行请改为下载文件。")}</p>
-        <div class="go"><button type="button" class="primary" id="app-import">${t("Import into sing-box", "导入 sing-box")}</button></div>
-        <div id="app-out">${note || ""}</div>`;
-      document.getElementById("app-import").onclick = importSingbox;
+      // sing-box's own desktop app is for macOS only; elsewhere it runs from the command line
+      const ks = t("The Protect page finds the config of a sing-box run from the command line. With the sing-box app, turn on the kill switch from Terminal with the downloaded file: <code>sudo ./airtight.sh up --config airtight.json</code>.",
+                   "「保护与自检」页能找到命令行运行的 sing-box 的配置。使用 sing-box App 时，请在终端里用下载的文件开启 kill switch：<code>sudo ./airtight.sh up --config airtight.json</code>。");
+      box.innerHTML = /Macintosh|Mac OS X/.test(navigator.userAgent)
+        ? `<h3>${t("One-click import", "一键导入")}</h3>
+          <p>${t("The sing-box app gets the config from this computer (127.0.0.1) and refreshes it from here while this app is open. Nothing is uploaded.",
+                 "sing-box App 从这台电脑（127.0.0.1）获取配置，本应用打开时会从这里更新。不会上传任何内容。")}</p>
+          <p>${ks}</p>
+          <div class="go"><button type="button" class="primary" id="app-import">${t("Import into sing-box", "导入 sing-box")}</button></div>
+          <div id="app-out">${note || ""}</div>`
+        : `<h3>${t("Run it", "运行")}</h3>
+          <p>${t("sing-box has no desktop app for this system: download the file above and run it from the command line, as the steps below say. The Protect page then finds its config.",
+                 "sing-box 在这个系统上没有桌面 App：请下载上面的文件，按下面的步骤用命令行运行。之后「保护与自检」页就能找到它的配置。")}</p>`;
+      const b = document.getElementById("app-import");
+      if (b) b.onclick = importSingbox;
       return;
     }
     const c = CLIENTS[last.app] || CLIENTS.mihomo;

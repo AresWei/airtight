@@ -112,7 +112,7 @@ Every preset is generated in three formats:
 | **FlClash** / Verge (override script, subscription keeps updating) | mihomo JS | [`config/scripts/`](config/scripts/) |
 | **Shadowrocket** (iPhone / iPad / Mac) | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
 
-sing-box (1.12 or later) has no subscription of its own, so it has no preset file: the generator reads your provider's nodes from its Clash subscription (`--nodes-from` takes the file or the link; in the web generator and the app, paste it or open the file) and writes them into the config.
+sing-box (1.12 or later) can't take nodes from a provider's subscription by itself, so it has no preset file: the generator reads your provider's nodes from its Clash (or sing-box) subscription (`--nodes-from` takes the file or the link; in the web generator and the app, paste it or open the file) and writes them into the config.
 
 These presets use English group names such as `🛫 Front` and `🤖 AI`. The same presets with Chinese group names and comments are in [`config/zh-CN/`](config/zh-CN/) (from [`profiles/zh-CN/`](profiles/zh-CN/)).
 

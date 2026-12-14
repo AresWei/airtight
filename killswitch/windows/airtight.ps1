@@ -320,10 +320,14 @@ function Get-PhysicalAliases {
 # Parse -d (working dir) and -f (config file) from the core's command line; quoted paths and spaces are supported
 function Split-CoreCommandLine([string]$CommandLine) {
   $dir = $null; $file = $null
-  # sing-box: -D (working dir), -C (config dir), -c (config file); -cmatch, as -c and -C differ only in case
-  if ($CommandLine -cmatch '\s-[dDC]\s+(?:"([^"]+)"|(\S+))') { $dir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
-  if ($CommandLine -cmatch '\s-[fc]\s+(?:"([^"]+)"|(\S+))') { $file = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  # sing-box: -D/--directory (working dir), -C/--config-directory (config dir, which wins), -c/--config (config
+  # file), as "-c FILE" or "--config=FILE"; -cmatch, as -c and -C differ only in case
+  $val = '(?:\s+|=)(?:"([^"]+)"|(\S+))'; $cdir = $null
+  if ($CommandLine -cmatch "\s(?:-[dD]|--directory)$val") { $dir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  if ($CommandLine -cmatch "\s(?:-C|--config-directory)$val") { $cdir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  if ($CommandLine -cmatch "\s(?:-[fc]|--config)$val") { $file = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
   if ($file -and -not [System.IO.Path]::IsPathRooted($file) -and $dir) { $file = Join-Path $dir $file }
+  if ($cdir) { $dir = $cdir }
   if (-not $file -and $dir -and (Test-Path -LiteralPath (Join-Path $dir 'config.yaml'))) { $file = Join-Path $dir 'config.yaml' }
   if (-not $file -and $dir -and (Test-Path -LiteralPath (Join-Path $dir 'config.json'))) { $file = Join-Path $dir 'config.json' }
   [pscustomobject]@{ Dir = $dir; File = $file }

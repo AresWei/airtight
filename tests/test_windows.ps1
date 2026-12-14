@@ -39,6 +39,10 @@ $c = Split-CoreCommandLine 'C:\sing-box\sing-box.exe run -D "C:\Users\a b\sing-b
 Assert-Eq 'sb-cmdline'  @($c.Dir, $c.File) @('C:\Users\a b\sing-box', 'C:\Users\a b\sing-box\config.json')
 $c = Split-CoreCommandLine 'sing-box.exe run -C C:\sb\conf.d'
 Assert-Eq 'sb-cmdline-confdir' @($c.Dir) @('C:\sb\conf.d')
+$c = Split-CoreCommandLine 'sing-box.exe run -D C:\sb -C C:\sb\conf.d --config=a.json'
+Assert-Eq 'sb-cmdline-long' @($c.Dir, $c.File) @('C:\sb\conf.d', 'C:\sb\a.json')
+$c = Split-CoreCommandLine 'sing-box.exe run --config "C:\Users\a b\sb.json" --directory C:\sb'
+Assert-Eq 'sb-cmdline-long2' @($c.Dir, $c.File) @('C:\sb', 'C:\Users\a b\sb.json')
 $script:Zh = $false; Assert-Eq 'lang-en' @(L 'Status: on' '状态：已启用') @('Status: on')
 $script:Zh = $true;  Assert-Eq 'lang-zh' @(L 'Status: on' '状态：已启用') @('状态：已启用')
 $script:Zh = $false

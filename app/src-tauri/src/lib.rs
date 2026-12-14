@@ -151,12 +151,14 @@ fn check_sub_url(url: &str) -> Result<(), String> {
     if url.starts_with("https://") || url.starts_with("http://") {
         Ok(())
     } else {
-        Err("not a web address".into())
+        Err("bad-url".into())
     }
 }
 
 /// Download a subscription for the generator page, which cannot: most providers send no CORS headers.
 /// The User-Agent asks for the Clash format, the one the page reads. The text goes back to the page only.
+/// Errors are codes the page puts in its own language ("bad-url", "too-large", "http-404"), or the
+/// network error itself.
 #[tauri::command]
 async fn fetch_subscription(url: String) -> Result<String, String> {
     let url = url.trim();
@@ -167,16 +169,16 @@ async fn fetch_subscription(url: String) -> Result<String, String> {
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
-    let res = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let mut res = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !res.status().is_success() {
-        return Err(format!("HTTP {}", res.status()));
+        return Err(format!("http-{}", res.status().as_u16()));
     }
-    if res.content_length().is_some_and(|n| n as usize > SUB_MAX) {
-        return Err("too large".into());
-    }
-    let body = res.bytes().await.map_err(|e| e.to_string())?;
-    if body.len() > SUB_MAX {
-        return Err("too large".into());
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > SUB_MAX {
+            return Err("too-large".into());
+        }
+        body.extend_from_slice(&chunk);
     }
     Ok(String::from_utf8_lossy(&body).into_owned())
 }

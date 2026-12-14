@@ -312,17 +312,23 @@ core_processes() {
   return 0
 }
 
-core_args() {  # pid → prints "dir<TAB>file" (mihomo: -d DIR -f FILE; sing-box: -D DIR, -c FILE, -C DIR)
-  local -a argv; local dir="" file="" i
+core_args() {  # pid → prints "dir<TAB>file" (mihomo: -d DIR -f FILE; sing-box: -D/--directory DIR, -c/--config FILE,
+               # -C/--config-directory DIR, which names the configs and so wins over the working directory)
+  local -a argv; local dir="" cdir="" file="" i
   mapfile -d '' -t argv < "/proc/$1/cmdline" 2>/dev/null || return 0
   for ((i = 0; i < ${#argv[@]}; i++)); do
     case ${argv[i]} in
-      -d|-D|--directory|-C|--config-directory) dir=${argv[i+1]:-} ;;
+      -d|-D|--directory) dir=${argv[i+1]:-} ;;
+      --directory=*) dir=${argv[i]#*=} ;;
+      -C|--config-directory) cdir=${argv[i+1]:-} ;;
+      --config-directory=*) cdir=${argv[i]#*=} ;;
       -f|-c|--config) file=${argv[i+1]:-} ;;
+      --config=*) file=${argv[i]#*=} ;;
     esac
   done
   [[ -z $dir ]] && dir=$(readlink "/proc/$1/cwd" 2>/dev/null || true)
-  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"
+  [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"   # relative to the working directory
+  [[ -n $cdir ]] && dir=$cdir
   [[ -z $file && -n $dir && -r $dir/config.yaml ]] && file="$dir/config.yaml"
   [[ -z $file && -n $dir && -r $dir/config.json ]] && file="$dir/config.json"
   printf '%s\t%s\n' "$dir" "$file"
@@ -473,16 +479,17 @@ collect_nodes() {
   fi
 }
 
-# The config's tun section: "enable<TAB>device<TAB>address" per file (block or inline form; sing-box: its tun inbounds)
+# The config's tun section: "enable<TAB>device<TAB>address" per file, "-" when not set (read splits on tabs as
+# whitespace, so an empty field would shift the next one into its place); block or inline form; sing-box: its tun inbounds
 extract_tun() {
   local f
   for f in "$@"; do
-    if is_json "$f"; then json_facts "$f" | awk -F '\t' '$1 == "tun" { print 1 "\t" $2 "\t" $3 }'; continue; fi
+    if is_json "$f"; then json_facts "$f" | awk -F '\t' '$1 == "tun" { print 1 "\t" ($2 == "" ? "-" : $2) "\t" ($3 == "" ? "-" : $3) }'; continue; fi
     awk '
-      function out() { if (intun) print en "\t" d "\t"; intun = 0 }
+      function out() { if (intun) print en "\t" (d == "" ? "-" : d) "\t-"; intun = 0 }
       /^tun:[ \t]*\{/ { s = $0; en = (s ~ /enable:[ \t]*true/) ? 1 : 0; d = ""
         if (match(s, /device:[ \t]*["\x27]?[A-Za-z0-9_.-]+/)) { d = substr(s, RSTART, RLENGTH); sub(/^device:[ \t]*["\x27]?/, "", d) }
-        print en "\t" d "\t"; next }
+        print en "\t" (d == "" ? "-" : d) "\t-"; next }
       /^[^ \t#]/ { out(); intun = ($0 ~ /^tun:[ \t]*(#.*)?$/); en = 0; d = ""; next }
       intun && /^[ \t]+enable:[ \t]*true/ { en = 1 }
       intun && /^[ \t]+device:/ { d = $0; sub(/^[ \t]+device:[ \t]*["\x27]?/, "", d); sub(/["\x27]?[ \t]*(#.*)?$/, "", d) }
@@ -500,6 +507,8 @@ core_tun() {
   [[ ${#files[@]} -gt 0 ]] || return 0
   while IFS=$'\t' read -r en d a; do
     [[ $en == 1 ]] || continue
+    [[ $d == - ]] && d=""
+    [[ $a == - ]] && a=""
     if [[ -n $d ]]; then [[ $d =~ ^[A-Za-z0-9_.-]{1,15}$ ]] && names="$names $d"
     elif [[ -n $a ]]; then names="$names ${a%%/*}@tun*"
     else names="$names 198.18.0.1@Meta*"; fi
@@ -508,7 +517,7 @@ core_tun() {
   for d in $names; do
     if [[ $d == *@* ]]; then
       a=${d%%@*}
-      live=$(ip -o -4 addr show 2>/dev/null | awk -v a="$a" 'index($4, a "/") == 1 { print $2; exit }')
+      live=$(ip -o -4 addr show 2>/dev/null | awk -v a="$a" 'index($4, a "/") == 1 { print $2; exit }') || true
       if [[ -n $live && $live =~ ^[A-Za-z0-9_.-]{1,15}$ ]]; then echo "$live"; else echo "${d#*@}"; fi
     else echo "$d"; fi
   done | sort -u

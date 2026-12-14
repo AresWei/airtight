@@ -63,6 +63,7 @@ const PAGES = {
   // (fetch_subscription is stood in with the fixture), the page reads its nodes, and the app imports the JSON
   singbox: {
     url: "generate", card: "fieldset",
+    ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",   // the import is offered on macOS
     ready: async (page) => {
       await booted(page, () => !document.querySelector("#result").hidden);
       await page.check('input[name=app][value=singbox]');
@@ -113,7 +114,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       const how = PAGES[pg];
       const tag = `${name}-${lang}-${width}-${pg}`;
       // reduced motion: the leak check's gauge would be caught mid-transition otherwise
-      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce" });
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce", userAgent: how.ua });
       try {
         const page = await ctx.newPage();
         const errors = [];

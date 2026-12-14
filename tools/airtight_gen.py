@@ -795,7 +795,7 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
 
 
 # ---------------------------------------------------------------- render: sing-box JSON (1.12 and later)
-# sing-box has no subscription of its own: provider nodes come in as a list (a Clash subscription's proxies,
+# sing-box can't take nodes from a provider's subscription by itself: provider nodes come in as a list (a Clash subscription's proxies,
 # or a sing-box subscription's outbounds), and the front groups list them by name.
 SB_GEOSITE = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-{}.srs"
 SB_GEOIP = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-{}.srs"
@@ -888,7 +888,7 @@ def clash_to_singbox(p: dict) -> dict:
     if not name:
         raise ValueError(T("a node without a name", "一个没有名字的节点"))
     base: dict = {"tag": name, "server": str(p.get("server", "")), "server_port": int(p.get("port", 0) or 0)}
-    if not base["server"] or not base["server_port"] and kind != "hysteria2":
+    if not base["server"] or not base["server_port"] and kind not in ("hysteria2", "hy2"):   # Hysteria 2 may give ports
         raise ValueError(T(f"{name}: no server or port", f"{name}：缺少 server 或 port"))
     tcp_only = p.get("udp") is False
     if kind == "ss":
@@ -991,10 +991,13 @@ def singbox_nodes(nodes: list) -> tuple[list[dict], list[str]]:
     for n in nodes or []:
         if not isinstance(n, dict):
             continue
+        if "tag" in n and str(n.get("type", "")) not in SB_NODE_TYPES:
+            continue   # a sing-box subscription's own groups, direct and dns outbounds: not nodes
         try:
-            o = dict(n) if "tag" in n and str(n.get("type", "")) in SB_NODE_TYPES else clash_to_singbox(n)
+            o = dict(n) if "tag" in n else clash_to_singbox(n)
         except (ValueError, TypeError) as e:
-            skipped.append(str(e))
+            name, msg = str(n.get("name", "")), str(e)
+            skipped.append(msg if not name or msg.startswith(name) else f"{name}: {msg}")
             continue
         if o["tag"] in seen:
             skipped.append(T(f"{o['tag']}: a second node with this name", f"{o['tag']}：同名节点重复"))
@@ -1094,9 +1097,9 @@ def render_singbox(model: dict, nodes: list | None, linux: bool = False) -> tupl
         picked = [o for o in sub if o["tag"] not in by_name and not excl.search(o["tag"])
                   and (keep is None or keep.search(o["tag"]))]
         if not nodes:
-            raise ProfileError(T("sing-box has no subscription of its own: give the provider's nodes (--nodes-from, "
+            raise ProfileError(T("sing-box can't take nodes from a provider's subscription by itself: give the provider's nodes (--nodes-from, "
                                  "a Clash or sing-box subscription file or link)",
-                                 "sing-box 没有内置订阅：请提供机场节点（--nodes-from，Clash 或 sing-box 订阅的文件或链接）"))
+                                 "sing-box 不能自己从机场订阅里取节点：请提供机场节点（--nodes-from，Clash 或 sing-box 订阅的文件或链接）"))
         if not picked:
             raise ProfileError(T("No provider node is left after the filters (junk names, landings, region): "
                                  "the front group would be empty", "按过滤条件（无效节点、落地、地区）筛完后没有剩下机场节点：前置组会是空的"))
@@ -1277,6 +1280,8 @@ def main() -> int:
         return 0
     if not a.profile:
         ap.error(T("a profile file is required", "需要 profile 文件"))
+    if a.target != "sing-box" and (a.nodes_from or a.linux):
+        ap.error(T("--nodes-from and --linux are for -t sing-box only", "--nodes-from 和 --linux 只用于 -t sing-box"))
 
     path = Path(a.profile)
     try:

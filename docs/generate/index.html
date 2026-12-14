@@ -329,7 +329,7 @@
       sbSubLabel: "Your subscription, pasted or opened from a file (stays in this browser)",
       sbSubPh: "proxies:\n  - { name: \"🇯🇵 Tokyo 01\", type: vless, server: … }",
       sbLinux: "It runs on Linux (lets the kill switch pass its direct connections; other systems refuse this setting)",
-      sbNeed: "sing-box has no subscription of its own. Paste your provider's Clash subscription above (in their panel, copy the Clash link and open it), or open the downloaded file.",
+      sbNeed: "sing-box can't take nodes from a provider's subscription by itself. Paste your provider's Clash subscription above (in their panel, copy the Clash link and open it), or open the downloaded file.",
       sbBad: "That is not a Clash (YAML) or sing-box (JSON) subscription. Share links and base64 lists are not supported: in your provider's panel, copy the Clash subscription instead.",
       sbCount: (n) => `${n} node${n === 1 ? "" : "s"} read`, sbFile: "Open a file…",
       dnsLabel: "DNS",
@@ -356,8 +356,8 @@
         verge: ["Profiles → Global Extend Script → Edit File, paste this file and save.", "Turn on TUN mode (Service Mode on Windows)."],
         party: ["Override → New → paste this file as a JavaScript override, and set it to global.", "Turn on TUN."],
         yaml: ["Import the file as a local profile and select it.", "Turn on TUN mode."],
-        singbox: ["In the sing-box app: Profiles → + → import this file as a local profile, select it and start.",
-                  "On the command line: <code>sudo sing-box run -c airtight.json</code>."],
+        singbox: ["In the sing-box app (macOS, phones): Profiles → + → import this file as a local profile, select it and start.",
+                  "On the command line, as root (administrator on Windows): <code>sing-box run -c airtight.json</code>."],
       },
       checkStep: (u) => `Then open the <a href="${u}">leak check</a> on that device.`,
       killStep: (u) => `On a computer, add the <a href="${u}">kill switch</a> so nothing leaves if the app stops.`,
@@ -387,7 +387,7 @@
       sbSubLabel: "你的订阅内容，粘贴或从文件打开（只留在这个浏览器里）",
       sbSubPh: "proxies:\n  - { name: \"🇯🇵 东京 01\", type: vless, server: … }",
       sbLinux: "在 Linux 上运行（让 kill switch 放行它的直连；其他系统不接受这项设置）",
-      sbNeed: "sing-box 没有内置订阅。请把机场的 Clash 订阅内容粘贴到上面（在机场面板复制 Clash 链接并打开），或打开下载好的文件。",
+      sbNeed: "sing-box 不能自己从机场订阅里取节点。请把机场的 Clash 订阅内容粘贴到上面（在机场面板复制 Clash 链接并打开），或打开下载好的文件。",
       sbBad: "这不是 Clash（YAML）或 sing-box（JSON）订阅。分享链接和 base64 列表不支持：请在机场面板改为复制 Clash 订阅。",
       sbCount: (n) => `已读取 ${n} 个节点`, sbFile: "打开文件…",
       dnsLabel: "DNS",
@@ -414,8 +414,8 @@
         verge: ["订阅 → 全局扩展脚本 → 编辑文件，粘贴这个文件并保存。", "开启 TUN 模式（Windows 需安装服务模式）。"],
         party: ["覆写 → 新建 → 以 JavaScript 覆写粘贴这个文件，并设为全局。", "开启 TUN。"],
         yaml: ["把文件作为本地配置导入并选中。", "开启 TUN 模式。"],
-        singbox: ["在 sing-box App 里：配置 → + → 把这个文件导入为本地配置，选中后启动。",
-                  "命令行：<code>sudo sing-box run -c airtight.json</code>。"],
+        singbox: ["在 sing-box App 里（macOS、手机）：配置 → + → 把这个文件导入为本地配置，选中后启动。",
+                  "命令行，以 root 身份（Windows 上以管理员身份）：<code>sing-box run -c airtight.json</code>。"],
       },
       checkStep: (u) => `然后在这台设备上打开<a href="${u}">泄漏检测</a>。`,
       killStep: (u) => `电脑上再加上 <a href="${u}">kill switch</a>，App 停止时什么都出不去。`,
@@ -538,14 +538,17 @@
   // -- generation
   let web = null, current = null, timer = 0;
   const target = () => ({ shadowrocket: "shadowrocket", singbox: "sing-box" })[val("app")] || (val("kind") === "yaml" ? "mihomo" : "mihomo-js");
-  // sing-box has no subscription of its own: the provider's nodes come from a pasted Clash (or sing-box) subscription,
+  // sing-box can't take nodes from a provider's subscription by itself: the provider's nodes come from a pasted Clash (or sing-box) subscription,
   // read here with js-yaml and handed to the generator as a list. It never leaves the page.
   function subNodes() {
     const text = $("#sb-sub").value.trim();
     if (!text) return { nodes: null, error: L.sbNeed };
     let doc = null;
     try { doc = text[0] === "{" ? JSON.parse(text) : jsyaml.load(text); } catch { doc = null; }
-    const nodes = doc && typeof doc === "object" ? (Array.isArray(doc.proxies) ? doc.proxies : Array.isArray(doc.outbounds) ? doc.outbounds : null) : null;
+    // a sing-box subscription's own groups, direct and dns outbounds are not nodes (SB_NODE_TYPES in the generator)
+    const kinds = ["shadowsocks", "vmess", "vless", "trojan", "hysteria2", "tuic", "socks", "http", "anytls", "hysteria"];
+    const nodes = doc && typeof doc === "object" ? (Array.isArray(doc.proxies) ? doc.proxies
+      : Array.isArray(doc.outbounds) ? doc.outbounds.filter((o) => o && kinds.includes(o.type)) : null) : null;
     return nodes && nodes.length ? { nodes, error: "" } : { nodes: null, error: L.sbBad };
   }
   function update() {

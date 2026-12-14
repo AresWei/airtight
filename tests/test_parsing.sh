@@ -60,8 +60,29 @@ for os in ${TEST_OS:-linux macos}; do
   if [[ $e == *6.6.6.6* || $e != *198.51.100.1\ * || $e != *198.51.100.77* || $e == *203.0.113.9* || $el != "203.0.113.9 " || $eb != "192.0.2.53 9.9.9.9 " ]]; then
     echo "FAIL [$os]: sing-box edge nodes <$e> landings <$el> boot <$eb>"; exit 1
   fi
+  # the TUN to pin: its interface_name, else the card holding its address (the default tun* when none is up)
+  if [[ $os == linux ]]; then
+    t=$("${BASH_BIN:-bash}" "$K" core-tun --config tests/fixtures/sing-box-double-chain.json 2>/dev/null | tr '\n' ' ')
+    te=$("${BASH_BIN:-bash}" "$K" core-tun --config tests/fixtures/sing-box-edge.json 2>/dev/null | tr '\n' ' ')
+    [[ $te == "sbtun " && -n $t ]] || { echo "FAIL [$os]: sing-box core-tun <$t> <$te>"; exit 1; }
+  else
+    te=$("${BASH_BIN:-bash}" "$K" core-tun --config tests/fixtures/sing-box-edge.json 2>/dev/null | tr '\n' ' ')
+    [[ $te == "net 10.66.0.0/30 " ]] || { echo "FAIL [$os]: sing-box core-tun <$te>"; exit 1; }
+  fi
   echo "PASS [$os] sing-box"
 done
+
+# macOS reads the core's options from its ps line, where paths may hold spaces: short and long forms, OPT=VALUE
+eval "$(sed -n '/^opt_value() {/,/^}/p' killswitch/macos/airtight.sh)"
+args='/opt/homebrew/opt/sing-box/bin/sing-box run --config /opt/homebrew/etc/sing-box/config.json --directory /opt/homebrew/var/lib/sing-box'
+got="$(opt_value "$args" '-f|-c|--config')|$(opt_value "$args" '-d|-D|--directory')|$(opt_value "$args" '-C|--config-directory')"
+args2='/Applications/X.app/mihomo -d /Users/a/Library/Application Support/x -f /Users/a/Library/Application Support/x/c.yaml'
+got2="$(opt_value "$args2" '-d|-D|--directory')|$(opt_value "$args2" '-f|-c|--config')|$(opt_value "sing-box run -C /etc/sb --config=/etc/sb/a.json" '-f|-c|--config')"
+if [[ $got != "/opt/homebrew/etc/sing-box/config.json|/opt/homebrew/var/lib/sing-box|" ||
+      $got2 != "/Users/a/Library/Application Support/x|/Users/a/Library/Application Support/x/c.yaml|/etc/sb/a.json" ]]; then
+  echo "FAIL [macos]: core options <$got> <$got2>"; exit 1
+fi
+echo "PASS [macos] core options"
 
 # bash 3.2 (macOS) reads a byte of 。or：right after $NAME as part of the name, so "$X：" is an
 # unbound variable under set -u. Every variable directly before a non-ASCII character needs braces.

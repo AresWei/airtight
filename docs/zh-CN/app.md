@@ -45,7 +45,7 @@ gh attestation verify Airtight_0.5.0_x64-setup.exe -R AresWei/airtight
 |---|---|
 | FlClash、Clash Verge Rev、Clash Party | 客户端打开并提示添加配置「Airtight」。选中它，开启 TUN |
 | 其他 mihomo 客户端 | 得到一个本机地址，作为配置添加即可 |
-| sing-box | sing-box App 提示添加远程配置「Airtight」。选中后启动 |
+| sing-box（macOS） | sing-box App 提示添加远程配置「Airtight」。选中后启动。Windows 和 Linux 没有 sing-box App，请下载文件后用命令行运行 |
 | Shadowrocket（iPhone） | 显示二维码。用 iPhone 相机扫描，在 Shadowrocket 中打开 |
 
 配置是怎么传过去的：
@@ -53,7 +53,7 @@ gh attestation verify Airtight_0.5.0_x64-setup.exe -R AresWei/airtight
 - **给本机的代理客户端**：客户端从 `127.0.0.1` 获取，地址以一段随机密钥开头。除此之外没有任何服务器。订阅链接和落地密码会写进配置，只留在这台电脑上。
 - **给 iPhone**：手机通过 Wi-Fi 从这台电脑获取，每次都是新地址，五分钟后失效。文件在局域网内是明文传输的，所以在公共或多人共用的 Wi-Fi 下，请改为下载文件后用隔空投送发送。
 
-一键导入用的是完整配置文件，它会自己下载订阅，所以需要填写订阅链接。sing-box 不能自己下载订阅，所以由应用下载一次你的 Clash 订阅（也可以粘贴内容或打开文件），把节点写进配置：机场更换节点后重新导入即可。客户端之后会从同一个本机地址更新配置；更新时请保持 Airtight 打开，或者修改答案后重新导入。
+一键导入用的是完整配置文件，它会自己下载订阅，所以需要填写订阅链接。sing-box 不能自己下载订阅，所以由应用下载一次你的 Clash 订阅（也可以粘贴内容或打开文件），把节点写进配置：机场更换节点后重新导入即可。「保护与自检」页能找到命令行运行的 sing-box 的配置；在 macOS 上使用 sing-box App 时，请在终端里用下载的文件开启 kill switch（`sudo ./airtight.sh up --config airtight.json`）。客户端之后会从同一个本机地址更新配置；更新时请保持 Airtight 打开，或者修改答案后重新导入。
 
 ## 保护与自检
 
