@@ -6,7 +6,7 @@
 
 ## 速查表
 
-<p align="center"><img src="../images/zh/topologies.svg" alt="五种代理结构" width="100%"></p>
+<p align="center"><img src="../images/zh/topologies.svg#gh-light-mode-only" alt="五种代理结构" width="100%"><img src="../images/zh/topologies-dark.svg#gh-dark-mode-only" alt="五种代理结构" width="100%"></p>
 <p align="center"><sub><b>代理结构。</b>每行一个预设。深色框＝你的设备；青色边框＝网站看到的那一跳；右侧标签是最终出口（青色＝固定，琥珀色＝可能变化）；虚线箭头＝留在机场节点的流量。</sub></p>
 
 | 场景 | 拓扑 | kill switch 参数 | 检测命令 | 关键注意点 |
@@ -28,7 +28,7 @@
 
 ### 地区：人在海外，或人在国内但不想被识别为国内
 
-<p align="center"><img src="../images/zh/regions.svg" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
+<p align="center"><img src="../images/zh/regions.svg#gh-light-mode-only" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"><img src="../images/zh/regions-dark.svg#gh-dark-mode-only" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
 <p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，由代理内核自己发出，kill switch 会放行。</sub></p>
 
 - **人在美国，访问其他地区的内容**（`overseas`）：`home = "US"` 让美国网站直连（按 `.us` `.gov` `.mil` `.edu` 与美国 GeoIP 识别），并用 Cloudflare / Quad9 解析节点域名，不用国内 DNS；`exit = "JP"` 让前置组只用日本节点。其他网站看到的是日本 IP，其 DNS 也经代理发出，CDN 会按日本返回结果。`UK`、`CA`、`AU` 等其他列出的国家同理。
@@ -42,7 +42,7 @@
 - 落地最好用**同地区**的备份：`ai = ["🏠 落地-US-1", "🏠 落地-US-2"]`。跨地区备份会在切换时触发风控。
 - 浏览器时区和语言与落地地区保持一致，这属于风控层面的一致性，Airtight 不处理。
 
-<p align="center"><img src="../images/zh/udp-trap.svg" alt="链式代理里的 UDP 陷阱" width="100%"></p>
+<p align="center"><img src="../images/zh/udp-trap.svg#gh-light-mode-only" alt="链式代理里的 UDP 陷阱" width="100%"><img src="../images/zh/udp-trap-dark.svg#gh-dark-mode-only" alt="链式代理里的 UDP 陷阱" width="100%"></p>
 <p align="center"><sub><b>UDP 陷阱。</b>左：socks5、http 落地常常不支持 UDP，于是 QUIC、WebRTC、通话从机场节点直接出去，网站会看到两个 IP。右：Airtight 拒绝该服务的 UDP，网站只会看到落地 IP。绿色＝经过落地的 TCP；红色虚线＝UDP。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ### 开发者：容器与虚拟机是盲区

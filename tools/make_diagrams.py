@@ -9,6 +9,7 @@ All text comes from the L dict below, so both languages share one layout. Standa
 from __future__ import annotations
 
 import html
+import re
 import unicodedata
 from pathlib import Path
 
@@ -529,13 +530,33 @@ DIAGRAMS = {
 }
 
 
+# The dark twin of each diagram: the same drawing with every colour swapped for the app's dark tokens.
+# White maps to the dark card, so white text on an ink box becomes dark text on a light box.
+DARK = {
+    CHAMBER: "#0E1720", "#F4F7F9": "#131F2A", PLATE: "#15212C", CARD: "#1B2935", INK: "#E3EAF0", MUTED: "#97A7B5",
+    SEAM: "#2E3F4D", SEALED: "#3DBFA8", LEAK: "#F06A55", AMBER: "#E2A84B", AMBER_TEXT: "#E2A84B",
+    "#F1F8F6": "#16302F", "#EAF4F1": "#142B2B", "#FDF3F1": "#33211F", "#C9D4DC": "#4A5B69",
+}
+
+
+def dark(svg: str) -> str:
+    svg = svg.replace(f'flood-color="{INK}"', 'flood-color="#000000"')   # shadows stay shadows
+    svg = re.sub(r"#[0-9A-Fa-f]{6}\b", lambda m: DARK.get(m.group(0).upper(), m.group(0)), svg)
+    left = set(re.findall(r"#[0-9A-Fa-f]{6}\b", svg)) - set(DARK.values()) - {"#000000"}
+    if left:
+        raise SystemExit(f"no dark colour for {sorted(left)}")
+    return svg
+
+
 def main() -> None:
     for lang, t in L.items():
         d = OUT / lang
         d.mkdir(parents=True, exist_ok=True)
         for name, fn in DIAGRAMS.items():
-            (d / f"{name}.svg").write_text(fn(t).render(), encoding="utf-8")
-    print(f"wrote {len(DIAGRAMS) * len(L)} diagrams to {OUT.relative_to(ROOT)}")
+            svg = fn(t).render()
+            (d / f"{name}.svg").write_text(svg, encoding="utf-8")
+            (d / f"{name}-dark.svg").write_text(dark(svg), encoding="utf-8")
+    print(f"wrote {2 * len(DIAGRAMS) * len(L)} diagrams to {OUT.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

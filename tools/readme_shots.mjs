@@ -1,7 +1,8 @@
 // The README's pictures, in English and Chinese: the real Protect page (built from app/ui, its commands answered by
-// a stand-in, as in tests/ui/protect.mjs) framed in a window, light and dark; how the guard keeps the kill switch
-// sealed; what CI tests on every push; and the real leak checker (docs/check) after a run, light and dark, its
-// network answered with documentation addresses. All are laid out in HTML and rendered by Chromium at 2x.
+// a stand-in, as in tests/ui/protect.mjs) framed in a window; how the guard keeps the kill switch sealed; what CI
+// tests on every push; and the real leak checker (docs/check) after a sealed run and a leaking one, its network
+// answered with documentation addresses. Each comes light and dark (the READMEs show the one that matches
+// GitHub's theme). All are laid out in HTML and rendered by Chromium at 2x.
 //
 //   node tools/readme_shots.mjs [ui-dist folder] [images folder]
 // Needs the playwright package with Chromium, and the Inter, Noto Sans CJK and JetBrains Mono fonts
@@ -16,11 +17,17 @@ const out = path.resolve(process.argv[3] || "docs/images");
 
 const C = { chamber: "#E6ECF0", plate: "#F5F8FA", ink: "#13283B", muted: "#586B7B", seam: "#C9D4DC",
   sealed: "#0E7668", amber: "#B7791F", leak: "#BF3926", sealedRgb: "14,122,107", inkRgb: "19,40,59",
-  top: "#F3F6F8", win: "#fff", bar: "#FBFCFD", dots: "rgba(19,40,59,.07)", glow: "rgba(14,122,107,.11)", glow2: "rgba(43,99,217,.07)" };
+  top: "#F3F6F8", win: "#fff", bar: "#FBFCFD", dots: "rgba(19,40,59,.07)", glow: "rgba(14,122,107,.11)", glow2: "rgba(43,99,217,.07)",
+  amberRgb: "183,121,31", leakRgb: "210,63,42", card: "#fff", panel: "rgba(255,255,255,.62)", panelLine: "rgba(201,212,220,.9)",
+  panelShadow: "0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25)", soft: "rgba(19,40,59,.06)",
+  okCard: "linear-gradient(#fff, #F3FAF8)", badCard: "linear-gradient(#fff, #FDF5F3)" };
 // the app's own dark tokens (app/ui/protect/index.html)
 const D = { chamber: "#0E1720", plate: "#15212C", ink: "#E3EAF0", muted: "#97A7B5", seam: "#2E3F4D",
   sealed: "#3DBFA8", amber: "#E2A84B", leak: "#F06A55", sealedRgb: "61,191,168", inkRgb: "0,0,0",
-  top: "#131F2A", win: "#15212C", bar: "#1B2935", dots: "rgba(227,234,240,.05)", glow: "rgba(61,191,168,.12)", glow2: "rgba(122,162,255,.07)" };
+  top: "#131F2A", win: "#15212C", bar: "#1B2935", dots: "rgba(227,234,240,.05)", glow: "rgba(61,191,168,.12)", glow2: "rgba(122,162,255,.07)",
+  amberRgb: "226,168,75", leakRgb: "240,106,85", card: "#1B2935", panel: "rgba(255,255,255,.028)", panelLine: "rgba(255,255,255,.075)",
+  panelShadow: "0 1px 0 rgba(255,255,255,.04) inset, 0 18px 36px -20px rgba(0,0,0,.6)", soft: "rgba(227,234,240,.08)",
+  okCard: "linear-gradient(#1B2935, #172E31)", badCard: "linear-gradient(#1B2935, #2E2226)" };
 const SANS = `"Inter", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif`;
 const MONO = `"JetBrains Mono", ui-monospace, monospace`;
 
@@ -59,13 +66,9 @@ const T = {
     win: "Airtight",
     cEyebrow: "Leak check",
     cHead: "Proof, not<br>a promise",
-    cSub: "Open it on the device you want to test, with the proxy on. Every check runs in your browser and nothing is uploaded.",
-    cFeats: ["One exit, and the one you expected",
-      "UDP leaves where TCP does (what WebRTC sees)",
-      "No public address readable through WebRTC",
-      "No IPv6 path around the proxy",
-      "DNS resolvers outside your country, cross-checked"],
-    cFoot: "Safari on iPhone included · nothing to install",
+    cSub: "Open it on the device you want to test, with the proxy on. Seven checks run in your browser, and each one shows what it found.",
+    cKey: ["Sealed: every check ran and passed", "Leaking: at least one way out", "Unclear: a check could not run"],
+    cFoot: "Safari on iPhone included · nothing to install<br>nothing is uploaded",
   },
   zh: {
     eyebrow: "桌面应用",
@@ -101,13 +104,9 @@ const T = {
     win: "Airtight",
     cEyebrow: "泄漏检测",
     cHead: "不靠承诺，<br>拿结果说话",
-    cSub: "在要检测的设备上打开，开着代理即可。<br>所有检测都在浏览器里完成，不上传任何数据。",
-    cFeats: ["出口只有一个，而且是你预期的那个",
-      "UDP 和 TCP 从同一个出口出去（WebRTC 看到的）",
-      "WebRTC 读不到任何公网地址",
-      "没有绕开代理的 IPv6",
-      "DNS 解析服务器不在你所在的国家，交叉核对"],
-    cFoot: "iPhone 的 Safari 也能用 · 无需安装",
+    cSub: "在要检测的设备上打开，开着代理即可。七项检测都在浏览器里完成，每一项都给出查到的证据。",
+    cKey: ["密封：每一项都跑完并通过", "有泄漏：至少有一条路漏了出去", "待确认：有检测没能跑完"],
+    cFoot: "iPhone 的 Safari 也能用 · 无需安装<br>不上传任何数据",
   },
 };
 
@@ -219,66 +218,67 @@ function hero(t, lang, shot, c = C) {
 </body></html>`;
 }
 
-function guard(t, lang) {
-  const node = ([a, b], name, color = C.ink, bg = "rgba(19,40,59,.06)", cls = "") =>
+function guard(t, lang, c = C) {
+  const node = ([a, b], name, color = c.ink, bg = c.soft, cls = "") =>
     `<div class="node ${cls}">${ico(name, color, bg)}<div><strong>${a}</strong><small>${b}</small></div></div>`;
-  return base(1280, 720, lang) + `<style>
+  const arrow = icon.arrow.replace(C.seam, c.seam).replace(C.muted, c.muted);
+  return base(1280, 720, lang, c) + `<style>
   .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
   h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
-  .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
+  .sub { font-size: 16.5px; line-height: 1.55; color: ${c.muted}; max-width: 860px; }
   .rows { margin-top: 30px; display: grid; gap: 18px; }
   .row { display: grid; gap: 14px;
-    background: rgba(255,255,255,.62); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px;
-    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); backdrop-filter: blur(6px); }
-  .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${C.muted}; }
+    background: ${c.panel}; border: 1px solid ${c.panelLine}; border-radius: 18px; padding: 20px 22px;
+    box-shadow: ${c.panelShadow}; }
+  .lab { font: 600 12.5px/1.35 ${SANS}; letter-spacing: .1em; text-transform: uppercase; color: ${c.muted}; }
   .flow { display: grid; grid-template-columns: 1fr 48px 1fr 48px 1fr; align-items: center; gap: 10px; }
   .flow > * { min-width: 0; }
   .split .node { width: auto; }
-  .node { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid ${C.seam}; border-radius: 14px;
-    padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(19,40,59,.35); }
+  .node { display: flex; align-items: center; gap: 12px; background: ${c.card}; border: 1px solid ${c.seam}; border-radius: 14px;
+    padding: 13px 16px; box-shadow: 0 6px 16px -12px rgba(${c.inkRgb},.35); }
   .node strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.3; }
-  .node small { display: block; font-size: 12.5px; color: ${C.muted}; margin-top: 3px; line-height: 1.35; }
+  .node small { display: block; font-size: 12.5px; color: ${c.muted}; margin-top: 3px; line-height: 1.35; }
   .split { display: grid; gap: 10px; }
   .split .node { padding: 10px 16px; }
-  .ok { border-color: rgba(14,122,107,.35); background: linear-gradient(#fff, #F3FAF8); }
-  .bad { border-color: rgba(210,63,42,.32); background: linear-gradient(#fff, #FDF5F3); }
+  .ok { border-color: rgba(${c.sealedRgb},.35); background: ${c.okCard}; }
+  .bad { border-color: rgba(${c.leakRgb},.32); background: ${c.badCard}; }
   .fork { width: 48px; height: 132px; flex: none; }
-  .foot { margin-top: 26px; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${C.ink}; font-weight: 500; }
+  .foot { margin-top: 26px; display: flex; align-items: center; gap: 12px; font-size: 15px; color: ${c.ink}; font-weight: 500; }
 </style></head><body><div class="wrap">
   <div><span class="eyebrow"><i></i>${t.gEyebrow}</span></div>
   <h1>${t.gHead}</h1>
   <p class="sub">${t.gSub}</p>
   <div class="rows">
     <div class="row"><div class="lab">${t.gRow1}</div><div class="flow">
-      ${node(t.g1[0], "broken", C.amber, "rgba(183,121,31,.11)")}${icon.arrow}
-      ${node(t.g1[1], "clock")}${icon.arrow}
-      ${node(t.g1[2], "shield", C.sealed, "rgba(14,122,107,.11)", "ok")}
+      ${node(t.g1[0], "broken", c.amber, `rgba(${c.amberRgb},.13)`)}${arrow}
+      ${node(t.g1[1], "clock")}${arrow}
+      ${node(t.g1[2], "shield", c.sealed, `rgba(${c.sealedRgb},.13)`, "ok")}
     </div></div>
     <div class="row"><div class="lab">${t.gRow2}</div><div class="flow">
-      ${node(t.g2[0], "wifi")}${icon.arrow}
+      ${node(t.g2[0], "wifi")}${arrow}
       ${node(t.g2[1], "probe")}
-      <svg class="fork" viewBox="0 0 48 132"><path d="M2 66h12c6 0 8-4 8-10V41c0-6 3-10 9-10h11M22 72v19c0 6 3 10 9 10h11" fill="none" stroke="${C.seam}" stroke-width="2" stroke-linecap="round"/><path d="M37 26l6 5-6 5M37 96l6 5-6 5" fill="none" stroke="${C.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <div class="split">${node(t.gPass, "shield", C.sealed, "rgba(14,122,107,.11)", "ok")}${node(t.gLeak, "bell", C.leak, "rgba(210,63,42,.10)", "bad")}</div>
+      <svg class="fork" viewBox="0 0 48 132"><path d="M2 66h12c6 0 8-4 8-10V41c0-6 3-10 9-10h11M22 72v19c0 6 3 10 9 10h11" fill="none" stroke="${c.seam}" stroke-width="2" stroke-linecap="round"/><path d="M37 26l6 5-6 5M37 96l6 5-6 5" fill="none" stroke="${c.muted}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div class="split">${node(t.gPass, "shield", c.sealed, `rgba(${c.sealedRgb},.13)`, "ok")}${node(t.gLeak, "bell", c.leak, `rgba(${c.leakRgb},.12)`, "bad")}</div>
     </div></div>
   </div>
-  <div class="foot">${ico("lock", C.sealed, "rgba(14,122,107,.11)")}<span>${t.gFoot}</span></div>
+  <div class="foot">${ico("lock", c.sealed, `rgba(${c.sealedRgb},.13)`)}<span>${t.gFoot}</span></div>
 </div></body></html>`;
 }
 
-function tested(t, lang) {
-  return base(1280, 640, lang) + `<style>
+function tested(t, lang, c = C) {
+  return base(1280, 640, lang, c) + `<style>
   .wrap { position: absolute; inset: 56px 72px; display: flex; flex-direction: column; }
   h1 { font-size: 38px; line-height: 1.15; margin: 18px 0 10px; }
-  .sub { font-size: 16.5px; line-height: 1.55; color: ${C.muted}; max-width: 860px; }
+  .sub { font-size: 16.5px; line-height: 1.55; color: ${c.muted}; max-width: 860px; }
   .grid { margin-top: 30px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-  .tile { background: rgba(255,255,255,.7); border: 1px solid rgba(201,212,220,.9); border-radius: 18px; padding: 20px 22px 18px;
-    box-shadow: 0 1px 0 rgba(255,255,255,.8) inset, 0 12px 30px -18px rgba(19,40,59,.25); position: relative; overflow: hidden; }
-  .tile::before { content: ""; position: absolute; left: 22px; top: 0; width: 34px; height: 3px; border-radius: 0 0 3px 3px; background: ${C.sealed}; }
-  .num { font: 700 40px/1 ${SANS}; letter-spacing: -.03em; color: ${C.ink}; font-variant-numeric: tabular-nums; }
+  .tile { background: ${c.panel}; border: 1px solid ${c.panelLine}; border-radius: 18px; padding: 20px 22px 18px;
+    box-shadow: ${c.panelShadow}; position: relative; overflow: hidden; }
+  .tile::before { content: ""; position: absolute; left: 22px; top: 0; width: 34px; height: 3px; border-radius: 0 0 3px 3px; background: ${c.sealed}; }
+  .num { font: 700 40px/1 ${SANS}; letter-spacing: -.03em; color: ${c.ink}; font-variant-numeric: tabular-nums; }
   .what { margin-top: 10px; font-size: 15.5px; font-weight: 650; }
-  .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: ${C.muted}; }
-  .foot { margin-top: auto; font-size: 14px; line-height: 1.55; color: ${C.muted};
-    border-top: 1px solid ${C.seam}; padding-top: 16px; }
+  .why { margin-top: 5px; font-size: 13px; line-height: 1.45; color: ${c.muted}; }
+  .foot { margin-top: auto; font-size: 14px; line-height: 1.55; color: ${c.muted};
+    border-top: 1px solid ${c.seam}; padding-top: 16px; }
 </style></head><body><div class="wrap">
   <div><span class="eyebrow"><i></i>${t.tEyebrow}</span></div>
   <h1>${t.tHead}</h1>
@@ -290,10 +290,12 @@ function tested(t, lang) {
 
 // The leak checker (docs/check) after a full run. Every address is a documentation one: the exit 203.0.113.50
 // (TEST-NET-3) in the US, a resolver 198.51.100.53 (TEST-NET-2); no IPv6, and WebRTC shows only an mDNS name.
-async function checkerShot(browser, lang, dark) {
+// With leak: the same setup with two holes in it, UDP leaving from the home line (192.0.2.44, TEST-NET-1, in
+// China) and a resolver of the home provider (192.0.2.53), as a split-tunnel or a DNS leak would show.
+async function checkerShot(browser, lang, dark, leak = false) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: "en-US",
     timezoneId: "America/Los_Angeles", colorScheme: dark ? "dark" : "light" });
-  const exit = "203.0.113.50";
+  const exit = "203.0.113.50", home = "192.0.2.44";
   await ctx.route("**/*", (route) => {
     const u = new URL(route.request().url());
     const json = (o) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(o) });
@@ -302,13 +304,16 @@ async function checkerShot(browser, lang, dark) {
     if (u.host === "api.ipify.org") return json({ ip: exit });
     if (u.host === "ipv4.icanhazip.com") return text(exit + "\n");
     if (u.host === "api6.ipify.org") return route.abort("addressunreachable");
-    if (u.host === "ipinfo.io") return json(u.pathname.includes("198.51.100.53")
-      ? { ip: "198.51.100.53", country: "US", org: "AS13335 Cloudflare, Inc.", timezone: "America/Los_Angeles" }
+    if (u.host === "ipinfo.io") return json(
+      u.pathname.includes("198.51.100.53") ? { ip: "198.51.100.53", country: "US", org: "AS13335 Cloudflare, Inc.", timezone: "America/Los_Angeles" }
+      : u.pathname.includes("192.0.2.53") ? { ip: "192.0.2.53", country: "CN", org: "AS64501 Example Broadband", timezone: "Asia/Shanghai" }
+      : u.pathname.includes(home) ? { ip: home, country: "CN", org: "AS64501 Example Broadband", timezone: "Asia/Shanghai" }
       : { ip: exit, country: "US", org: "AS64500 Example Residential", timezone: "America/Los_Angeles" });
     if (u.host === "bash.ws" && u.pathname === "/id") return text("4f1c2a9b7d");
     if (u.host === "bash.ws" && u.pathname.startsWith("/dnsleak/test/")) return json([
       { ip: exit, country: "US", country_name: "United States", asn: "AS64500 Example Residential", type: "ip" },
-      { ip: "198.51.100.53", country: "US", country_name: "United States", asn: "AS13335 Cloudflare", type: "dns" }]);
+      leak ? { ip: "192.0.2.53", country: "CN", country_name: "China", asn: "AS64501 Example Broadband", type: "dns" }
+           : { ip: "198.51.100.53", country: "US", country_name: "United States", asn: "AS13335 Cloudflare", type: "dns" }]);
     if (u.host.endsWith(".bash.ws")) return route.fulfill({ status: 204, body: "" });
     return route.abort();
   });
@@ -326,62 +331,86 @@ async function checkerShot(browser, lang, dark) {
       }
       close() {}
     };
-  }, exit);
+  }, leak ? home : exit);
   const page = await ctx.newPage();
   await page.goto(pathToFileURL(path.resolve("docs/check/index.html")).href + (lang === "zh" ? "?lang=zh" : ""));
   const r = await page.evaluate(() => window.airtightCheck({ home: "CN", expect: "203.0.113.50", rounds: 12 }));
-  if (r.verdict !== "pass") throw new Error(`checker: ${JSON.stringify(r)}`);
+  if (r.verdict !== (leak ? "fail" : "pass")) throw new Error(`checker: ${JSON.stringify(r)}`);
   // an iPhone shows the page in its system font: Inter stands in for it (the runner has neither SF nor Segoe)
   await page.addStyleTag({ content: `body, button, label, .verdict, .tally { font-family: ${SANS} !important; }` });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(700);   // the ring's arcs finish their transition
-  const png = await page.screenshot({ fullPage: true });
+  // the first screen (the question and the ring), and one row of the evidence under it
+  const top = await page.screenshot({ clip: { x: 0, y: 0, width: 390, height: 600 } });
+  const row = await page.locator(leak ? "#row-dns" : "#row-udp").screenshot();
   await ctx.close();
-  return png.toString("base64");
+  return { top: top.toString("base64"), row: row.toString("base64") };
 }
 
-// The leak checker on a phone, beside what it checks
-function checkerHero(t, lang, shot, c = C) {
-  const check = icon.check.replaceAll(C.sealed, c.sealed);
+// The leak checker's two answers, each on a phone with a row of its evidence: sealed in front, leaking behind
+function checkerHero(t, lang, ok, bad, c = C) {
   const dark = c !== C;
+  // a phone W wide at (x, y): the page's first screen, fading out under the ring
+  const phone = (x, y, W, shot) => {
+    const k = W / 392;
+    return `<div class="phone" style="left:${x}px;top:${y}px;width:${W}px;height:${760 * k}px;border-radius:${58 * k}px;padding:${12 * k}px">
+      <div class="screen" style="border-radius:${47 * k}px">
+        <div class="status" style="height:${46 * k}px;padding:${4 * k}px ${30 * k}px 0 ${34 * k}px;font-size:${15 * k}px"><span>9:41</span>
+          <span class="bars" style="zoom:${k}"><i style="height:5px"></i><i style="height:7.5px"></i><i style="height:10px"></i><i style="height:12px"></i><span class="batt"><b></b></span></span></div>
+        <div class="island" style="top:${11 * k}px;width:${108 * k}px;height:${31 * k}px;margin-left:${-54 * k}px"></div>
+        <img src="data:image/png;base64,${shot.top}" style="width:${368 * k}px;margin-top:${46 * k}px">
+      </div></div>`;
+  };
+  const proof = (cls, x, y, shot) => `<div class="proof ${cls}" style="left:${x}px;top:${y}px"><img src="data:image/png;base64,${shot.row}"></div>`;
   return base(1280, 720, lang, c) + `<style>
-  .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 560px; display: flex; flex-direction: column; justify-content: center; }
+  .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 372px; display: flex; flex-direction: column; justify-content: center; }
   h1 { font-size: 50px; line-height: 1.08; margin: 22px 0 18px; }
-  .sub { font-size: 18px; line-height: 1.55; color: ${c.muted}; max-width: 530px; }
-  ul { list-style: none; padding: 0; margin: 28px 0 0; display: grid; gap: 12px; }
-  li { display: flex; gap: 12px; align-items: center; font-size: 15.5px; line-height: 1.35; font-weight: 500; }
-  li svg { flex: none; }
-  .foot { margin-top: 26px; font: 500 13px/1 ${MONO}; color: ${c.muted}; letter-spacing: .01em; }
-  /* the phone rises from the bottom edge: its screen shows the page's first screen and a little more */
-  .bleed { position: absolute; left: 744px; top: 64px; width: 392px; height: 760px; border-radius: 58px;
-    background: ${dark ? "#2A3742" : "#1B2732"}; padding: 12px;
+  .sub { font-size: 18px; line-height: 1.55; color: ${c.muted}; }
+  .key { margin-top: 30px; display: grid; gap: 11px; font-size: 15.5px; font-weight: 500; line-height: 1.35; }
+  .key div { display: flex; align-items: center; gap: 12px; }
+  .key i { width: 22px; height: 6px; border-radius: 3px; flex: none; }
+  .foot { margin-top: 28px; font: 500 13px/1.6 ${MONO}; color: ${c.muted}; letter-spacing: .01em; }
+  .phone { position: absolute; background: ${dark ? "#2A3742" : "#1B2732"};
     box-shadow: 0 0 0 1.5px ${dark ? "rgba(255,255,255,.10)" : "rgba(19,40,59,.25)"}, 0 50px 100px -30px rgba(${c.inkRgb},${dark ? .7 : .45}),
       0 18px 40px -16px rgba(${c.inkRgb},${dark ? .5 : .25}), inset 0 0 0 2px rgba(255,255,255,.06); }
-  .screen { position: relative; width: 368px; height: 736px; border-radius: 47px; overflow: hidden; background: ${c.chamber}; }
-  .screen img { width: 390px; display: block; transform: scale(${368 / 390}); transform-origin: 0 0; margin-top: 46px; }
-  .status { position: absolute; left: 0; right: 0; top: 0; height: 46px; display: flex; align-items: center; justify-content: space-between;
-    padding: 4px 30px 0 34px; font: 600 15px/1 ${SANS}; color: ${c.ink}; background: ${c.chamber}; z-index: 1; }
-  .island { position: absolute; left: 50%; top: 11px; width: 108px; height: 31px; margin-left: -54px; border-radius: 20px; background: #05090D; z-index: 2; }
+  .screen { position: relative; width: 100%; height: 100%; overflow: hidden; background: ${c.chamber}; }
+  .screen img { display: block; }
+  .screen::after { content: ""; position: absolute; left: 0; right: 0; top: 69%; bottom: 0;
+    background: linear-gradient(${c.chamber}00, ${c.chamber} 20%); }
+  .status { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between;
+    font-weight: 600; line-height: 1; color: ${c.ink}; background: ${c.chamber}; z-index: 1; }
+  .island { position: absolute; left: 50%; border-radius: 20px; background: #05090D; z-index: 2; }
   .bars { display: flex; gap: 5px; align-items: center; }
   .bars i { display: block; width: 3.5px; border-radius: 1px; background: ${c.ink}; }
   .batt { width: 25px; height: 12px; border-radius: 3.5px; border: 1.2px solid ${c.ink}; opacity: .9; padding: 1.5px; margin-left: 4px; }
   .batt b { display: block; height: 100%; width: 72%; border-radius: 1.5px; background: ${c.ink}; }
-  .glow { position: absolute; left: 774px; top: 600px; width: 340px; height: 100px; border-radius: 50%;
-    background: rgba(${c.sealedRgb},${dark ? .22 : .16}); filter: blur(48px); }
+  /* a row of the page's own results, lifted out at reading size */
+  .proof { position: absolute; width: 336px; border-radius: 16px; overflow: hidden; background: ${c.plate};
+    box-shadow: 0 0 0 1px ${dark ? "rgba(255,255,255,.09)" : "rgba(19,40,59,.10)"}, 0 30px 60px -22px rgba(${c.inkRgb},${dark ? .75 : .4}),
+      0 10px 22px -10px rgba(${c.inkRgb},${dark ? .5 : .2}); }
+  .proof img { display: block; width: 100%; margin-top: -1px; }
+  .proof::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+  .proof.ok::before { background: ${c.sealed}; }
+  .proof.bad::before { background: ${c.leak}; }
+  .glow { position: absolute; border-radius: 50%; filter: blur(60px); }
 </style></head><body>
   <div class="left">
     <div><span class="eyebrow"><i></i>${t.cEyebrow}</span></div>
     <h1>${t.cHead}</h1>
     <p class="sub">${t.cSub}</p>
-    <ul>${t.cFeats.map((f) => `<li>${check}<span>${f}</span></li>`).join("")}</ul>
+    <div class="key">
+      <div><i style="background:${c.sealed}"></i>${t.cKey[0]}</div>
+      <div><i style="background:${c.leak}"></i>${t.cKey[1]}</div>
+      <div><i style="background:${c.amber}"></i>${t.cKey[2]}</div>
+    </div>
     <p class="foot">${t.cFoot}</p>
   </div>
-  <div class="glow"></div>
-  <div class="bleed"><div class="screen">
-    <div class="status"><span>9:41</span><span class="bars"><i style="height:5px"></i><i style="height:7.5px"></i><i style="height:10px"></i><i style="height:12px"></i><span class="batt"><b></b></span></span></div>
-    <div class="island"></div>
-    <img src="data:image/png;base64,${shot}">
-  </div></div>
+  <div class="glow" style="left:560px;top:250px;width:300px;height:300px;background:rgba(${dark ? "240,106,85" : "191,57,38"},${dark ? .13 : .09})"></div>
+  <div class="glow" style="left:850px;top:180px;width:360px;height:360px;background:rgba(${c.sealedRgb},${dark ? .2 : .15})"></div>
+  ${phone(548, 86, 300, bad)}
+  ${phone(824, 22, 372, ok)}
+  ${proof("bad", 492, 506, bad)}
+  ${proof("ok", 884, 528, ok)}
 </body></html>`;
 }
 
@@ -391,7 +420,7 @@ async function render(browser, html, w, h, file) {
   await page.setContent(html, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   // nothing may run past the picture's edge
-  const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest(".view, .bleed")).filter((e) => {
+  const over = await page.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => !e.closest(".view, .phone, .glow")).filter((e) => {
     const r = e.getBoundingClientRect(); return r.width && (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
   }).map((e) => e.className || e.tagName));
   if (over.length) throw new Error(`${file}: runs past the edge: ${over.join(", ")}`);
@@ -406,9 +435,13 @@ for (const lang of ["en", "zh"]) {
   const t = T[lang];
   await render(browser, hero(t, lang, await protectShot(browser, lang, false)), 1280, 720, path.join(out, lang, "app-protect.png"));
   await render(browser, hero(t, lang, await protectShot(browser, lang, true), D), 1280, 720, path.join(out, lang, "app-protect-dark.png"));
-  await render(browser, checkerHero(t, lang, await checkerShot(browser, lang, false)), 1280, 720, path.join(out, lang, "checker-result.png"));
-  await render(browser, checkerHero(t, lang, await checkerShot(browser, lang, true), D), 1280, 720, path.join(out, lang, "checker-result-dark.png"));
+  for (const dark of [false, true]) {
+    const shots = [await checkerShot(browser, lang, dark), await checkerShot(browser, lang, dark, true)];
+    await render(browser, checkerHero(t, lang, ...shots, dark ? D : C), 1280, 720, path.join(out, lang, `checker-result${dark ? "-dark" : ""}.png`));
+  }
   await render(browser, guard(t, lang), 1280, 720, path.join(out, lang, "guard.png"));
+  await render(browser, guard(t, lang, D), 1280, 720, path.join(out, lang, "guard-dark.png"));
   await render(browser, tested(t, lang), 1280, 640, path.join(out, lang, "tested.png"));
+  await render(browser, tested(t, lang, D), 1280, 640, path.join(out, lang, "tested-dark.png"));
 }
 await browser.close();

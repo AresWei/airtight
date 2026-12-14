@@ -25,7 +25,7 @@
 2. **生成配置并导入**。回答四个问题（你在哪里、希望网站看到哪个国家、有没有落地、用哪个 App），点**导入**：FlClash、Clash Verge Rev、Clash Party 一键导入，iPhone 上的 Shadowrocket 扫二维码导入。订阅链接只留在你的电脑上。
 3. **打开防护**。在**保护**页打开 kill switch，再跑一次泄漏测试。之后代理就算崩溃或被关掉，在它恢复之前，任何应用都没法绕过它上网。
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/app-protect-dark.png"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></picture></p>
+<p align="center"><img src="docs/images/zh/app-protect.png#gh-light-mode-only" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"><img src="docs/images/zh/app-protect-dark.png#gh-dark-mode-only" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></p>
 <p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
 
 **不装任何东西，30 秒自查**：开着代理打开[泄漏检测页](https://areswei.github.io/airtight/check/?lang=zh)（iPhone 的 Safari 也能用）。如果结果是“有泄漏”，把配置贴进[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)，它会指出是哪一行导致的。两者都只在你的浏览器里运行。
@@ -42,7 +42,7 @@
 
 ## 工作原理
 
-<p align="center"><img src="docs/images/zh/how-it-works.svg" alt="代理正常运行与被杀时的流量对比" width="100%"></p>
+<p align="center"><img src="docs/images/zh/how-it-works.svg#gh-light-mode-only" alt="代理正常运行与被杀时的流量对比" width="100%"><img src="docs/images/zh/how-it-works-dark.svg#gh-dark-mode-only" alt="代理正常运行与被杀时的流量对比" width="100%"></p>
 <p align="center"><sub><b>工作原理。</b>左：代理正常运行，应用流量经 TUN 进入内核，再从第一跳节点出去。右：内核被杀，TUN 随之消失。没有 Airtight 时，应用会回落到物理网卡、暴露真实 IP；有 Airtight 时，网卡上的防火墙不放任何流量出去。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ## 目录
@@ -65,7 +65,7 @@ docs/                               分系统方案（Windows / macOS / Linux）
 
 ## 你在哪里，决定配置怎么写
 
-<p align="center"><img src="docs/images/zh/regions.svg" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
+<p align="center"><img src="docs/images/zh/regions.svg#gh-light-mode-only" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"><img src="docs/images/zh/regions-dark.svg#gh-dark-mode-only" alt="三种地区设置：默认国内分流、国内全局出境、海外用户日本出口" width="100%"></p>
 <p align="center"><sub><b>你在哪里，网站看到的是哪里。</b>每行是一种 <code>[region]</code> 设置。深色框＝你和你所在的地方；青色边框＝代理节点及其地区；右侧标签是网站看到的地区；灰色小字是对应的设置。<br><b>图例：</b>青色实线＝经代理 · 琥珀色虚线＝直连，由代理内核自己发出，kill switch 会放行。</sub></p>
 
 profile 里的 `[region]` 说明你在哪里、哪些流量直连：
@@ -88,7 +88,7 @@ profile 里的 `[region]` 说明你在哪里、哪些流量直连：
 
 ## 选择你的代理结构
 
-<p align="center"><img src="docs/images/zh/topologies.svg" alt="五种代理结构与各自的出口" width="100%"></p>
+<p align="center"><img src="docs/images/zh/topologies.svg#gh-light-mode-only" alt="五种代理结构与各自的出口" width="100%"><img src="docs/images/zh/topologies-dark.svg#gh-dark-mode-only" alt="五种代理结构与各自的出口" width="100%"></p>
 <p align="center"><sub><b>代理结构。</b>每行一个预设。深色框＝你的设备；青色边框＝网站看到的那一跳；右侧标签是最终出口（青色＝固定，琥珀色＝可能变化）；虚线箭头＝留在机场节点的流量。</sub></p>
 
 | 预设 | 链路 | 适合 | 出口 |
@@ -165,7 +165,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 
 ### 链式代理的额外防护
 
-<p align="center"><img src="docs/images/zh/udp-trap.svg" alt="链式代理中 UDP 绕开落地的问题" width="100%"></p>
+<p align="center"><img src="docs/images/zh/udp-trap.svg#gh-light-mode-only" alt="链式代理中 UDP 绕开落地的问题" width="100%"><img src="docs/images/zh/udp-trap-dark.svg#gh-dark-mode-only" alt="链式代理中 UDP 绕开落地的问题" width="100%"></p>
 <p align="center"><sub><b>UDP 陷阱。</b>左：socks5、http 落地常常不支持 UDP，于是 QUIC、WebRTC、通话从机场节点直接出去，网站会看到两个 IP。右：Airtight 拒绝该服务的 UDP，网站只会看到落地 IP。绿色＝经过落地的 TCP；红色虚线＝UDP。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 | 风险 | Airtight 的处理 |
@@ -208,12 +208,12 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | `trust` / `untrust` / `networks` | 把当前网络标为可信（按路由器的 MAC 地址）、取消、列出；配合 `--trusted-lan` 使用 |
 | `policy set KEY VALUE --apply` | 每次 `up` 都会加上的选项（`trusted-lan`、`allow-vpn`，Linux / macOS 还有 `any-tun`、`tun`，Windows 还有 `block-services`），存在只有 root 能改的文件里；应用的「网络与其他 VPN」卡片设置的就是它 |
 
-<p align="center"><img src="docs/images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
+<p align="center"><img src="docs/images/zh/killswitch-commands.svg#gh-light-mode-only" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"><img src="docs/images/zh/killswitch-commands-dark.svg#gh-dark-mode-only" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
 <p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
 
 `up` 的选项：`--allow-vpn HOST` 只放行另一个 VPN 连它自己的服务器；`--trusted-lan` 只在用 `trust` 标记过的网络上开放局域网；Linux 和 macOS 上只放行配置里开启的那张 TUN 网卡，`--any-tun` 放行任意 TUN 网卡。Windows 上对应的新命令是 `Selftest`、`InstallGuard`、`InstallHelper -User 用户名`、`Trust` / `Untrust` / `Networks` 和 `Policy -Key K -Value V -Apply`，选项是 `-AllowVpn`、`-TrustedLan` 和 `-BlockServices 服务名`（见 [Windows 上的后台服务](docs/zh-CN/windows.md)）。
 
-<p align="center"><img src="docs/images/zh/guard.png" alt="守护的工作方式：规则被删或被放宽，5 秒内恢复；换网络或唤醒后自动实测，有漏出就弹通知" width="100%"></p>
+<p align="center"><img src="docs/images/zh/guard.png#gh-light-mode-only" alt="守护的工作方式：规则被删或被放宽，5 秒内恢复；换网络或唤醒后自动实测，有漏出就弹通知" width="100%"><img src="docs/images/zh/guard-dark.png#gh-dark-mode-only" alt="守护的工作方式：规则被删或被放宽，5 秒内恢复；换网络或唤醒后自动实测，有漏出就弹通知" width="100%"></p>
 <p align="center"><sub><b>守护做什么</b>：执行 <code>guard-install</code>（Windows 上是 <code>InstallGuard</code>）之后。上：恢复规则。下：自动实测和它的两种结果。</sub></p>
 
 ## 快速开始
@@ -246,7 +246,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 也可以手动指定配置文件（`--config FILE`，可重复），或用 `--nodes nodes.txt` 直接提供节点列表。链式代理会被自动识别：只放行第一跳，落地不允许直连。
 
-<p align="center"><img src="docs/images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
+<p align="center"><img src="docs/images/zh/killswitch-rules.svg#gh-light-mode-only" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"><img src="docs/images/zh/killswitch-rules-dark.svg#gh-dark-mode-only" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
 <p align="center"><sub><b>kill switch 放行与拦截。</b>每行是一类出站流量；绿色 ✓＝放行，红色 ✗＝拦截。三列分别是各系统上实现这一行的规则或集合，名称与 <code>status</code> 输出及防火墙界面里看到的一致。</sub></p>
 
 除了物理网卡出站白名单，kill switch 还会：
@@ -257,8 +257,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 手机上用浏览器打开[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)（检测页就是仓库里的单个文件 [`docs/check/index.html`](docs/check/index.html)，通过 GitHub Pages 发布，也可以下载后在本地打开）；电脑上也可以运行脚本：
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/checker-result-dark.png"><img src="docs/images/zh/checker-result.png" alt="手机上的泄漏检测页跑完一遍：密封，7 项全部通过（模拟数据）" width="100%"></picture></p>
-<p align="center"><sub><b>手机上的泄漏检测页</b>：真实页面跑完一遍的结果，网络请求用文档专用地址模拟。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
+<p align="center"><img src="docs/images/zh/checker-result.png#gh-light-mode-only" alt="两部手机上的泄漏检测页：一次密封，7 项全部通过；一次有泄漏，DNS 解析器位于用户所在的国家（模拟数据）" width="100%"><img src="docs/images/zh/checker-result-dark.png#gh-dark-mode-only" alt="两部手机上的泄漏检测页：一次密封，7 项全部通过；一次有泄漏，DNS 解析器位于用户所在的国家（模拟数据）" width="100%"></p>
+<p align="center"><sub><b>手机上的泄漏检测页</b>：真实页面跑完两遍的结果，一次密封，一次有两处泄漏，旁边各是一行查到的证据。网络请求用文档专用地址模拟。圆环与状态颜色：青色＝通过，红色＝发现泄漏，琥珀色＝无法判断（例如网络不通），灰色＝跳过。</sub></p>
 
 ```bash
 python3 check/airtight_check.py
@@ -283,7 +283,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 
 ## 如何验证
 
-<p align="center"><img src="docs/images/zh/tested.png" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"></p>
+<p align="center"><img src="docs/images/zh/tested.png#gh-light-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"><img src="docs/images/zh/tested-dark.png#gh-dark-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"></p>
 <p align="center"><sub><b>下面这些检查背后的数字。</b></sub></p>
 
 每次推送都会在 GitHub 的真实运行环境里跑这些检查（[`ci.yml`](.github/workflows/ci.yml)）：

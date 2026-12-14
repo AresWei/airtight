@@ -17,7 +17,7 @@
 
 ## 三步上手
 
-<p align="center"><img src="../images/zh/how-it-works.svg" alt="工作原理" width="100%"></p>
+<p align="center"><img src="../images/zh/how-it-works.svg#gh-light-mode-only" alt="工作原理" width="100%"><img src="../images/zh/how-it-works-dark.svg#gh-dark-mode-only" alt="工作原理" width="100%"></p>
 <p align="center"><sub><b>工作原理。</b>左：代理正常运行，应用流量经 TUN 进入内核，再从第一跳节点出去。右：内核被杀，TUN 随之消失。没有 Airtight 时，应用会回落到物理网卡、暴露真实 IP；有 Airtight 时，网卡上的防火墙不放任何流量出去。<br><b>图例：</b>绿色＝受保护的路径或被放行的流量 · 红色＝泄漏或被拦截的流量 · 灰色虚线＝已经停止的组件。</sub></p>
 
 ```bash
@@ -35,7 +35,7 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 
 规则以 pf 锚点 `com.apple/250.Airtight` 加载，**不修改 `/etc/pf.conf`**，系统升级也不会把它冲掉。
 
-<p align="center"><img src="../images/zh/killswitch-commands.svg" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
+<p align="center"><img src="../images/zh/killswitch-commands.svg#gh-light-mode-only" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"><img src="../images/zh/killswitch-commands-dark.svg#gh-dark-mode-only" alt="kill switch 命令：detect、doctor、up、install，以及 status、refresh、pause、down" width="100%"></p>
 <p align="center"><sub><b>kill switch 命令。</b>上排按从左到右的顺序执行一次；下排是日常会用到的命令。粗体为 Linux / macOS 命令，灰色为 Windows 对应写法。Windows 防火墙规则重启后自动保留，因此没有 install 这一步。</sub></p>
 
 **在自己电脑上实测。** 开启 kill switch 后运行 `sudo ./killswitch/macos/airtight.sh selftest`，它会绕开 TUN、直接从网卡往外连，数一数漏出去几次，不改任何东西。结果为 0 说明保护有效；有连出去的会逐条列出。默认试 1.1.1.1 和 1.0.0.1 的 80 端口，可用 `--to IP:端口` 指定；故意放行的地址（节点、局域网、引导 DNS）会跳过。kill switch 关着时它拒绝运行，因为连通了就会暴露真实地址。
@@ -44,7 +44,7 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 
 ## kill switch 放行什么、拦什么
 
-<p align="center"><img src="../images/zh/killswitch-rules.svg" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
+<p align="center"><img src="../images/zh/killswitch-rules.svg#gh-light-mode-only" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"><img src="../images/zh/killswitch-rules-dark.svg#gh-dark-mode-only" alt="kill switch 在 Linux、macOS、Windows 上放行与拦截的出站流量对照表" width="100%"></p>
 <p align="center"><sub><b>kill switch 放行与拦截。</b>每行是一类出站流量；绿色 ✓＝放行，红色 ✗＝拦截。三列分别是各系统上实现这一行的规则或集合，名称与 <code>status</code> 输出及防火墙界面里看到的一致。</sub></p>
 
 随时可以用 `sudo ./killswitch/macos/airtight.sh status` 查看规则，或执行 `sudo pfctl -a com.apple/250.Airtight -sr`。

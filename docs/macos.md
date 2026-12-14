@@ -18,7 +18,7 @@
 
 ## Three steps
 
-<p align="center"><img src="images/en/how-it-works.svg" alt="How the kill switch works" width="100%"></p>
+<p align="center"><img src="images/en/how-it-works.svg#gh-light-mode-only" alt="How the kill switch works" width="100%"><img src="images/en/how-it-works-dark.svg#gh-dark-mode-only" alt="How the kill switch works" width="100%"></p>
 <p align="center"><sub><b>How it works.</b> Left: the proxy is running, so apps go through the TUN to the core and out via the first-hop node. Right: the core has been killed and the TUN is gone. Without Airtight, apps fall back to the network card and your real IP; with Airtight, the firewall on the card lets nothing out.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 ```bash
@@ -36,7 +36,7 @@ python3 check/airtight_check.py --kill-cmd "sudo pkill -9 -f verge-mihomo"
 
 Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never modified**, so macOS updates won't wipe them.
 
-<p align="center"><img src="images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
+<p align="center"><img src="images/en/killswitch-commands.svg#gh-light-mode-only" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"><img src="images/en/killswitch-commands-dark.svg#gh-dark-mode-only" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
 
 **Test it on your own machine.** With the switch on, `sudo ./killswitch/macos/airtight.sh selftest` tries to open connections straight from your network card, around the TUN, and counts how many get out. It changes nothing. Zero means the switch holds; any connection that gets out is listed. It tries 1.1.1.1 and 1.0.0.1 on port 80 unless you give `--to IP:PORT`, and skips addresses the switch lets out on purpose (your nodes, LAN, bootstrap DNS). With the switch off it refuses to run, because a successful attempt would show your real address.
@@ -45,7 +45,7 @@ Rules load as the pf anchor `com.apple/250.Airtight`. **`/etc/pf.conf` is never 
 
 ## What the kill switch lets out
 
-<p align="center"><img src="images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
+<p align="center"><img src="images/en/killswitch-rules.svg#gh-light-mode-only" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"><img src="images/en/killswitch-rules-dark.svg#gh-dark-mode-only" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
 <p align="center"><sub><b>What the kill switch lets out.</b> Rows are kinds of outbound traffic; ✓ green = allowed, ✗ red = blocked. Each column shows the rule or set that does it on that OS, in the names you'll see in <code>status</code> or the firewall UI.</sub></p>
 
 Check the rules at any time with `sudo ./killswitch/macos/airtight.sh status`, or `sudo pfctl -a com.apple/250.Airtight -sr`.

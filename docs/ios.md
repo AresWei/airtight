@@ -75,8 +75,8 @@ dns = "balanced"   # local DoH: faster local sites, but the local DNS provider s
 
 With Shadowrocket on, open the [leak checker](https://areswei.github.io/airtight/check/) in Safari, enter your landing IP and run the checks.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="images/en/checker-result-dark.png"><img src="images/en/checker-result.png" alt="The leak checker on a phone after a run: Sealed, 7 of 7 passed (simulated data)" width="100%"></picture></p>
-<p align="center"><sub><b>Leak checker result</b>, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
+<p align="center"><img src="images/en/checker-result.png#gh-light-mode-only" alt="The leak checker on two phones: one run sealed, 7 of 7 passed; one leaking, with the DNS resolver in the user's own country (simulated data)" width="100%"><img src="images/en/checker-result-dark.png#gh-dark-mode-only" alt="The leak checker on two phones: one run sealed, 7 of 7 passed; one leaking, with the DNS resolver in the user's own country (simulated data)" width="100%"></p>
+<p align="center"><sub><b>Leak checker results</b>, a sealed run and a leaking one, shown with simulated data. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 - Chain configs include **exit probe** rules: the checker's requests travel through the AI service group, so you see the landing path's real exit.
 - The **UDP exit** check uses WebRTC, which directly confirms that `udp-policy-not-supported-behaviour` works.

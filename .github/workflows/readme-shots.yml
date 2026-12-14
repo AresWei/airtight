@@ -1,6 +1,6 @@
 name: readme-shots
 
-# Renders the README's pictures (docs/images/{en,zh}/app-protect*.png, checker-result*.png, guard.png, tested.png) with
+# Renders the README's pictures (docs/images/{en,zh}/app-protect*.png, checker-result*.png, guard*.png, tested*.png) with
 # tools/readme_shots.mjs and commits them to the branch that changed the script. Never runs on main.
 on:
   push:

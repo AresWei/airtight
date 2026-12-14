@@ -4,7 +4,7 @@
 
 Find your situation, then follow the guide for your device: [iPhone](ios.md) · [FlClash](flclash.md) · [Windows](windows.md) · [macOS](macos.md) · [Linux](linux.md).
 
-<p align="center"><img src="images/en/topologies.svg" alt="Five proxy topologies" width="100%"></p>
+<p align="center"><img src="images/en/topologies.svg#gh-light-mode-only" alt="Five proxy topologies" width="100%"><img src="images/en/topologies-dark.svg#gh-dark-mode-only" alt="Five proxy topologies" width="100%"></p>
 <p align="center"><sub><b>Topologies.</b> One row per preset. Dark box = your device; teal border = the hop whose IP websites see; the pill on the right is the resulting exit (teal = fixed, amber = may change); dashed arrow = traffic that stays on the provider node.</sub></p>
 
 ## At a glance
@@ -28,7 +28,7 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 
 ### Regions: outside China, or in China but not looking like it
 
-<p align="center"><img src="images/en/regions.svg" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
+<p align="center"><img src="images/en/regions.svg#gh-light-mode-only" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"><img src="images/en/regions-dark.svg#gh-dark-mode-only" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
 <p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, made by the proxy core itself, which the kill switch lets through.</sub></p>
 
 - **In the US, another region's content** (`overseas`): `home = "US"` keeps US sites direct (by `.us` `.gov` `.mil` `.edu` and US GeoIP) and resolves node domains with Cloudflare / Quad9 instead of Chinese DNS; `exit = "JP"` keeps the front group on Japanese nodes. Other sites see a Japanese IP, and because their DNS goes through the proxy, CDNs answer for Japan. The same works for `UK`, `CA`, `AU` and the other listed countries.
@@ -42,7 +42,7 @@ Find your situation, then follow the guide for your device: [iPhone](ios.md) · 
 - Use **same-region** backups for landings: `ai = ["🏠 Landing-US-1", "🏠 Landing-US-2"]`. A backup in another country triggers risk checks when it takes over.
 - Match your browser's time zone and language to the landing's region. That's consistency at the risk-scoring level, which Airtight doesn't handle.
 
-<p align="center"><img src="images/en/udp-trap.svg" alt="The UDP trap in chain proxies" width="100%"></p>
+<p align="center"><img src="images/en/udp-trap.svg#gh-light-mode-only" alt="The UDP trap in chain proxies" width="100%"><img src="images/en/udp-trap-dark.svg#gh-dark-mode-only" alt="The UDP trap in chain proxies" width="100%"></p>
 <p align="center"><sub><b>The UDP trap.</b> Left: socks5 and http landings often can't carry UDP, so QUIC, WebRTC and calls leave from the provider node and the site sees two IPs. Right: Airtight refuses that service's UDP, so the site only ever sees the landing. Green = TCP through the landing; red dashed = UDP.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 ### Developers: containers and VMs are blind spots
