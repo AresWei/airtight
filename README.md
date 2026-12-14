@@ -12,7 +12,25 @@
 
 > A leak-proof layer for Clash / mihomo and Shadowrocket setups. No DNS leaks, no exit IP drift, no silent fallback to a direct connection, and no exposure when the proxy process dies.
 
-**Check yourself in 30 seconds, nothing to install:** with your proxy on, open the [leak checker](https://areswei.github.io/airtight/check/) (works in Safari on iPhone too). If it says *leaking*, paste your config into the [config audit](https://areswei.github.io/airtight/audit/) to see which line causes it. Both run entirely in your browser.
+## Get started in three steps
+
+1. **Install the desktop app** (Windows, macOS, Linux) with one command, or download it from the [releases](https://github.com/AresWei/airtight/releases/latest). The command checks the download against the release's checksums. A browser download is not code-signed, so the system asks once ([what to click](docs/app.md)).
+
+   ```powershell
+   irm https://raw.githubusercontent.com/AresWei/airtight/main/app/install.ps1 | iex      # Windows, PowerShell
+   ```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/AresWei/airtight/main/app/install.sh | bash   # macOS, Linux
+   ```
+2. **Make your config and import it.** Answer four questions (where you are, which country sites should see, your landing if you have one, your app), then press **Import**: FlClash, Clash Verge Rev and Clash Party take it in one click, and Shadowrocket on your iPhone gets it from a QR code. Your subscription link stays on your computer.
+3. **Turn on protection.** On the **Protect** page, switch the kill switch on and run the leak test. From then on, if the proxy crashes or is closed, no app can reach the internet around it until it is back.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/app-protect-dark.png"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></picture></p>
+<p align="center"><sub><b>The Protect page</b>, switched on, right after a leak test (simulated status). Rendered by <code>tools/readme_shots.mjs</code>.</sub></p>
+
+**No install, 30 seconds:** with your proxy on, open the [leak checker](https://areswei.github.io/airtight/check/) (works in Safari on iPhone too). If it says *leaking*, paste your config into the [config audit](https://areswei.github.io/airtight/audit/) to see which line causes it. Both run entirely in your browser.
+
+## Why
 
 Proxy rule sets live inside the client process. When that process crashes or is killed, its TUN routes disappear and your system **quietly falls back to your real connection**. Airtight adds the missing safety net at the operating-system firewall, ships configurations that close the common leak paths, and turns every protection into something you can test.
 
@@ -38,10 +56,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 | 🐧 Linux desktop or server | [Linux guide](docs/linux.md) | 15 min |
 | 🧭 Not sure which setup fits | [Scenarios](docs/scenarios.md) | — |
 
-Prefer an app? The [desktop app](docs/app.md) for Windows, macOS and Linux puts the generator, the audit and the leak check in one window, works offline, and imports the config into FlClash, Clash Verge Rev or Clash Party in one click, or sends it to your iPhone with a QR code. There is no server: the proxy app gets the config from your own computer. Its Protect page turns the kill switch on and off, runs a leak test, sends a system notification if the kill switch's own check finds a way out, can start at login and stay in the tray, and updates itself from signed releases. On Windows it also lists the third-party background programs that run as SYSTEM, which can still connect directly while the proxy is down, and blocks the ones you tick. The app and the web pages turn dark when the system is set to dark, where the browser or web view reports it (on Linux, newer WebKitGTK builds with desktop portal support).
-
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/app-protect-dark.png"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></picture></p>
-<p align="center"><sub><b>The Protect page</b>, switched on, right after a leak test (simulated status). Rendered by <code>tools/readme_shots.mjs</code>.</sub></p>
+More about the app: [desktop app guide](docs/app.md). It also lists, on Windows, the third-party background programs that run as SYSTEM and can still connect directly while the proxy is down, and blocks the ones you tick.
 
 Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
 
