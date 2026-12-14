@@ -68,7 +68,7 @@ const T = {
     cHead: "Proof, not<br>a promise",
     cSub: "Open it on the device you want to test, with the proxy on. Seven checks run in your browser, and each one shows what it found.",
     cKey: ["Sealed: every check ran and passed", "Leaking: at least one way out", "Unclear: a check could not run"],
-    cFoot: "Safari on iPhone included · nothing to install<br>nothing is uploaded",
+    cFoot: "Safari on iPhone included<br>nothing to install · nothing uploaded",
   },
   zh: {
     eyebrow: "桌面应用",
@@ -347,7 +347,8 @@ async function checkerShot(browser, lang, dark, leak = false) {
   return { top: top.toString("base64"), row: row.toString("base64") };
 }
 
-// The leak checker's two answers, each on a phone with a row of its evidence: sealed in front, leaking behind
+// The leak checker's two answers, each on its own phone with a row of its evidence under the ring: the two phones
+// stand apart, and each row stays within its own phone's width, so the two results never read as one
 function checkerHero(t, lang, ok, bad, c = C) {
   const dark = c !== C;
   // a phone W wide at (x, y): the page's first screen, fading out under the ring
@@ -361,9 +362,9 @@ function checkerHero(t, lang, ok, bad, c = C) {
         <img src="data:image/png;base64,${shot.top}" style="width:${368 * k}px;margin-top:${46 * k}px">
       </div></div>`;
   };
-  const proof = (cls, x, y, shot) => `<div class="proof ${cls}" style="left:${x}px;top:${y}px"><img src="data:image/png;base64,${shot.row}"></div>`;
+  const proof = (cls, x, y, shot, w) => `<div class="proof ${cls}" style="left:${x}px;top:${y}px;width:${w}px"><img src="data:image/png;base64,${shot.row}"></div>`;
   return base(1280, 720, lang, c) + `<style>
-  .left { position: absolute; left: 76px; top: 0; bottom: 0; width: 372px; display: flex; flex-direction: column; justify-content: center; }
+  .left { position: absolute; left: 72px; top: 0; bottom: 0; width: 364px; display: flex; flex-direction: column; justify-content: center; }
   h1 { font-size: 50px; line-height: 1.08; margin: 22px 0 18px; }
   .sub { font-size: 18px; line-height: 1.55; color: ${c.muted}; }
   .key { margin-top: 30px; display: grid; gap: 11px; font-size: 15.5px; font-weight: 500; line-height: 1.35; }
@@ -385,7 +386,7 @@ function checkerHero(t, lang, ok, bad, c = C) {
   .batt { width: 25px; height: 12px; border-radius: 3.5px; border: 1.2px solid ${c.ink}; opacity: .9; padding: 1.5px; margin-left: 4px; }
   .batt b { display: block; height: 100%; width: 72%; border-radius: 1.5px; background: ${c.ink}; }
   /* a row of the page's own results, lifted out at reading size */
-  .proof { position: absolute; width: 336px; border-radius: 16px; overflow: hidden; background: ${c.plate};
+  .proof { position: absolute; border-radius: 16px; overflow: hidden; background: ${c.plate};
     box-shadow: 0 0 0 1px ${dark ? "rgba(255,255,255,.09)" : "rgba(19,40,59,.10)"}, 0 30px 60px -22px rgba(${c.inkRgb},${dark ? .75 : .4}),
       0 10px 22px -10px rgba(${c.inkRgb},${dark ? .5 : .2}); }
   .proof img { display: block; width: 100%; margin-top: -1px; }
@@ -405,12 +406,12 @@ function checkerHero(t, lang, ok, bad, c = C) {
     </div>
     <p class="foot">${t.cFoot}</p>
   </div>
-  <div class="glow" style="left:560px;top:250px;width:300px;height:300px;background:rgba(${dark ? "240,106,85" : "191,57,38"},${dark ? .13 : .09})"></div>
+  <div class="glow" style="left:490px;top:230px;width:300px;height:300px;background:rgba(${dark ? "240,106,85" : "191,57,38"},${dark ? .13 : .09})"></div>
   <div class="glow" style="left:850px;top:180px;width:360px;height:360px;background:rgba(${c.sealedRgb},${dark ? .2 : .15})"></div>
-  ${phone(548, 86, 300, bad)}
-  ${phone(824, 22, 372, ok)}
-  ${proof("bad", 492, 506, bad)}
-  ${proof("ok", 884, 528, ok)}
+  ${phone(484, 112, 324, bad)}
+  ${phone(848, 22, 372, ok)}
+  ${proof("bad", 502, 548, bad, 288)}
+  ${proof("ok", 870, 534, ok, 328)}
 </body></html>`;
 }
 
