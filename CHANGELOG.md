@@ -4,6 +4,8 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+## [2.3.0]
+
 - **sing-box output.** The generator writes a sing-box config (1.12 or later) with the same routing and leak rules as the mihomo one: fake-IP DNS through the proxy, IPv6, DoH and DNS over TLS refused, rule sets downloaded through the proxy, a strict TUN. sing-box can't take nodes from a provider's subscription by itself, so the provider's nodes come from its Clash (or sing-box) subscription and are converted (Shadowsocks, VMess, VLESS with Reality, Trojan, Hysteria 2, TUIC, AnyTLS, SOCKS, HTTP; the rest are listed and left out). On the command line: `-t sing-box --nodes-from FILE_OR_URL`, and `--linux` on Linux. The web generator reads a pasted or opened subscription; the app can also download it from the link and import the result into the sing-box app on macOS in one click. CI checks every output with `sing-box check`, on 1.12 and the latest release.
 - **The kill switch reads sing-box configs** on Linux, macOS and Windows: first hops, landings (a node whose detour is another proxy), WireGuard peers, the DNS servers that go direct, and on Linux the TUN and `route.default_mark`. `--config auto` finds a running sing-box core and its usual config folders, and `doctor` on Linux warns when direct rules have no `default_mark`.
 
