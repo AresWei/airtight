@@ -12,7 +12,23 @@
 
 > 给代理客户端加一层**系统级**防泄漏：DNS 不泄漏、出口不漂移、断连不回落、进程被杀也不裸奔。
 
-**30 秒自查，不用装任何东西：**开着代理打开[泄漏检测页](https://areswei.github.io/airtight/check/?lang=zh)（iPhone 的 Safari 也能用）。如果结果是“有泄漏”，把配置贴进[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)，它会指出是哪一行导致的。两者都只在你的浏览器里运行。
+## 三步上手
+
+1. **安装桌面应用**（Windows、macOS、Linux）。用下面一行命令安装，或者到[发布页](https://github.com/AresWei/airtight/releases/latest)下载。命令会用发布页的校验和核对下载的文件。应用没有代码签名，用浏览器下载的话，第一次打开时系统会提示一次（[怎么点](docs/zh-CN/app.md)）。
+
+   ```powershell
+   irm https://raw.githubusercontent.com/AresWei/airtight/main/app/install.ps1 | iex      # Windows，PowerShell
+   ```
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/AresWei/airtight/main/app/install.sh | bash   # macOS、Linux
+   ```
+2. **生成配置并导入**。回答四个问题（你在哪里、希望网站看到哪个国家、有没有落地、用哪个 App），点**导入**：FlClash、Clash Verge Rev、Clash Party 一键导入，iPhone 上的 Shadowrocket 扫二维码导入。订阅链接只留在你的电脑上。
+3. **打开防护**。在**保护**页打开 kill switch，再跑一次泄漏测试。之后代理就算崩溃或被关掉，在它恢复之前，任何应用都没法绕过它上网。
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/app-protect-dark.png"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></picture></p>
+<p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
+
+**不装任何东西，30 秒自查**：开着代理打开[泄漏检测页](https://areswei.github.io/airtight/check/?lang=zh)（iPhone 的 Safari 也能用）。如果结果是“有泄漏”，把配置贴进[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)，它会指出是哪一行导致的。两者都只在你的浏览器里运行。
 
 市面上的分流规则（Clash / Mihomo / Shadowrocket 配置）都只活在客户端进程里——进程崩溃或被杀，TUN 路由随之消失，系统会**静默回到直连**。Airtight 把兜底放到操作系统防火墙，并用脚本把每一项防护变成可以实测的结果。
 
@@ -170,8 +186,6 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 🐧 | [Linux](docs/zh-CN/linux.md) | 桌面客户端与裸 mihomo + systemd；Docker/虚拟机 FORWARD 链、systemd-resolved、SSH 安全 |
 | 🧭 | [场景方案](docs/zh-CN/scenarios.md) | 日常、AI/账号运营、多账号、开发者、无头服务器、公共 Wi-Fi、游戏、公司内网 |
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/zh/app-protect-dark.png"><img src="docs/images/zh/app-protect.png" alt="桌面应用的保护页：kill switch 已开启，实测 2 次全部被拦截、0 次漏出，守护在运行" width="100%"></picture></p>
-<p align="center"><sub><b>保护页</b>：已开启，刚跑完一次实测（状态为模拟数据）。由 <code>tools/readme_shots.mjs</code> 渲染。</sub></p>
 
 三端 kill switch 提供相同的子命令：
 
