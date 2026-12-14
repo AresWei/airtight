@@ -85,7 +85,7 @@ HELPER_CMDS=("up --config auto" "up --config auto --no-core-direct" "down" "paus
 
 BOOTSTRAP_V4=(223.5.5.5 223.6.6.6 1.12.12.12 120.53.53.53 119.29.29.29)
 LAN=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 224.0.0.0/4 255.255.255.255 fe80::/10 fc00::/7 ff00::/8)
-CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)$'
+CORE_RE='^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|sing-box)$'
 
 # What the rules let out on utun, one entry each: "any" (every utun), "dev NAME" (one card), "net CIDR"
 # (any utun, from that source network). macOS numbers its utun cards as they come, so the core's own TUN is
@@ -319,11 +319,85 @@ inlist {
 END { flush() }
 AWK
 
+# A sing-box config is JSON: the same facts come from a small tokenizer (no jq or python needed)
+IFS= read -r -d '' JSON_AWK <<'AWK' || true
+# sing-box config (JSON) → "first|landing|boot|mark<TAB>value" and "tun<TAB>device<TAB>v4<TAB>v6" lines. A small tokenizer, no other tools:
+# strings, numbers and literals, with the path of keys above each value. Run with LC_ALL=C.
+function jstr(   j, c, out) {
+  out = ""; j = i + 1
+  while (j <= n) {
+    c = substr(s, j, 1)
+    if (c == "\\") { out = out substr(s, j + 1, 1); j += 2; continue }
+    if (c == "\"") break
+    out = out c; j++
+  }
+  i = j + 1
+  return out
+}
+function value(v,   k) {
+  k = KEY[d]
+  if (d == 3 && K[2] == "outbounds") { if (k == "type" || k == "tag" || k == "server" || k == "detour") OB[k] = v }
+  else if (d == 3 && K[2] == "endpoints") { if (k == "type" || k == "tag" || k == "detour") OB[k] = v }
+  else if (d == 5 && K[2] == "endpoints" && K[4] == "peers") { if (k == "address") PEERS = PEERS " " v }
+  else if (d == 4 && K[2] == "dns" && K[3] == "servers") { if (k == "server" || k == "address" || k == "detour" || k == "type") DS[k] = v }
+  else if (d == 3 && K[2] == "inbounds") { if (k == "type" || k == "interface_name") IN[k] = v; else if (k ~ /^(address|inet[46]_address)$/) addr(v) }
+  else if (d == 4 && K[2] == "inbounds" && K[4] ~ /^(address|inet[46]_address)$/) addr(v)
+  else if (d == 2 && K[2] == "route" && k == "default_mark") print "mark\t" v
+}
+function addr(v) { if (v ~ /:/) { if (IN["v6"] == "") IN["v6"] = v } else if (IN["v4"] == "") IN["v4"] = v }
+function open_(c) {
+  d++; T[d] = c; KEY[d] = ""; EK[d] = (c == "{")
+  K[d] = (T[d - 1] == "{") ? KEY[d - 1] : ""
+  if (d == 3 && (K[2] == "outbounds" || K[2] == "endpoints")) { split("", OB); PEERS = "" }
+  if (d == 4 && K[2] == "dns" && K[3] == "servers") split("", DS)
+  if (d == 3 && K[2] == "inbounds") split("", IN)
+}
+function close_(   a, m, p) {
+  if (d == 3 && K[2] == "outbounds" && OB["tag"] != "") {
+    TYPE[OB["tag"]] = OB["type"]
+    if (OB["server"] != "") { NN++; NT[NN] = OB["tag"]; NS[NN] = OB["server"]; ND[NN] = OB["detour"] }
+  }
+  if (d == 3 && K[2] == "endpoints" && PEERS != "") {
+    m = split(PEERS, a, " ")
+    for (p = 1; p <= m; p++) { NN++; NT[NN] = OB["tag"]; NS[NN] = a[p]; ND[NN] = OB["detour"] }
+  }
+  if (d == 4 && K[2] == "dns" && K[3] == "servers" && DS["detour"] == "") {
+    a[1] = DS["server"] != "" ? DS["server"] : DS["address"]
+    if (match(a[1], /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) print "boot\t" substr(a[1], RSTART, RLENGTH)
+  }
+  if (d == 3 && K[2] == "inbounds" && IN["type"] == "tun") print "tun\t" IN["interface_name"] "\t" IN["v4"] "\t" IN["v6"]
+  d--
+}
+{ s = s $0 "\n" }
+END {
+  n = length(s); i = 1; d = 0
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == "{" || c == "[") { open_(c); i++; continue }
+    if (c == "}" || c == "]") { close_(); i++; continue }
+    if (c == ",") { if (T[d] == "{") EK[d] = 1; i++; continue }
+    if (c == ":") { EK[d] = 0; i++; continue }
+    if (c == "\"") { v = jstr(); if (T[d] == "{" && EK[d]) KEY[d] = v; else value(v); continue }
+    if (c ~ /[-0-9a-z]/) { j = i; while (j <= n && substr(s, j, 1) ~ /[-+.0-9a-zA-Z]/) j++; value(substr(s, i, j - i)); i = j; continue }
+    i++
+  }
+  # a node whose detour is another proxy is a landing: it is reached only through that one
+  for (k = 1; k <= NN; k++) {
+    land = (ND[k] != "" && TYPE[ND[k]] != "direct")
+    print (land ? "landing" : "first") "\t" NS[k]
+  }
+}
+AWK
+
+is_json() { [[ $(LC_ALL=C awk 'NF { print substr($1, 1, 1); exit }' "$1" 2>/dev/null) == "{" ]]; }
+json_facts() { LC_ALL=C awk "$JSON_AWK" "$1"; }   # one file → "kind<TAB>value…" lines
+
 extract_servers() {
   local mode=$1 f; shift
   for f in "$@"; do
     [[ -r $f ]] || die "$(L "Cannot read config: $f" "无法读取配置：$f")"
-    awk -v mode="$mode" "$AWK_PROG" "$f"
+    if is_json "$f"; then json_facts "$f" | awk -F '\t' -v m="$mode" '$1 == m { print $2 }'
+    else awk -v mode="$mode" "$AWK_PROG" "$f"; fi
   done
 }
 
@@ -344,14 +418,15 @@ core_processes() {  # prints "pid name"
   return 0
 }
 
-core_args() {  # pid → "dir<TAB>file" (paths may contain spaces, e.g. Application Support)
-  local args dir="" file="" re_d=' -d (.*)' re_f=' -f (.*)'
+core_args() {  # pid → "dir<TAB>file" (paths may contain spaces, e.g. Application Support; sing-box: -D DIR -c FILE -C DIR)
+  local args dir="" file="" re_d=' -[dDC] (.*)' re_f=' -[fc] (.*)'
   args=$(ps -o args= -p "$1" 2>/dev/null) || return 0
   if [[ $args =~ $re_d ]]; then dir=${BASH_REMATCH[1]}; dir=${dir%% -[a-zA-Z]*}; fi
   if [[ $args =~ $re_f ]]; then file=${BASH_REMATCH[1]}; file=${file%% -[a-zA-Z]*}; fi
   [[ -z $dir ]] && dir=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)
   [[ -n $file && $file != /* && -n $dir ]] && file="$dir/$file"
   [[ -z $file && -n $dir && -r $dir/config.yaml ]] && file="$dir/config.yaml"
+  [[ -z $file && -n $dir && -r $dir/config.json ]] && file="$dir/config.json"
   printf '%s\t%s\n' "$dir" "$file"
 }
 
@@ -366,12 +441,14 @@ known_dirs() {
     "$h/Library/Application Support/mihomo-party" \
     "$h/Library/Application Support/clash-party" \
     "$h/Library/Application Support/com.follow.clash" \
-    "$h/.config/mihomo" "$h/.config/clash"
+    "$h/.config/mihomo" "$h/.config/clash" \
+    "$h/.config/sing-box" /opt/homebrew/etc/sing-box /usr/local/etc/sing-box
 }
 
-yaml_with_proxies() {  # dir → yaml files that contain proxies (absolute dirs only, so find never reads one as an option)
+yaml_with_proxies() {  # dir → proxy configs: mihomo YAML with proxies, sing-box JSON with outbounds (absolute dirs only, so find never reads one as an option)
   [[ $1 == /* ]] || return 0
   find "$1" -maxdepth 3 -name '*.yaml' -size -20M -exec grep -l '^proxies:' {} + 2>/dev/null || true
+  find "$1" -maxdepth 3 -name '*.json' -size -20M -exec grep -l '"outbounds"' {} + 2>/dev/null || true
 }
 
 auto_configs() {
@@ -388,14 +465,18 @@ auto_configs() {
 }
 
 # Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and
-# dns.proxy-server-nameserver. These resolve node domains before the proxy is up.
+# dns.proxy-server-nameserver (sing-box: the DNS servers that go direct). These resolve node domains before the proxy is up.
 extract_boot() {
-  awk '
-    /^[^ \t#]/ { indns = ($0 ~ /^dns:[ \t]*$/); key = 0; next }
-    !indns { next }
-    /^  [A-Za-z-]+:/ { key = ($0 ~ /^  (default-nameserver|proxy-server-nameserver):/) }
-    key { s = $0; while (match(s, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }
-  ' "$@" | sort -u
+  local f
+  for f in "$@"; do
+    if is_json "$f"; then json_facts "$f" | awk -F '\t' '$1 == "boot" { print $2 }'; continue; fi
+    awk '
+      /^[^ \t#]/ { indns = ($0 ~ /^dns:[ \t]*$/); key = 0; next }
+      !indns { next }
+      /^  [A-Za-z-]+:/ { key = ($0 ~ /^  (default-nameserver|proxy-server-nameserver):/) }
+      key { s = $0; while (match(s, /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) { print substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) } }
+    ' "$f"
+  done | sort -u
 }
 
 # Config files named by --config (auto expands to the running core's configs), one per line
@@ -508,7 +589,14 @@ FNR == 1 && NR > 1 { emit() }
 /^[ \t]+inet6[-_]address:/ { key = 6; if (v6 == "") v6 = cidr($0, 6) }
 END { emit() }
 AWK
-extract_tun() { awk "$TUN_AWK" "$@"; }
+extract_tun() {  # "enable<TAB>device<TAB>v4<TAB>v6<TAB>ipv6" per config ("-" when not set; sing-box: its tun inbounds)
+  local f
+  for f in "$@"; do
+    if is_json "$f"; then
+      json_facts "$f" | awk -F '\t' '$1 == "tun" { print 1 "\t" ($2 == "" ? "-" : $2) "\t" ($3 == "" ? "-" : $3) "\t" ($4 == "" ? "-" : $4) "\t" ($4 == "" ? 0 : 1) }'
+    else awk "$TUN_AWK" "$f"; fi
+  done
+}
 
 # The core's own TUN, from the configs, as entries for TUN_ALLOW: its source network on utun (the config's
 # inet4-address, else mihomo's 198.18.0.1/30; the inet6-address too when the config turns ipv6 on), and its
@@ -984,7 +1072,7 @@ cmd_detect() {
     IFS=$'\t' read -r dir file < <(core_args "$pid")
     echo "  $name (pid $pid)"; echo "    $(L "Working dir: " "工作目录：")${dir:-?}"; echo "    $(L "Config file: " "配置文件：")${file:-?}"
   done < <(core_processes)
-  [[ $found == 1 ]] || echo "  $(L "None found (supported: Clash Verge Rev / Clash Party / FlClash / plain mihomo)" "未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo）")"
+  [[ $found == 1 ]] || echo "  $(L "None found (supported: Clash Verge Rev / Clash Party / FlClash / plain mihomo / sing-box)" "未发现（支持：Clash Verge Rev / Clash Party / FlClash / 裸 mihomo / sing-box）")"
   echo "== $(L "utun adapters (including the system's own; there may be several)" "utun 网卡（含系统自带的 utun，可能有多个）")"
   ifconfig -l 2>/dev/null | tr ' ' '\n' | grep '^utun' | sed 's/^/  /' || echo "  $(L "None found" "未发现")"
   echo "== $(L "Configs that --config auto will use" "可用于 --config auto 的配置")"

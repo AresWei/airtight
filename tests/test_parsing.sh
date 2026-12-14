@@ -42,6 +42,27 @@ for os in ${TEST_OS:-linux macos}; do
   echo "PASS [$os] landings"
 done
 
+# sing-box configs (JSON): first hops, landings (a detour through another proxy) and bootstrap DNS, read
+# without jq or python. The edge config hides a "server" in a password, detours one node through a direct
+# outbound (still a first hop), and has a WireGuard endpoint and a legacy DNS server.
+for os in ${TEST_OS:-linux macos}; do
+  K="killswitch/$os/airtight.sh"
+  f=$("${BASH_BIN:-bash}" "$K" nodes --config tests/fixtures/sing-box-double-chain.json 2>/dev/null | tr '\n' ' ')
+  l=$("${BASH_BIN:-bash}" "$K" landings --config tests/fixtures/sing-box-double-chain.json 2>/dev/null | tr '\n' ' ')
+  b=$("${BASH_BIN:-bash}" "$K" boot-dns --config tests/fixtures/sing-box-double-chain.json 2>/dev/null | tr '\n' ' ')
+  want_f="192.0.2.11 192.0.2.21 198.51.100.31 198.51.100.32 198.51.100.41 198.51.100.42 203.0.113.51 203.0.113.61 203.0.113.71 203.0.113.81 203.0.113.91 "
+  if [[ $f != *"$want_f"* || $f == *203.0.113.50* || $f == *203.0.113.90* || $l != "203.0.113.50 203.0.113.90 " || $b != "223.5.5.5 " ]]; then
+    echo "FAIL [$os]: sing-box nodes <$f> landings <$l> boot <$b>"; exit 1
+  fi
+  e=$(LC_ALL=C "${BASH_BIN:-bash}" "$K" nodes --config tests/fixtures/sing-box-edge.json 2>/dev/null | tr '\n' ' ')
+  el=$("${BASH_BIN:-bash}" "$K" landings --config tests/fixtures/sing-box-edge.json 2>/dev/null | tr '\n' ' ')
+  eb=$("${BASH_BIN:-bash}" "$K" boot-dns --config tests/fixtures/sing-box-edge.json 2>/dev/null | tr '\n' ' ')
+  if [[ $e == *6.6.6.6* || $e != *198.51.100.1\ * || $e != *198.51.100.77* || $e == *203.0.113.9* || $el != "203.0.113.9 " || $eb != "192.0.2.53 9.9.9.9 " ]]; then
+    echo "FAIL [$os]: sing-box edge nodes <$e> landings <$el> boot <$eb>"; exit 1
+  fi
+  echo "PASS [$os] sing-box"
+done
+
 # bash 3.2 (macOS) reads a byte of 。or：right after $NAME as part of the name, so "$X：" is an
 # unbound variable under set -u. Every variable directly before a non-ASCII character needs braces.
 for os in linux macos; do

@@ -24,6 +24,21 @@ Assert-Eq 'cmdline-dir'  @($a.Dir)  @('C:\Users\a b\AppData\Roaming\io.github.cl
 Assert-Eq 'cmdline-file' @($a.File) @('C:\Users\a b\AppData\Roaming\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml')
 $b = Split-CoreCommandLine 'mihomo.exe -d C:\mihomo -f config.yaml'
 Assert-Eq 'cmdline-rel'  @($b.File) @('C:\mihomo\config.yaml')
+# sing-box (JSON): first hops, landings (detour through another proxy, not a direct outbound), WireGuard peers, and
+# the DNS servers that go direct; a "server" inside a password string is not a node
+$sbc = Join-Path $root 'tests\fixtures\sing-box-double-chain.json'
+$sbe = Join-Path $root 'tests\fixtures\sing-box-edge.json'
+Assert-Eq 'sb-first'    @(Get-Servers @($sbc) 'First' | Sort-Object)   @('192.0.2.11', '192.0.2.21', '198.51.100.31', '198.51.100.32', '198.51.100.41', '198.51.100.42', '203.0.113.51', '203.0.113.61', '203.0.113.71', '203.0.113.81', '203.0.113.91', 'hk2.example.com', 'jp2.example.com')
+Assert-Eq 'sb-landing'  @(Get-Servers @($sbc) 'Landing' | Sort-Object) @('203.0.113.50', '203.0.113.90')
+Assert-Eq 'sb-edge'     @(Get-Servers @($sbe) 'First' | Sort-Object)   @('198.51.100.1', '198.51.100.77', 'node.example.com')
+Assert-Eq 'sb-edge-land' @(Get-Servers @($sbe) 'Landing')              @('203.0.113.9')
+Assert-Eq 'sb-boot'     @(Get-BootstrapServers @($sbc))                 @('223.5.5.5')
+Assert-Eq 'sb-boot-edge' @(Get-BootstrapServers @($sbe))                @('192.0.2.53', '9.9.9.9')
+Assert-Eq 'sb-mixed'    @(Get-Servers @($sub, $sbe) 'Landing')          @('203.0.113.9')
+$c = Split-CoreCommandLine 'C:\sing-box\sing-box.exe run -D "C:\Users\a b\sing-box" -c config.json'
+Assert-Eq 'sb-cmdline'  @($c.Dir, $c.File) @('C:\Users\a b\sing-box', 'C:\Users\a b\sing-box\config.json')
+$c = Split-CoreCommandLine 'sing-box.exe run -C C:\sb\conf.d'
+Assert-Eq 'sb-cmdline-confdir' @($c.Dir) @('C:\sb\conf.d')
 $script:Zh = $false; Assert-Eq 'lang-en' @(L 'Status: on' '状态：已启用') @('Status: on')
 $script:Zh = $true;  Assert-Eq 'lang-zh' @(L 'Status: on' '状态：已启用') @('状态：已启用')
 $script:Zh = $false

@@ -1,0 +1,547 @@
+{
+  "log": {
+    "level": "warn"
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "remote",
+        "server": "1.1.1.1",
+        "detour": "🌐 Default"
+      },
+      {
+        "type": "https",
+        "tag": "local",
+        "server": "223.5.5.5"
+      },
+      {
+        "type": "https",
+        "tag": "boot",
+        "server": "223.5.5.5"
+      },
+      {
+        "type": "fakeip",
+        "tag": "fakeip",
+        "inet4_range": "198.18.0.0/15"
+      }
+    ],
+    "rules": [
+      {
+        "domain_suffix": [
+          "lan",
+          "local",
+          "localhost",
+          "home.arpa"
+        ],
+        "server": "local"
+      },
+      {
+        "rule_set": [
+          "geosite-private"
+        ],
+        "server": "local"
+      },
+      {
+        "domain_suffix": [
+          "msftconnecttest.com",
+          "msftncsi.com",
+          "pool.ntp.org"
+        ],
+        "server": "remote"
+      },
+      {
+        "domain_regex": [
+          "^time\\.[^.]+\\.(com|gov)$"
+        ],
+        "server": "remote"
+      },
+      {
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "server": "local"
+      },
+      {
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "fakeip"
+      }
+    ],
+    "final": "remote",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "stack": "mixed"
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "urltest",
+      "tag": "🛫 Front",
+      "outbounds": [
+        "🇭🇰 香港 01",
+        "🇭🇰 HK 02 obfs",
+        "🇯🇵 日本 01 v2ray-plugin",
+        "🇯🇵 Tokyo vmess ws",
+        "🇺🇸 美国 vless reality",
+        "🇺🇸 US vless grpc",
+        "🇸🇬 新加坡 trojan",
+        "🇸🇬 SG trojan ws",
+        "🇹🇼 台湾 hy2",
+        "🇰🇷 韩国 tuic",
+        "🇬🇧 UK anytls",
+        "🇩🇪 DE socks",
+        "🇫🇷 FR http"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "300s",
+      "interrupt_exist_connections": true,
+      "tolerance": 150
+    },
+    {
+      "type": "selector",
+      "tag": "🔒 Fixed exit",
+      "outbounds": [
+        "🇭🇰 香港 01",
+        "🇭🇰 HK 02 obfs",
+        "🇯🇵 日本 01 v2ray-plugin",
+        "🇯🇵 Tokyo vmess ws",
+        "🇺🇸 美国 vless reality",
+        "🇺🇸 US vless grpc",
+        "🇸🇬 新加坡 trojan",
+        "🇸🇬 SG trojan ws",
+        "🇹🇼 台湾 hy2",
+        "🇰🇷 韩国 tuic",
+        "🇬🇧 UK anytls",
+        "🇩🇪 DE socks",
+        "🇫🇷 FR http"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "💳 Payments",
+      "outbounds": [
+        "🏠 Residential-US"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🤖 AI",
+      "outbounds": [
+        "🏠 Residential-US"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "selector",
+      "tag": "🌐 Default",
+      "outbounds": [
+        "🛫 Front",
+        "🔒 Fixed exit"
+      ],
+      "interrupt_exist_connections": true
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "🪜 Hop-JP",
+      "server": "203.0.113.90",
+      "server_port": 8388,
+      "method": "aes-256-gcm",
+      "password": "CHANGE_ME",
+      "detour": "🛫 Front"
+    },
+    {
+      "type": "socks",
+      "tag": "🏠 Residential-US",
+      "server": "203.0.113.50",
+      "server_port": 1080,
+      "version": "5",
+      "username": "CHANGE_ME",
+      "password": "CHANGE_ME",
+      "network": "tcp",
+      "detour": "🪜 Hop-JP"
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "🇭🇰 香港 01",
+      "server": "192.0.2.11",
+      "server_port": 8388,
+      "method": "aes-128-gcm",
+      "password": "pw1"
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "🇭🇰 HK 02 obfs",
+      "server": "hk2.example.com",
+      "server_port": 8389,
+      "method": "chacha20-ietf-poly1305",
+      "password": "pw2",
+      "plugin": "obfs-local",
+      "plugin_opts": "obfs=tls;obfs-host=bing.com"
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "🇯🇵 日本 01 v2ray-plugin",
+      "server": "192.0.2.21",
+      "server_port": 443,
+      "method": "2022-blake3-aes-128-gcm",
+      "password": "AAAAAAAAAAAAAAAAAAAAAA==",
+      "plugin": "v2ray-plugin",
+      "plugin_opts": "mode=websocket;host=jp.example.com;path=/ws;tls"
+    },
+    {
+      "type": "vmess",
+      "tag": "🇯🇵 Tokyo vmess ws",
+      "server": "jp2.example.com",
+      "server_port": 443,
+      "uuid": "1b2a3c4d-0000-4000-8000-000000000001",
+      "security": "auto",
+      "alter_id": 0,
+      "tls": {
+        "enabled": true,
+        "server_name": "jp2.example.com"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/v",
+        "headers": {
+          "Host": "jp2.example.com"
+        }
+      }
+    },
+    {
+      "type": "vless",
+      "tag": "🇺🇸 美国 vless reality",
+      "server": "198.51.100.31",
+      "server_port": 443,
+      "uuid": "1b2a3c4d-0000-4000-8000-000000000002",
+      "flow": "xtls-rprx-vision",
+      "tls": {
+        "enabled": true,
+        "server_name": "www.example.com",
+        "reality": {
+          "enabled": true,
+          "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
+          "short_id": "0123abcd"
+        },
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      },
+      "packet_encoding": "xudp"
+    },
+    {
+      "type": "vless",
+      "tag": "🇺🇸 US vless grpc",
+      "server": "198.51.100.32",
+      "server_port": 443,
+      "uuid": "1b2a3c4d-0000-4000-8000-000000000003",
+      "tls": {
+        "enabled": true,
+        "server_name": "us.example.com"
+      },
+      "transport": {
+        "type": "grpc",
+        "service_name": "g"
+      },
+      "packet_encoding": "xudp"
+    },
+    {
+      "type": "trojan",
+      "tag": "🇸🇬 新加坡 trojan",
+      "server": "198.51.100.41",
+      "server_port": 443,
+      "password": "pw3",
+      "tls": {
+        "enabled": true,
+        "server_name": "sg.example.com"
+      }
+    },
+    {
+      "type": "trojan",
+      "tag": "🇸🇬 SG trojan ws",
+      "server": "198.51.100.42",
+      "server_port": 443,
+      "password": "pw4",
+      "tls": {
+        "enabled": true,
+        "server_name": "sg.example.com"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/t"
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "🇹🇼 台湾 hy2",
+      "server": "203.0.113.51",
+      "server_port": 443,
+      "password": "pw5",
+      "server_ports": [
+        "20000:30000"
+      ],
+      "obfs": {
+        "type": "salamander",
+        "password": "ob"
+      },
+      "up_mbps": 50,
+      "down_mbps": 200,
+      "tls": {
+        "enabled": true,
+        "server_name": "tw.example.com"
+      }
+    },
+    {
+      "type": "tuic",
+      "tag": "🇰🇷 韩国 tuic",
+      "server": "203.0.113.61",
+      "server_port": 443,
+      "uuid": "1b2a3c4d-0000-4000-8000-000000000004",
+      "password": "pw6",
+      "congestion_control": "bbr",
+      "udp_relay_mode": "native",
+      "tls": {
+        "enabled": true,
+        "server_name": "kr.example.com",
+        "alpn": [
+          "h3"
+        ]
+      }
+    },
+    {
+      "type": "anytls",
+      "tag": "🇬🇧 UK anytls",
+      "server": "203.0.113.71",
+      "server_port": 443,
+      "password": "pw7",
+      "tls": {
+        "enabled": true,
+        "server_name": "uk.example.com",
+        "utls": {
+          "enabled": true,
+          "fingerprint": "chrome"
+        }
+      }
+    },
+    {
+      "type": "socks",
+      "tag": "🇩🇪 DE socks",
+      "server": "203.0.113.81",
+      "server_port": 1080,
+      "version": "5",
+      "username": "u",
+      "password": "p"
+    },
+    {
+      "type": "http",
+      "tag": "🇫🇷 FR http",
+      "server": "203.0.113.91",
+      "server_port": 8080,
+      "username": "u",
+      "password": "p",
+      "tls": {
+        "enabled": true,
+        "server_name": "fr.example.com"
+      }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [
+          {
+            "protocol": "dns"
+          },
+          {
+            "port": 53
+          }
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_version": 6,
+        "action": "reject"
+      },
+      {
+        "port": 853,
+        "action": "reject"
+      },
+      {
+        "domain_suffix": [
+          "dns.google",
+          "cloudflare-dns.com",
+          "doh.opendns.com",
+          "dns.quad9.net",
+          "dns.nextdns.io",
+          "dns.adguard-dns.com",
+          "doh.dns.sb",
+          "dns.alidns.com",
+          "doh.pub",
+          "doh.360.cn"
+        ],
+        "action": "reject"
+      },
+      {
+        "rule_set": [
+          "geosite-private"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      },
+      {
+        "domain": [
+          "api.ipify.org",
+          "api6.ipify.org",
+          "api64.ipify.org",
+          "ipv4.icanhazip.com",
+          "ipv6.icanhazip.com",
+          "ifconfig.me",
+          "checkip.amazonaws.com",
+          "ipinfo.io",
+          "stun.cloudflare.com",
+          "stun.l.google.com"
+        ],
+        "outbound": "🤖 AI"
+      },
+      {
+        "network": [
+          "udp"
+        ],
+        "rule_set": [
+          "geosite-paypal"
+        ],
+        "action": "reject"
+      },
+      {
+        "network": [
+          "udp"
+        ],
+        "rule_set": [
+          "geosite-stripe"
+        ],
+        "action": "reject"
+      },
+      {
+        "network": [
+          "udp"
+        ],
+        "rule_set": [
+          "geosite-category-ai-!cn"
+        ],
+        "action": "reject"
+      },
+      {
+        "rule_set": [
+          "geosite-paypal"
+        ],
+        "outbound": "💳 Payments"
+      },
+      {
+        "rule_set": [
+          "geosite-stripe"
+        ],
+        "outbound": "💳 Payments"
+      },
+      {
+        "rule_set": [
+          "geosite-category-ai-!cn"
+        ],
+        "outbound": "🤖 AI"
+      },
+      {
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "rule_set": [
+          "geoip-cn"
+        ],
+        "outbound": "direct"
+      }
+    ],
+    "final": "🌐 Default",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "boot",
+    "rule_set": [
+      {
+        "type": "remote",
+        "tag": "geosite-private",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-private.srs",
+        "download_detour": "🌐 Default"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-paypal",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-paypal.srs",
+        "download_detour": "🌐 Default"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-stripe",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-stripe.srs",
+        "download_detour": "🌐 Default"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-category-ai-!cn",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ai-!cn.srs",
+        "download_detour": "🌐 Default"
+      },
+      {
+        "type": "remote",
+        "tag": "geosite-cn",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+        "download_detour": "🌐 Default"
+      },
+      {
+        "type": "remote",
+        "tag": "geoip-cn",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+        "download_detour": "🌐 Default"
+      }
+    ],
+    "default_mark": 6666
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "store_fakeip": true
+    }
+  }
+}
