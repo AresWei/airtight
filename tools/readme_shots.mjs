@@ -376,7 +376,7 @@ function checkerHero(t, lang, ok, bad, c = C) {
   .screen { position: relative; width: 100%; height: 100%; overflow: hidden; background: ${c.chamber}; }
   .screen img { display: block; }
   .screen::after { content: ""; position: absolute; left: 0; right: 0; top: 69%; bottom: 0;
-    background: linear-gradient(${c.chamber}00, ${c.chamber} 20%); }
+    background: linear-gradient(${c.chamber}00, ${c.chamber} 11%); }
   .status { position: absolute; left: 0; right: 0; top: 0; display: flex; align-items: center; justify-content: space-between;
     font-weight: 600; line-height: 1; color: ${c.ink}; background: ${c.chamber}; z-index: 1; }
   .island { position: absolute; left: 50%; border-radius: 20px; background: #05090D; z-index: 2; }
