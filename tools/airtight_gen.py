@@ -22,6 +22,8 @@ Needs Python 3.11+ (standard library tomllib); no third-party packages.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import ipaddress
 import json
 import os
@@ -805,11 +807,20 @@ SB_FAKEIP_REAL = ["msftconnecttest.com", "msftncsi.com", "pool.ntp.org"]  # real
 SB_FAKEIP_REGEX = [r"^time\.[^.]+\.(com|gov)$"]
 
 
+def _opts(p: dict, key: str) -> dict:
+    """A node's *-opts mapping; anything else (a typo, a string) counts as none."""
+    o = p.get(key)
+    return o if isinstance(o, dict) else {}
+
+
 def _sb_tls(p: dict, default_on: bool = False, sni_key: str = "servername") -> dict | None:
     on = bool(p.get("tls", default_on))
-    reality = p.get("reality-opts")
+    reality = _opts(p, "reality-opts")
     if not on and not reality:
         return None
+    if p.get("fingerprint"):   # a certificate pin: dropping it would leave insecure TLS open to interception
+        raise ValueError(T("its certificate pin (fingerprint) has no sing-box equivalent",
+                           "它的证书固定（fingerprint）在 sing-box 中没有对应"))
     t: dict = {"enabled": True}
     sni = p.get(sni_key) or p.get("sni") or p.get("servername")
     if sni:
@@ -832,43 +843,70 @@ def _sb_tls(p: dict, default_on: bool = False, sni_key: str = "servername") -> d
 def _sb_transport(p: dict) -> dict | None:
     net = p.get("network", "tcp")
     if net == "ws":
-        o = p.get("ws-opts", {}) or {}
+        o = _opts(p, "ws-opts")
         t: dict = {"type": "ws", "path": str(o.get("path", "/"))}
-        if o.get("headers"):
+        if isinstance(o.get("headers"), dict):
             t["headers"] = {str(k): str(v) for k, v in o["headers"].items()}
         if o.get("max-early-data"):
             t["max_early_data"] = int(o["max-early-data"])
             t["early_data_header_name"] = str(o.get("early-data-header-name", "Sec-WebSocket-Protocol"))
         return t
     if net == "grpc":
-        o = p.get("grpc-opts", {}) or {}
+        o = _opts(p, "grpc-opts")
         return {"type": "grpc", "service_name": str(o.get("grpc-service-name", ""))}
     if net == "h2":
-        o = p.get("h2-opts", {}) or {}
+        o = _opts(p, "h2-opts")
         t = {"type": "http", "path": str(o.get("path", "/"))}
         if o.get("host"):
             t["host"] = [str(h) for h in o["host"]]
         return t
     if net == "http":
-        o = p.get("http-opts", {}) or {}
+        o = _opts(p, "http-opts")
         t = {"type": "http", "method": str(o.get("method", "GET"))}
         path = o.get("path")
         if path:
             t["path"] = str(path[0] if isinstance(path, list) else path)
-        hosts = (o.get("headers", {}) or {}).get("Host")
+        hosts = _opts(o, "headers").get("Host")
         if hosts:
             t["host"] = [str(h) for h in (hosts if isinstance(hosts, list) else [hosts])]
         return t
     if net == "httpupgrade":
-        o = p.get("http-upgrade-opts", p.get("ws-opts", {})) or {}
+        o = _opts(p, "http-upgrade-opts") or _opts(p, "ws-opts")
         t = {"type": "httpupgrade", "path": str(o.get("path", "/"))}
-        host = (o.get("headers", {}) or {}).get("Host") or o.get("host")
+        host = _opts(o, "headers").get("Host") or o.get("host")
         if host:
             t["host"] = str(host)
         return t
     if net in ("tcp", None, ""):
         return None
     raise ValueError(T(f"transport {net!r} has no sing-box equivalent", f"传输方式 {net!r} 在 sing-box 中没有对应"))
+
+
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+SB_SS_METHODS = {"none", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+                 "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305",
+                 "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb",
+                 "rc4-md5", "chacha20-ietf", "xchacha20"}
+
+
+def _ss2022_key_ok(method: str, password: str) -> bool:
+    """Shadowsocks 2022 keys (a server key, then any user keys, joined by ":") are base64 of 16 or 32 bytes."""
+    want = 16 if "aes-128" in method else 32
+    try:
+        return all(len(base64.b64decode(k, validate=True)) == want for k in password.split(":"))
+    except (ValueError, binascii.Error):
+        return False
+
+
+def _mbps(v) -> int | None:
+    """mihomo's bandwidth ("100", "30 Mbps", "1 Gbps", "500 Kbps", "10 MBps") → whole Mbps, or None."""
+    m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(?:([KMGT])?(bps|Bps|b|B)?)?\s*$", str(v or ""), re.I)
+    if not m:
+        return None
+    n = float(m.group(1)) * {"K": 0.001, "M": 1, "G": 1000, "T": 1000000}[(m.group(2) or "M").upper()]
+    if m.group(3) in ("Bps", "B"):
+        n *= 8
+    return int(n) or None
 
 
 def _sb_ports(v) -> list[str]:
@@ -890,12 +928,20 @@ def clash_to_singbox(p: dict) -> dict:
     base: dict = {"tag": name, "server": str(p.get("server", "")), "server_port": int(p.get("port", 0) or 0)}
     if not base["server"] or not base["server_port"] and kind not in ("hysteria2", "hy2"):   # Hysteria 2 may give ports
         raise ValueError(T(f"{name}: no server or port", f"{name}：缺少 server 或 port"))
+    if not 0 <= base["server_port"] <= 65535:
+        raise ValueError(T(f"{name}: port {base['server_port']} is out of range", f"{name}：端口 {base['server_port']} 超出范围"))
+    if kind in ("vmess", "vless", "tuic") and not UUID_RE.match(str(p.get("uuid", ""))):
+        raise ValueError(T(f"{name}: no valid uuid", f"{name}：缺少有效的 uuid"))
     tcp_only = p.get("udp") is False
     if kind == "ss":
         o = {"type": "shadowsocks", **base, "method": str(p.get("cipher", "")), "password": str(p.get("password", ""))}
+        if o["method"] not in SB_SS_METHODS:
+            raise ValueError(T(f"{name}: sing-box has no cipher {o['method'] or '?'}", f"{name}：sing-box 没有加密方式 {o['method'] or '?'}"))
+        if o["method"].startswith("2022-") and not _ss2022_key_ok(o["method"], o["password"]):
+            raise ValueError(T(f"{name}: the 2022 key is not base64 of the right length", f"{name}：2022 密钥不是正确长度的 base64"))
         plugin = p.get("plugin")
         if plugin:
-            po = p.get("plugin-opts", {}) or {}
+            po = _opts(p, "plugin-opts")
             if plugin == "obfs":
                 o["plugin"] = "obfs-local"
                 opts = [f"obfs={po.get('mode', 'http')}"] + ([f"obfs-host={po['host']}"] if po.get("host") else [])
@@ -946,10 +992,9 @@ def clash_to_singbox(p: dict) -> dict:
         if p.get("obfs"):
             o["obfs"] = {"type": str(p["obfs"]), "password": str(p.get("obfs-password", ""))}
         for k, sk in (("up", "up_mbps"), ("down", "down_mbps")):
-            if p.get(k):
-                m = re.match(r"\s*(\d+)", str(p[k]))
-                if m:
-                    o[sk] = int(m.group(1))
+            mbps = _mbps(p.get(k))
+            if mbps:
+                o[sk] = mbps
         o["tls"] = _sb_tls(p, default_on=True, sni_key="sni")
     elif kind == "tuic":
         o = {"type": "tuic", **base, "uuid": str(p.get("uuid", "")), "password": str(p.get("password", ""))}
@@ -994,8 +1039,13 @@ def singbox_nodes(nodes: list) -> tuple[list[dict], list[str]]:
         if "tag" in n and str(n.get("type", "")) not in SB_NODE_TYPES:
             continue   # a sing-box subscription's own groups, direct and dns outbounds: not nodes
         try:
-            o = dict(n) if "tag" in n else clash_to_singbox(n)
-        except (ValueError, TypeError) as e:
+            if "tag" in n:   # already a sing-box outbound: keep it, without links to outbounds or resolvers it brought along
+                if not isinstance(n["tag"], str) or not n["tag"]:
+                    raise ValueError(T("a node without a name", "一个没有名字的节点"))
+                o = {k: v for k, v in n.items() if k not in ("detour", "domain_resolver")}
+            else:
+                o = clash_to_singbox(n)
+        except (ValueError, TypeError, AttributeError, KeyError) as e:
             name, msg = str(n.get("name", "")), str(e)
             skipped.append(msg if not name or msg.startswith(name) else f"{name}: {msg}")
             continue
@@ -1092,9 +1142,19 @@ def render_singbox(model: dict, nodes: list | None, linux: bool = False) -> tupl
     if "include-all" in pool:
         sub, w = singbox_nodes(nodes or [])
         warnings += w
-        excl = re.compile(pool["exclude-filter"])
-        keep = re.compile(pool["filter"]) if pool.get("filter") else None
-        picked = [o for o in sub if o["tag"] not in by_name and not excl.search(o["tag"])
+        try:
+            excl = re.compile(pool["exclude-filter"])
+            keep = re.compile(pool["filter"]) if pool.get("filter") else None
+        except re.error as e:
+            raise ProfileError(T(f"front.filter can't be used for sing-box ({e}): write it without inline flags such as (?i)",
+                                 f"front.filter 无法用于 sing-box（{e}）：请去掉 (?i) 这类内联标记")) from e
+        # a provider node may not take the name of a group or of an outbound Airtight adds
+        taken = set(by_name) | {g["name"] for g in model["body"]["proxy-groups"]} | {"direct"}
+        clash = [o["tag"] for o in sub if o["tag"] in taken and o["tag"] not in by_name]
+        if clash:
+            warnings.append(T(f"{len(clash)} provider node(s) left out, their names are taken by groups: " + "; ".join(clash[:5]),
+                              f"有 {len(clash)} 个机场节点与分组重名，已略去：" + "；".join(clash[:5])))
+        picked = [o for o in sub if o["tag"] not in taken and not excl.search(o["tag"])
                   and (keep is None or keep.search(o["tag"]))]
         if not nodes:
             raise ProfileError(T("sing-box can't take nodes from a provider's subscription by itself: give the provider's nodes (--nodes-from, "

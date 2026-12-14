@@ -573,12 +573,16 @@
     if (!web) return;
     const t = target();
     let r;
-    if (t === "sing-box") {
-      const s = subNodes();
-      $("#sb-count").textContent = s.nodes ? L.sbCount(s.nodes.length) : "";
-      r = s.nodes ? JSON.parse(web.run(JSON.stringify(p), t, lang, JSON.stringify(s.nodes), $("#sb-linux").checked))
-                  : { ok: false, error: s.error, soft: !$("#sb-sub").value.trim() };
-    } else r = JSON.parse(web.run(JSON.stringify(p), t, lang));
+    try {
+      if (t === "sing-box") {
+        const s = subNodes();
+        $("#sb-count").textContent = s.nodes ? L.sbCount(s.nodes.length) : "";
+        r = s.nodes ? JSON.parse(web.run(JSON.stringify(p), t, lang, JSON.stringify(s.nodes), $("#sb-linux").checked))
+                    : { ok: false, error: s.error, soft: !$("#sb-sub").value.trim() };
+      } else r = JSON.parse(web.run(JSON.stringify(p), t, lang));
+    } catch (e) {   // a bug in the generator: say so rather than keep showing the previous file
+      console.error(e); r = { ok: false, error: String(e.message || e).trim().split("\n").pop() };
+    }
     $("#error").hidden = r.ok; $("#result").hidden = !r.ok;
     $("#error").classList.toggle("soft", !!r.soft);
     if (!r.ok) { $("#error").textContent = r.error; current = null; document.dispatchEvent(new CustomEvent("airtight:generated", { detail: null })); return; }

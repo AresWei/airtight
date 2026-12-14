@@ -197,12 +197,16 @@ $TunRe   = 'Wintun|Meta|Mihomo|Clash|sing-box|FlClash'
 # ------------------------------------------------------------------ node parsing
 # A sing-box config is JSON: the servers are in its outbounds (and WireGuard endpoints), the bootstrap DNS in dns.servers
 function Test-JsonConfig([string]$Path) {
-  foreach ($line in [System.IO.File]::ReadLines($Path)) { $t = $line.Trim(); if ($t) { return $t.StartsWith('{') } }
+  foreach ($line in Get-Content -LiteralPath $Path -TotalCount 100 -Encoding UTF8) {
+    $t = $line.Trim(); if ($t) { return ($t.StartsWith('{') -or $t.StartsWith('//') -or $t.StartsWith('/*')) }   # sing-box allows comments
+  }
   $false
 }
 
 function Read-SingBoxConfig([string]$Path) {
-  try { Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+  # sing-box takes // and /* */ comments, Windows PowerShell's ConvertFrom-Json does not: drop them, but not inside strings
+  $text = [regex]::Replace((Get-Content -LiteralPath $Path -Raw -Encoding UTF8), '("(?:\\.|[^"\\])*")|//[^\n]*|/\*[\s\S]*?\*/', { param($m) $m.Groups[1].Value })
+  try { $text | ConvertFrom-Json }
   catch { throw (L "Cannot read sing-box config ${Path}: $($_.Exception.Message)" "无法解析 sing-box 配置 ${Path}：$($_.Exception.Message)") }
 }
 

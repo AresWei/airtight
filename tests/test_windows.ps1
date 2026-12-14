@@ -35,6 +35,9 @@ Assert-Eq 'sb-edge-land' @(Get-Servers @($sbe) 'Landing')              @('203.0.
 Assert-Eq 'sb-boot'     @(Get-BootstrapServers @($sbc))                 @('223.5.5.5')
 Assert-Eq 'sb-boot-edge' @(Get-BootstrapServers @($sbe))                @('192.0.2.53', '9.9.9.9')
 Assert-Eq 'sb-mixed'    @(Get-Servers @($sub, $sbe) 'Landing')          @('203.0.113.9')
+$sbt = Join-Path $root 'tests\fixtures\sing-box-tricky.json'   # comments, a key in another case or \u-escaped, null
+Assert-Eq 'sb-tricky'      @(Get-Servers @($sbt) 'First' | Sort-Object)   @('198.51.100.1', '198.51.100.2')
+Assert-Eq 'sb-tricky-land' @(Get-Servers @($sbt) 'Landing' | Sort-Object) @('203.0.113.10', '203.0.113.11', '203.0.113.9')
 $c = Split-CoreCommandLine 'C:\sing-box\sing-box.exe run -D "C:\Users\a b\sing-box" -c config.json'
 Assert-Eq 'sb-cmdline'  @($c.Dir, $c.File) @('C:\Users\a b\sing-box', 'C:\Users\a b\sing-box\config.json')
 $c = Split-CoreCommandLine 'sing-box.exe run -C C:\sb\conf.d'

@@ -214,75 +214,105 @@ AWK
 
 # A sing-box config is JSON: the same facts come from a small tokenizer (no jq or python needed)
 IFS= read -r -d '' JSON_AWK <<'AWK' || true
-# sing-box config (JSON) → "first|landing|boot|mark<TAB>value" and "tun<TAB>device<TAB>v4<TAB>v6" lines. A small tokenizer, no other tools:
-# strings, numbers and literals, with the path of keys above each value. Run with LC_ALL=C.
-function jstr(   j, c, out) {
-  out = ""; j = i + 1
-  while (j <= n) {
-    c = substr(s, j, 1)
-    if (c == "\\") { out = out substr(s, j + 1, 1); j += 2; continue }
-    if (c == "\"") break
-    out = out c; j++
+# sing-box config (JSON) → "first|landing|boot|mark<TAB>value" and "tun<TAB>device<TAB>v4<TAB>v6" lines. A small tokenizer,
+# no other tools, run with LC_ALL=C. It takes what sing-box takes (comments, keys in any case, \u escapes) and gives up,
+# printing nothing, on anything else: a config misread here could let a landing out directly.
+function fail(why) { printf "airtight: cannot read %s as a sing-box config (%s)\n", FILENAME, why > "/dev/stderr"; bad = 1; exit 2 }
+function hex(h,   k, v) { v = 0; for (k = 1; k <= 4; k++) v = v * 16 + index("0123456789abcdef", tolower(substr(h, k, 1))) - 1; return v }
+function jstr(   c, h, out) {
+  out = ""; i++
+  while (i <= n) {
+    c = C[i]
+    if (c == "\"") { i++; return out }
+    if (c == "\\") {
+      c = C[i + 1]
+      if (c == "u") {
+        h = C[i + 2] C[i + 3] C[i + 4] C[i + 5]
+        if (h !~ /^[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$/) fail("a bad \\u escape")
+        # an escaped ASCII letter reads as itself; anything wider stays as written, so it can only fail to match
+        if (hex(h) >= 32 && hex(h) < 127) out = out sprintf("%c", hex(h)); else out = out "\\u" h
+        i += 6; continue
+      }
+      out = out (c == "n" ? "\n" : c == "t" ? "\t" : c); i += 2; continue
+    }
+    out = out c; i++
   }
-  i = j + 1
-  return out
+  fail("a string with no end")
 }
 function value(v,   k) {
-  k = KEY[d]
+  k = KEY[d]; KEY[d] = ""
   if (d == 3 && K[2] == "outbounds") { if (k == "type" || k == "tag" || k == "server" || k == "detour") OB[k] = v }
   else if (d == 3 && K[2] == "endpoints") { if (k == "type" || k == "tag" || k == "detour") OB[k] = v }
   else if (d == 5 && K[2] == "endpoints" && K[4] == "peers") { if (k == "address") PEERS = PEERS " " v }
   else if (d == 4 && K[2] == "dns" && K[3] == "servers") { if (k == "server" || k == "address" || k == "detour" || k == "type") DS[k] = v }
   else if (d == 3 && K[2] == "inbounds") { if (k == "type" || k == "interface_name") IN[k] = v; else if (k ~ /^(address|inet[46]_address)$/) addr(v) }
   else if (d == 4 && K[2] == "inbounds" && K[4] ~ /^(address|inet[46]_address)$/) addr(v)
-  else if (d == 2 && K[2] == "route" && k == "default_mark") print "mark\t" v
+  else if (d == 2 && K[2] == "route" && k == "default_mark") OUT[++NO] = "mark\t" v
 }
 function addr(v) { if (v ~ /:/) { if (IN["v6"] == "") IN["v6"] = v } else if (IN["v4"] == "") IN["v4"] = v }
 function open_(c) {
-  d++; T[d] = c; KEY[d] = ""; EK[d] = (c == "{")
+  if (d > 0 && WANT[d] != "value") fail("a value out of place")
+  if (d == 0 && SEEN++) fail("text outside the braces")
+  d++; T[d] = c; KEY[d] = ""; WANT[d] = (c == "{") ? "key" : "value"
   K[d] = (T[d - 1] == "{") ? KEY[d - 1] : ""
   if (d == 3 && (K[2] == "outbounds" || K[2] == "endpoints")) { split("", OB); PEERS = "" }
   if (d == 4 && K[2] == "dns" && K[3] == "servers") split("", DS)
   if (d == 3 && K[2] == "inbounds") split("", IN)
 }
-function close_(   a, m, p) {
+function close_(c,   a, m, p) {
+  if (d < 1 || (c == "}") != (T[d] == "{")) fail("brackets that don't match")
   if (d == 3 && K[2] == "outbounds" && OB["tag"] != "") {
     TYPE[OB["tag"]] = OB["type"]
-    if (OB["server"] != "") { NN++; NT[NN] = OB["tag"]; NS[NN] = OB["server"]; ND[NN] = OB["detour"] }
+    if (OB["server"] != "") { NN++; NS[NN] = OB["server"]; ND[NN] = OB["detour"] }
   }
-  if (d == 3 && K[2] == "endpoints" && PEERS != "") {
+  if (d == 3 && K[2] == "endpoints") {
     m = split(PEERS, a, " ")
-    for (p = 1; p <= m; p++) { NN++; NT[NN] = OB["tag"]; NS[NN] = a[p]; ND[NN] = OB["detour"] }
+    for (p = 1; p <= m; p++) { NN++; NS[NN] = a[p]; ND[NN] = OB["detour"] }
   }
   if (d == 4 && K[2] == "dns" && K[3] == "servers" && DS["detour"] == "") {
     a[1] = DS["server"] != "" ? DS["server"] : DS["address"]
-    if (match(a[1], /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) print "boot\t" substr(a[1], RSTART, RLENGTH)
+    if (match(a[1], /[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) OUT[++NO] = "boot\t" substr(a[1], RSTART, RLENGTH)
   }
-  if (d == 3 && K[2] == "inbounds" && IN["type"] == "tun") print "tun\t" IN["interface_name"] "\t" IN["v4"] "\t" IN["v6"]
-  d--
+  if (d == 3 && K[2] == "inbounds" && IN["type"] == "tun") OUT[++NO] = "tun\t" IN["interface_name"] "\t" IN["v4"] "\t" IN["v6"]
+  KEY[d] = ""; d--
+  if (d > 0) { KEY[d] = ""; WANT[d] = "done" }
 }
 { s = s $0 "\n" }
 END {
-  n = length(s); i = 1; d = 0
+  if (bad) exit 2
+  n = split(s, C, ""); i = 1; d = 0; T[0] = ""
   while (i <= n) {
-    c = substr(s, i, 1)
+    c = C[i]
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+    if (c == "/" && C[i + 1] == "/") { while (i <= n && C[i] != "\n") i++; continue }
+    if (c == "/" && C[i + 1] == "*") { i += 2; while (i <= n && !(C[i] == "*" && C[i + 1] == "/")) i++; if (i > n) fail("a comment with no end"); i += 2; continue }
     if (c == "{" || c == "[") { open_(c); i++; continue }
-    if (c == "}" || c == "]") { close_(); i++; continue }
-    if (c == ",") { if (T[d] == "{") EK[d] = 1; i++; continue }
-    if (c == ":") { EK[d] = 0; i++; continue }
-    if (c == "\"") { v = jstr(); if (T[d] == "{" && EK[d]) KEY[d] = v; else value(v); continue }
-    if (c ~ /[-0-9a-z]/) { j = i; while (j <= n && substr(s, j, 1) ~ /[-+.0-9a-zA-Z]/) j++; value(substr(s, i, j - i)); i = j; continue }
-    i++
+    if (c == "}" || c == "]") { close_(c); i++; continue }
+    if (d == 0) fail("text outside the braces")
+    if (c == ",") { WANT[d] = (T[d] == "{") ? "key" : "value"; KEY[d] = ""; i++; continue }
+    if (c == ":") { if (T[d] != "{" || WANT[d] != "colon") fail("a stray colon"); WANT[d] = "value"; i++; continue }
+    if (c == "\"") {
+      v = jstr()
+      if (T[d] == "{" && WANT[d] == "key") { KEY[d] = tolower(v); WANT[d] = "colon"; continue }   # Go matches keys in any case
+      if (WANT[d] != "value") fail("a string out of place")
+      value(v); WANT[d] = "done"; continue
+    }
+    if (c ~ /[-0-9tfn]/) {
+      j = i; v = ""
+      while (j <= n && C[j] ~ /[-+.0-9a-zA-Z]/) v = v C[j++]
+      if (v !~ /^(-?[0-9][0-9.eE+-]*|true|false|null)$/ || WANT[d] != "value") fail("an unexpected word: " v)
+      value(v == "null" ? "" : v); WANT[d] = "done"; i = j; continue
+    }
+    fail("an unexpected character: " c)
   }
+  if (d != 0) fail("brackets that don't match")
+  for (k = 1; k <= NO; k++) print OUT[k]
   # a node whose detour is another proxy is a landing: it is reached only through that one
-  for (k = 1; k <= NN; k++) {
-    land = (ND[k] != "" && TYPE[ND[k]] != "direct")
-    print (land ? "landing" : "first") "\t" NS[k]
-  }
+  for (k = 1; k <= NN; k++) print ((ND[k] != "" && TYPE[ND[k]] != "direct") ? "landing" : "first") "\t" NS[k]
 }
 AWK
 
-is_json() { [[ $(LC_ALL=C awk 'NF { print substr($1, 1, 1); exit }' "$1" 2>/dev/null) == "{" ]]; }
+is_json() { [[ $(LC_ALL=C awk 'NF { print substr($1, 1, 2); exit }' "$1" 2>/dev/null) =~ ^(\{|//|/\*) ]]; }   # sing-box allows comments
 json_facts() { LC_ALL=C awk "$JSON_AWK" "$1"; }   # one file → "kind<TAB>value…" lines
 
 # extract_servers first|landing file...

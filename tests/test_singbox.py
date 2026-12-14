@@ -217,5 +217,34 @@ for name, text in (("share links", "ss://YWVzLTEyOC1nY206cA@192.0.2.1:1#a\nvmess
     except gen.ProfileError as e:
         report(f"{name}: a clear error", [] if "Clash" in str(e) else [str(e)])
 
+# --- a hostile subscription: whatever sing-box would refuse is left out with a reason, never written into the config
+U = "1b2a3c4d-0000-4000-8000-000000000001"
+hostile = [{"name": "c20", "type": "ss", "server": "192.0.2.1", "port": 1, "cipher": "chacha20", "password": "x"},
+           {"name": "k2022", "type": "ss", "server": "192.0.2.1", "port": 1, "cipher": "2022-blake3-aes-128-gcm", "password": "short"},
+           {"name": "tuic4", "type": "tuic", "server": "192.0.2.1", "port": 1, "token": "t"},
+           {"name": "bigport", "type": "trojan", "server": "192.0.2.1", "port": 70000, "password": "x"},
+           {"name": "pin", "type": "hysteria2", "server": "192.0.2.1", "port": 1, "password": "x", "skip-cert-verify": True, "fingerprint": "aa"},
+           {"name": "wsbad", "type": "vmess", "server": "192.0.2.1", "port": 1, "uuid": U, "network": "ws", "ws-opts": "oops"},
+           {"name": "direct", "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"},
+           {"name": gen.FRONT, "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"},
+           {"type": "socks", "tag": 5, "server": "192.0.2.1", "server_port": 1},
+           {"type": "socks", "tag": "sb", "server": "192.0.2.1", "server_port": 1, "detour": "proxy", "domain_resolver": "dns-direct"},
+           {"name": "hy", "type": "hy2", "server": "192.0.2.1", "port": 443, "password": "x", "up": "1 Gbps", "down": "500 Kbps"},
+           {"name": "ok", "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"}]
+profile = tomllib.loads((ROOT / "profiles/chain.toml").read_text(encoding="utf-8"))
+text, warns, _ = gen.generate(profile, "sing-box", "chain.toml", "en", nodes=hostile)
+cfg = json.loads(text)
+tags = {o["tag"] for o in cfg["outbounds"]}
+hy = next(o for o in cfg["outbounds"] if o["tag"] == "hy")
+problems = [t for t in ("c20", "k2022", "tuic4", "bigport", "pin") if t in tags]
+problems += [] if {"wsbad", "sb", "hy", "ok"} <= tags else ["a usable node was dropped"]
+problems += [] if hy.get("up_mbps") == 1000 and "down_mbps" not in hy else [f"bandwidth {hy}"]
+problems += [] if "detour" not in next(o for o in cfg["outbounds"] if o["tag"] == "sb") else ["a copied node kept its detour"]
+problems += [] if sum("left out" in w for w in warns) == 2 else [f"warnings {warns}"]
+if SING_BOX and not problems:
+    err = sing_box_check(text)
+    problems += [err] if err else []
+report("a hostile subscription: refused nodes left out, the rest checks", problems)
+
 print(f"\n{'FAILED' if failed else 'ok'}: {failed} failing")
 sys.exit(1 if failed else 0)

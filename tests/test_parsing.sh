@@ -60,6 +60,23 @@ for os in ${TEST_OS:-linux macos}; do
   if [[ $e == *6.6.6.6* || $e != *198.51.100.1\ * || $e != *198.51.100.77* || $e == *203.0.113.9* || $el != "203.0.113.9 " || $eb != "192.0.2.53 9.9.9.9 " ]]; then
     echo "FAIL [$os]: sing-box edge nodes <$e> landings <$el> boot <$eb>"; exit 1
   fi
+  # what sing-box takes and a careless reader gets wrong: comments with words in them, keys in another case or
+  # \u-escaped, null; and what it refuses, which must stop the reading rather than be half read
+  tf=$("${BASH_BIN:-bash}" "$K" nodes --config tests/fixtures/sing-box-tricky.json 2>/dev/null | tr '\n' ' ')
+  tl=$("${BASH_BIN:-bash}" "$K" landings --config tests/fixtures/sing-box-tricky.json 2>/dev/null | tr '\n' ' ')
+  bad=$(mktemp); printf '{"outbounds": [{"type": "socks", "tag": "a", "server": "192.0.2.5"} {"type": "socks"}]}' > "$bad"
+  if [[ $tf != "198.51.100.1 198.51.100.2 " || $tl != "203.0.113.10 203.0.113.11 203.0.113.9 " ]] ||
+     "${BASH_BIN:-bash}" "$K" nodes --config "$bad" >/dev/null 2>&1; then
+    rm -f "$bad"; echo "FAIL [$os]: sing-box tricky <$tf> <$tl> or a broken config was read"; exit 1
+  fi
+  rm -f "$bad"
+  # a big subscription reads in about linear time (macOS awk took minutes for 300 nodes when each character was a substr)
+  big=$(mktemp)
+  { printf '{"outbounds": ['; for ((k = 1; k <= 400; k++)); do
+      printf '{"type": "vmess", "tag": "node %d", "server": "198.51.%d.%d", "server_port": 443, "uuid": "1b2a3c4d-0000-4000-8000-000000000001", "transport": {"type": "ws", "path": "/a-long-path-%d", "headers": {"Host": "cdn.example.com"}}, "tls": {"enabled": true, "server_name": "cdn.example.com"}},' "$k" $((k / 200)) $((k % 200)) "$k"
+    done; printf '{"type": "direct", "tag": "direct"}]}'; } > "$big"
+  t0=$SECONDS; n=$("${BASH_BIN:-bash}" "$K" nodes --config "$big" 2>/dev/null | wc -l | tr -d ' '); rm -f "$big"
+  [[ $n == 400 && $((SECONDS - t0)) -lt 10 ]] || { echo "FAIL [$os]: a 400-node sing-box config gave $n nodes in $((SECONDS - t0)) s"; exit 1; }
   # the TUN to pin: its interface_name, else the card holding its address (the default tun* when none is up)
   if [[ $os == linux ]]; then
     t=$("${BASH_BIN:-bash}" "$K" core-tun --config tests/fixtures/sing-box-double-chain.json 2>/dev/null | tr '\n' ' ')

@@ -1,0 +1,17 @@
+// What sing-box itself takes and a careless reader gets wrong: comments (with words and braces in them),
+// keys in another case or written with \u escapes, null, and "server" inside tls. Documentation addresses only.
+{
+  /* the provider node in front { "server": "192.0.2.66" } */
+  "outbounds": [
+    {"type": "selector", "tag": "front", "outbounds": ["hk"]},
+    {"type": "shadowsocks", "tag": "hk", "server": "198.51.100.1", "server_port": 8388, "method": "aes-128-gcm",
+     "password": "p", "detour": null},
+    {"type": "socks", "tag": "land-a", "server": "203.0.113.9", "server_port": 1080, "detour": "front" /* never direct */},
+    {"type": "socks", "tag": "land-b", "server": "203.0.113.10", "server_port": 1080, "Detour": "front"},
+    {"type": "socks", "tag": "land-c", "server": "203.0.113.11", "server_port": 1080, "detour": "front"},
+    {"type": "trojan", "tag": "tj", "server": "198.51.100.2", "server_port": 443, "password": "p",
+     "tls": {"enabled": true, "server_name": "203.0.113.99"}}, // was 192.0.2.99
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {"final": "front"}
+}

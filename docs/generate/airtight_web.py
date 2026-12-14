@@ -18,7 +18,7 @@ def run(profile_json: str, target: str, lang: str, nodes_json: str = "null", lin
     try:
         text, warnings, notes = gen.generate(json.loads(profile_json), target, "airtight.toml", lang,
                                              nodes=json.loads(nodes_json), linux=bool(linux))
-    except (gen.ProfileError, KeyError, ValueError) as e:
+    except (gen.ProfileError, KeyError, ValueError, TypeError) as e:
         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
     return json.dumps({"ok": True, "text": text, "warnings": warnings, "notes": notes}, ensure_ascii=False)
 
