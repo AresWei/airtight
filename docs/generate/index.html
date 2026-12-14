@@ -80,7 +80,7 @@
   legend + * { clear: both; }
   .hint { font-size: 13px; color: var(--muted); margin: -4px 0 0; }
   label.field { font-size: 14px; color: var(--muted); display: grid; gap: 6px; }
-  input[type=text], input[type=number], input[type=password], input[type=url], select {
+  input[type=text], input[type=number], input[type=password], input[type=url], select, textarea {
     font: 16px var(--mono); color: var(--ink); background: var(--item); border: 1px solid var(--seam);
     border-radius: 10px; padding: 10px 12px; width: 100%; min-width: 0;
   }
@@ -119,17 +119,23 @@
   .file { font: 600 15px var(--mono); }
   .file small { display: block; font: 13px/1.4 inherit; font-family: -apple-system, sans-serif; color: var(--muted); font-weight: 400; }
   .actions { display: flex; gap: 8px; }
-  button.primary, button.secondary {
+  button.primary, button.secondary, .filebtn span {
     font: 600 15px/1 inherit; font-family: inherit; border-radius: 10px; padding: 12px 16px; cursor: pointer; border: 0;
   }
   button.primary { color: var(--primary-ink); background: var(--ink); }
-  button.secondary { color: var(--ink); background: var(--item); border: 1px solid var(--seam); }
+  button.secondary, .filebtn span { color: var(--ink); background: var(--item); border: 1px solid var(--seam); }
+  .filebtn { position: relative; display: inline-flex; }
+  .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .filebtn input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
   button:disabled { opacity: .5; cursor: progress; }
   .out h3 { font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
   .out ol, .out ul { margin: 0; padding-left: 1.3em; font-size: 14px; }
   .out li { margin: 4px 0; }
   .out ul.warn li::marker { color: var(--direct); }
   .error { color: var(--leak); font-size: 14px; margin: 12px 0 0; }
+  .error.soft { color: var(--muted); }
+  textarea { font: 12px/1.5 var(--mono); resize: vertical; min-height: 92px; }
+  .sb-file { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); }
   details { margin-top: 18px; }
   summary { cursor: pointer; font-size: 14px; color: var(--muted); }
   pre {
@@ -152,6 +158,9 @@
 </style>
 <script src="https://cdn.jsdelivr.net/npm/pyodide@314.0.8/pyodide.js"
         integrity="sha384-0Tw0jFeRF+UzB1HbzjzDi5ZNMyMclQPHmYkEquv9V+lAj/rZBHxu1c35Uq28kDPo"
+        crossorigin="anonymous" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/js-yaml@5.5.0/dist/browser/js-yaml.umd.min.js"
+        integrity="sha384-Q/tEKvm6A6ApUDMhhBKif9TeE92KrNq3Iiu8Etmi2RzhK0l5qurzMtaCuJb4xZVM"
         crossorigin="anonymous" defer></script>
 </head>
 <body>
@@ -238,6 +247,14 @@
       </div>
       <label class="field" id="sub-field" hidden><span data-t="subLabel"></span>
         <input type="url" id="sub" spellcheck="false" placeholder="https://…"></label>
+      <div id="sb-field" hidden>
+        <div style="display:grid;gap:12px">
+          <label class="field"><span data-t="sbSubLabel"></span>
+            <textarea id="sb-sub" rows="5" spellcheck="false" autocomplete="off"></textarea></label>
+          <div class="sb-file"><label class="filebtn"><input type="file" id="sb-file" accept=".yaml,.yml,.json,.txt"><span data-t="sbFile"></span></label><span id="sb-count"></span></div>
+          <label class="switch"><input type="checkbox" id="sb-linux"><span data-t="sbLinux"></span></label>
+        </div>
+      </div>
     </fieldset>
   </form>
 
@@ -285,6 +302,7 @@
     verge:        { name: "Clash Verge Rev", sub: ["Windows · Mac · Linux", "Windows · Mac · Linux"] },
     party:        { name: "Clash Party",  sub: ["Windows · Mac · Linux", "Windows · Mac · Linux"] },
     mihomo:       { name: "mihomo",       sub: ["Other mihomo clients", "其他 mihomo 客户端"] },
+    singbox:      { name: "sing-box",     sub: ["Apps · command line", "官方 App · 命令行"] },
   };
 
   const TEXT = {
@@ -308,6 +326,12 @@
       kindYaml: "Full config file", kindYamlSub: "One YAML file that downloads your subscription itself.",
       subLabel: "Subscription link (stays in this browser)",
       needSub: "Add your subscription link above: without it this file has no provider nodes and every site is refused.",
+      sbSubLabel: "Your subscription, pasted or opened from a file (stays in this browser)",
+      sbSubPh: "proxies:\n  - { name: \"🇯🇵 Tokyo 01\", type: vless, server: … }",
+      sbLinux: "It runs on Linux (lets the kill switch pass its direct connections; other systems refuse this setting)",
+      sbNeed: "sing-box can't take nodes from a provider's subscription by itself. Paste your provider's Clash subscription above (in their panel, copy the Clash link and open it), or open the downloaded file.",
+      sbBad: "That is not a Clash (YAML) or sing-box (JSON) subscription. Share links and base64 lists are not supported: in your provider's panel, copy the Clash subscription instead.",
+      sbCount: (n) => `${n} node${n === 1 ? "" : "s"} read`, sbFile: "Open a file…",
       dnsLabel: "DNS",
       dnsStrict: "Strict", dnsStrictSub: "Every lookup goes to overseas DNS through the proxy. No provider in China sees what you look up; Chinese sites may open a little slower.",
       dnsBalanced: "Balanced", dnsBalancedSub: "Chinese sites look up through Chinese DNS and open faster, but that DNS provider sees those lookups.",
@@ -322,7 +346,7 @@
       download: "Download", copy: "Copy", copied: "Copied",
       loading: "Loading the generator (about 6 MB, once)…", ready: "Ready. The file updates as you answer.",
       failed: "The generator could not load. Check your connection and reload the page.",
-      fileSub: { shadowrocket: "Shadowrocket config", script: "mihomo override script", yaml: "mihomo config" },
+      fileSub: { shadowrocket: "Shadowrocket config", script: "mihomo override script", yaml: "mihomo config", singbox: "sing-box config, 1.12 or later" },
       steps: {
         shadowrocket: ["On your iPhone, tap Download, open the file in Files and share it to Shadowrocket.",
                        "In Shadowrocket's Config tab, tap the new config → Use Config."],
@@ -332,10 +356,12 @@
         verge: ["Profiles → Global Extend Script → Edit File, paste this file and save.", "Turn on TUN mode (Service Mode on Windows)."],
         party: ["Override → New → paste this file as a JavaScript override, and set it to global.", "Turn on TUN."],
         yaml: ["Import the file as a local profile and select it.", "Turn on TUN mode."],
+        singbox: ["In the sing-box app (macOS, phones): Profiles → + → import this file as a local profile, select it and start.",
+                  "On the command line, as root (administrator on Windows): <code>sing-box run -c airtight.json</code>."],
       },
       checkStep: (u) => `Then open the <a href="${u}">leak check</a> on that device.`,
       killStep: (u) => `On a computer, add the <a href="${u}">kill switch</a> so nothing leaves if the app stops.`,
-      fine: (u) => `Runs <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>, the same generator as the command line, in your browser with Pyodide (from jsDelivr). <a href="#" id="save-profile">Save your answers as a profile</a> to regenerate later.`,
+      fine: (u) => `Runs <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>, the same generator as the command line, in your browser with Pyodide; js-yaml reads a pasted subscription. Both load from jsDelivr. <a href="#" id="save-profile">Save your answers as a profile</a> to regenerate later.`,
       mapTitle: "Where each kind of site goes",
     },
     zh: {
@@ -358,6 +384,12 @@
       kindYaml: "完整配置文件", kindYamlSub: "一个 YAML 文件，自己下载你的订阅。",
       subLabel: "订阅链接（只留在这个浏览器里）",
       needSub: "请在上面填写订阅链接：没有它，这个文件里没有机场节点，所有网站都会被拒绝。",
+      sbSubLabel: "你的订阅内容，粘贴或从文件打开（只留在这个浏览器里）",
+      sbSubPh: "proxies:\n  - { name: \"🇯🇵 东京 01\", type: vless, server: … }",
+      sbLinux: "在 Linux 上运行（让 kill switch 放行它的直连；其他系统不接受这项设置）",
+      sbNeed: "sing-box 不能自己从机场订阅里取节点。请把机场的 Clash 订阅内容粘贴到上面（在机场面板复制 Clash 链接并打开），或打开下载好的文件。",
+      sbBad: "这不是 Clash（YAML）或 sing-box（JSON）订阅。分享链接和 base64 列表不支持：请在机场面板改为复制 Clash 订阅。",
+      sbCount: (n) => `已读取 ${n} 个节点`, sbFile: "打开文件…",
       dnsLabel: "DNS",
       dnsStrict: "严格", dnsStrictSub: "所有查询经代理发往海外 DNS，国内服务商看不到你查了什么；国内网站可能稍慢。",
       dnsBalanced: "平衡", dnsBalancedSub: "国内网站用国内 DNS 查询，打开更快，但该 DNS 服务商能看到这些查询。",
@@ -372,7 +404,7 @@
       download: "下载", copy: "复制", copied: "已复制",
       loading: "正在加载生成器（约 6 MB，只需一次）…", ready: "已就绪。回答问题时文件会同步更新。",
       failed: "生成器加载失败。请检查网络后刷新页面。",
-      fileSub: { shadowrocket: "Shadowrocket 配置", script: "mihomo 覆写脚本", yaml: "mihomo 配置" },
+      fileSub: { shadowrocket: "Shadowrocket 配置", script: "mihomo 覆写脚本", yaml: "mihomo 配置", singbox: "sing-box 配置，1.12 及以上" },
       steps: {
         shadowrocket: ["在 iPhone 上点「下载」，在「文件」App 里打开它，分享到 Shadowrocket。",
                        "在 Shadowrocket 的「配置」页点新配置 →「使用配置」。"],
@@ -382,10 +414,12 @@
         verge: ["订阅 → 全局扩展脚本 → 编辑文件，粘贴这个文件并保存。", "开启 TUN 模式（Windows 需安装服务模式）。"],
         party: ["覆写 → 新建 → 以 JavaScript 覆写粘贴这个文件，并设为全局。", "开启 TUN。"],
         yaml: ["把文件作为本地配置导入并选中。", "开启 TUN 模式。"],
+        singbox: ["在 sing-box App 里（macOS、手机）：配置 → + → 把这个文件导入为本地配置，选中后启动。",
+                  "命令行，以 root 身份（Windows 上以管理员身份）：<code>sing-box run -c airtight.json</code>。"],
       },
       checkStep: (u) => `然后在这台设备上打开<a href="${u}">泄漏检测</a>。`,
       killStep: (u) => `电脑上再加上 <a href="${u}">kill switch</a>，App 停止时什么都出不去。`,
-      fine: (u) => `在你的浏览器里用 Pyodide（来自 jsDelivr）运行 <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>，与命令行是同一个生成器。<a href="#" id="save-profile">把答案保存为 profile</a>，以后可以重新生成。`,
+      fine: (u) => `在你的浏览器里用 Pyodide 运行 <a href="https://github.com/AresWei/airtight/blob/main/tools/airtight_gen.py">tools/airtight_gen.py</a>，与命令行是同一个生成器；用 js-yaml 读取粘贴的订阅，二者都来自 jsDelivr。<a href="#" id="save-profile">把答案保存为 profile</a>，以后可以重新生成。`,
       mapTitle: "每类网站的去向",
     },
   };
@@ -439,6 +473,12 @@
     $("#apps").append(l);
   }
   $("#l-name").value = L.landingName;
+  $("#sb-sub").placeholder = L.sbSubPh;
+  $("#sb-linux").checked = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  $("#sb-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    if (f) { $("#sb-sub").value = await f.text(); update(); }
+  });
   const val = (name) => document.querySelector(`input[name=${name}]:checked`).value;
   $("#form").addEventListener("input", () => update());
   $("#form").addEventListener("submit", (e) => e.preventDefault());
@@ -450,7 +490,7 @@
     const p = { lang, topology: "web generator", region, front: { source: "airport", strategy: "url-test" } };
     const app = val("app");
     if (app === "shadowrocket" && !$("#sr-dns").hidden && val("srdns") === "balanced") p.shadowrocket = { dns: "balanced" };
-    if (app !== "shadowrocket" && val("kind") === "yaml" && $("#sub").value.trim()) p.front.subscription = $("#sub").value.trim();
+    if (app !== "shadowrocket" && app !== "singbox" && val("kind") === "yaml" && $("#sub").value.trim()) p.front.subscription = $("#sub").value.trim();
     if ($("#use-landing").checked) {
       const name = $("#l-name").value.trim() || L.landingName, type = $("#l-type").value;
       const l = { name, type, server: $("#l-server").value.trim() || "203.0.113.50", port: Number($("#l-port").value) || 1080 };
@@ -497,14 +537,28 @@
 
   // -- generation
   let web = null, current = null, timer = 0;
-  const target = () => val("app") === "shadowrocket" ? "shadowrocket" : (val("kind") === "yaml" ? "mihomo" : "mihomo-js");
+  const target = () => ({ shadowrocket: "shadowrocket", singbox: "sing-box" })[val("app")] || (val("kind") === "yaml" ? "mihomo" : "mihomo-js");
+  // sing-box can't take nodes from a provider's subscription by itself: the provider's nodes come from a pasted Clash (or sing-box) subscription,
+  // read here with js-yaml and handed to the generator as a list. It never leaves the page.
+  function subNodes() {
+    const text = $("#sb-sub").value.trim();
+    if (!text) return { nodes: null, error: L.sbNeed };
+    let doc = null;
+    try { doc = text[0] === "{" ? JSON.parse(text) : jsyaml.load(text); } catch { doc = null; }
+    // a sing-box subscription's own groups, direct and dns outbounds are not nodes (SB_NODE_TYPES in the generator)
+    const kinds = ["shadowsocks", "vmess", "vless", "trojan", "hysteria2", "tuic", "socks", "http", "anytls", "hysteria"];
+    const nodes = doc && typeof doc === "object" ? (Array.isArray(doc.proxies) ? doc.proxies
+      : Array.isArray(doc.outbounds) ? doc.outbounds.filter((o) => o && kinds.includes(o.type)) : null) : null;
+    return nodes && nodes.length ? { nodes, error: "" } : { nodes: null, error: L.sbBad };
+  }
   function update() {
     const app = val("app"), yaml = val("kind") === "yaml";
     const lt = $("#l-type").value;
     $("#landing").hidden = !$("#use-landing").checked;
     $("#l-ss").hidden = lt !== "ss"; $("#l-auth").hidden = lt === "ss";
-    $("#form-choice").hidden = app === "shadowrocket";
-    $("#sub-field").hidden = app === "shadowrocket" || !yaml;
+    $("#form-choice").hidden = app === "shadowrocket" || app === "singbox";
+    $("#sub-field").hidden = app === "shadowrocket" || app === "singbox" || !yaml;
+    $("#sb-field").hidden = app !== "singbox";
     const home = inSentence($("#home").value);
     $("#sr-dns").hidden = !(app === "shadowrocket" && $("#home").value === "CN" && val("direct") === "home");
     $("#direct-home").textContent = L.directHome(home);
@@ -518,15 +572,26 @@
   function generate(p) {
     if (!web) return;
     const t = target();
-    const r = JSON.parse(web.run(JSON.stringify(p), t, lang));
+    let r;
+    try {
+      if (t === "sing-box") {
+        const s = subNodes();
+        $("#sb-count").textContent = s.nodes ? L.sbCount(s.nodes.length) : "";
+        r = s.nodes ? JSON.parse(web.run(JSON.stringify(p), t, lang, JSON.stringify(s.nodes), $("#sb-linux").checked))
+                    : { ok: false, error: s.error, soft: !$("#sb-sub").value.trim() };
+      } else r = JSON.parse(web.run(JSON.stringify(p), t, lang));
+    } catch (e) {   // a bug in the generator: say so rather than keep showing the previous file
+      console.error(e); r = { ok: false, error: String(e.message || e).trim().split("\n").pop() };
+    }
     $("#error").hidden = r.ok; $("#result").hidden = !r.ok;
+    $("#error").classList.toggle("soft", !!r.soft);
     if (!r.ok) { $("#error").textContent = r.error; current = null; document.dispatchEvent(new CustomEvent("airtight:generated", { detail: null })); return; }
     const app = val("app");
-    const ext = { "shadowrocket": "conf", "mihomo-js": "js", "mihomo": "yaml" }[t];
+    const ext = { "shadowrocket": "conf", "mihomo-js": "js", "mihomo": "yaml", "sing-box": "json" }[t];
     current = { text: r.text, name: `airtight.${ext}`, profile: p };
     $("#filename").textContent = current.name;
-    $("#file-sub").textContent = L.fileSub[t === "shadowrocket" ? "shadowrocket" : t === "mihomo-js" ? "script" : "yaml"];
-    const steps = (t === "mihomo" ? L.steps.yaml : L.steps[app] || L.steps.yaml).map(esc);
+    $("#file-sub").textContent = L.fileSub[{ "shadowrocket": "shadowrocket", "mihomo-js": "script", "sing-box": "singbox" }[t] || "yaml"];
+    const steps = (t === "mihomo" ? L.steps.yaml : L.steps[app] || L.steps.yaml).map((s) => app === "singbox" ? s : esc(s));
     // The generator's notes are written for the command line: drop the step prefix and the profile hint
     steps.push(...r.notes.filter((n) => !/\[shadowrocket\] dns/.test(n))
                          .map((n) => esc(n.replace(/^(In the app, step \d+: |App 内操作 \d+：)/, ""))));

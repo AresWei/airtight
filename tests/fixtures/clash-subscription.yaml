@@ -1,0 +1,20 @@
+# A provider's Clash subscription with one node of each kind sing-box can carry, and a few it can't.
+# Documentation addresses only (RFC 5737); made up keys.
+proxies:
+  - {name: "🇭🇰 香港 01", type: ss, server: 192.0.2.11, port: 8388, cipher: aes-128-gcm, password: "pw1", udp: true}
+  - {name: "🇭🇰 HK 02 obfs", type: ss, server: hk2.example.com, port: 8389, cipher: chacha20-ietf-poly1305, password: "pw2", plugin: obfs, plugin-opts: {mode: tls, host: bing.com}}
+  - {name: "🇯🇵 日本 01 v2ray-plugin", type: ss, server: 192.0.2.21, port: 443, cipher: 2022-blake3-aes-128-gcm, password: "AAAAAAAAAAAAAAAAAAAAAA==", plugin: v2ray-plugin, plugin-opts: {mode: websocket, host: jp.example.com, path: /ws, tls: true}}
+  - {name: "🇯🇵 Tokyo vmess ws", type: vmess, server: jp2.example.com, port: 443, uuid: 1b2a3c4d-0000-4000-8000-000000000001, alterId: 0, cipher: auto, tls: true, servername: jp2.example.com, network: ws, ws-opts: {path: /v, headers: {Host: jp2.example.com}}}
+  - {name: "🇺🇸 美国 vless reality", type: vless, server: 198.51.100.31, port: 443, uuid: 1b2a3c4d-0000-4000-8000-000000000002, flow: xtls-rprx-vision, tls: true, servername: www.example.com, reality-opts: {public-key: "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0", short-id: "0123abcd"}, client-fingerprint: chrome, udp: true}
+  - {name: "🇺🇸 US vless grpc", type: vless, server: 198.51.100.32, port: 443, uuid: 1b2a3c4d-0000-4000-8000-000000000003, tls: true, servername: us.example.com, network: grpc, grpc-opts: {grpc-service-name: g}}
+  - {name: "🇸🇬 新加坡 trojan", type: trojan, server: 198.51.100.41, port: 443, password: "pw3", sni: sg.example.com, skip-cert-verify: false, udp: true}
+  - {name: "🇸🇬 SG trojan ws", type: trojan, server: 198.51.100.42, port: 443, password: "pw4", sni: sg.example.com, network: ws, ws-opts: {path: /t}}
+  - {name: "🇹🇼 台湾 hy2", type: hysteria2, server: 203.0.113.51, port: 443, ports: "20000-30000", password: "pw5", obfs: salamander, obfs-password: "ob", sni: tw.example.com, up: "50 Mbps", down: "200 Mbps"}
+  - {name: "🇰🇷 韩国 tuic", type: tuic, server: 203.0.113.61, port: 443, uuid: 1b2a3c4d-0000-4000-8000-000000000004, password: "pw6", alpn: [h3], congestion-controller: bbr, udp-relay-mode: native, sni: kr.example.com}
+  - {name: "🇬🇧 UK anytls", type: anytls, server: 203.0.113.71, port: 443, password: "pw7", sni: uk.example.com, client-fingerprint: chrome}
+  - {name: "🇩🇪 DE socks", type: socks5, server: 203.0.113.81, port: 1080, username: u, password: p}
+  - {name: "🇫🇷 FR http", type: http, server: 203.0.113.91, port: 8080, username: u, password: p, tls: true, sni: fr.example.com}
+  - {name: "剩余流量：100 GB", type: ss, server: 192.0.2.1, port: 1, cipher: aes-128-gcm, password: x}
+  - {name: "套餐到期：2027-01-01", type: ss, server: 192.0.2.2, port: 1, cipher: aes-128-gcm, password: x}
+  - {name: "🇭🇰 HK ssr", type: ssr, server: 192.0.2.12, port: 8388, cipher: aes-256-cfb, password: x, protocol: origin, obfs: plain}
+  - {name: "🇭🇰 HK snell", type: snell, server: 192.0.2.13, port: 8388, psk: x}

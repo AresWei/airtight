@@ -34,6 +34,7 @@ const check = (desc, ok, extra = "") => {
   else { failed++; console.log(`  FAIL  ${desc}${extra ? ` (${extra})` : ""}`); }
 };
 const leaky = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/audit/leaky.yaml"), "utf8");
+const clashSub = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/clash-subscription.yaml"), "utf8");
 
 // Pyodide normally comes up in a few seconds; on a busy CI runner WebKit has now and then never finished booting it
 // (the page sat on "loading" for the whole 90 s). Then load the page once more, and say so with the status shown.
@@ -56,6 +57,23 @@ const PAGES = {
       await page.locator("#code").evaluate((el) => { el.closest("details").open = true; });
       await page.click("#app-share");                       // the app's QR code (share_lan is stood in)
       await page.waitForSelector("#app-out svg");
+    },
+  },
+  // sing-box: before a subscription the page asks for one (not as an error); the app downloads it from a link
+  // (fetch_subscription is stood in with the fixture), the page reads its nodes, and the app imports the JSON
+  singbox: {
+    url: "generate", card: "fieldset",
+    ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",   // the import is offered on macOS
+    ready: async (page) => {
+      await booted(page, () => !document.querySelector("#result").hidden);
+      await page.check('input[name=app][value=singbox]');
+      await page.waitForFunction(() => !document.querySelector("#error").hidden && document.querySelector("#error").classList.contains("soft"));
+      await page.fill("#sb-url", "https://example.com/sub?token=x");
+      await page.click("#sb-fetch");
+      await page.waitForFunction(() => !document.querySelector("#result").hidden && document.querySelector("#filename").textContent === "airtight.json");
+      await page.click("#app-import");
+      await page.waitForFunction(() => /Airtight/.test(document.querySelector("#app-out").textContent));
+      await page.locator("#code").evaluate((el) => { el.closest("details").open = true; });
     },
   },
   audit: {
@@ -86,7 +104,7 @@ const PAGES = {
 
 // The themes don't depend on the language: English at a phone's width and a desktop's, Chinese at a desktop's.
 // The generator boots Pyodide and builds a file, so it runs at the desktop width only.
-const RUNS = [["en", 380, ["audit", "check"]], ["en", 1000, ["generate", "audit", "check"]], ["zh", 1000, ["generate", "audit", "check"]]];
+const RUNS = [["en", 380, ["audit", "check"]], ["en", 1000, ["generate", "singbox", "audit", "check"]], ["zh", 1000, ["generate", "singbox", "audit", "check"]]];
 
 for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
   const browser = await type.launch();
@@ -96,15 +114,20 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       const how = PAGES[pg];
       const tag = `${name}-${lang}-${width}-${pg}`;
       // reduced motion: the leak check's gauge would be caught mid-transition otherwise
-      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce" });
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce", userAgent: how.ua });
       try {
         const page = await ctx.newPage();
         const errors = [];
         page.on("pageerror", (e) => errors.push(String(e)));
-        await page.addInitScript(() => {
-          window.__TAURI__ = { core: { invoke: async (cmd) => (cmd === "share_lan" ? { url: "http://192.168.1.20:43117/s/0123456789abcdef/airtight.conf", seconds: 300 } : null) } };
-        });
-        await page.goto(`${base}/${pg}/index.html${lang === "zh" ? "?lang=zh" : ""}`);
+        await page.addInitScript((sub) => {
+          const answers = {
+            share_lan: { url: "http://192.168.1.20:43117/s/0123456789abcdef/airtight.conf", seconds: 300 },
+            publish: "http://127.0.0.1:47810/0123456789abcdef0123456789abcdef/airtight.json",
+            fetch_subscription: sub,
+          };
+          window.__TAURI__ = { core: { invoke: async (cmd) => answers[cmd] ?? null } };
+        }, clashSub);
+        await page.goto(`${base}/${how.url || pg}/index.html${lang === "zh" ? "?lang=zh" : ""}`);
         await how.ready(page);
 
         const sels = ["body", how.card];

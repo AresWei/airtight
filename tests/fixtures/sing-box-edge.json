@@ -1,0 +1,24 @@
+{
+  "log": {"level": "warn"},
+  "dns": {
+    "servers": [
+      {"type": "https", "tag": "remote", "server": "8.8.8.8", "detour": "proxy"},
+      {"tag": "legacy", "address": "tls://9.9.9.9"},
+      {"type": "udp", "tag": "plain", "server": "192.0.2.53"}
+    ]
+  },
+  "inbounds": [{"type": "tun", "tag": "tun-in", "interface_name": "sbtun", "inet4_address": ["10.66.0.1/30"]}],
+  "outbounds": [
+    {"type": "selector", "tag": "proxy", "outbounds": ["a", "b", "c", "w"]},
+    {"type": "shadowsocks", "tag": "a", "server": "198.51.100.1", "server_port": 8388, "method": "aes-128-gcm",
+     "password": "x\",\"server\":\"6.6.6.6"},
+    {"type": "vless", "tag": "b", "server": "node.example.com", "server_port": 443, "uuid": "1b2a3c4d-0000-4000-8000-000000000001",
+     "detour": "out", "tls": {"enabled": true, "server_name": "server.example.com"}},
+    {"type": "socks", "tag": "c", "server": "203.0.113.9", "server_port": 1080, "detour": "a"},
+    {"type": "direct", "tag": "out"},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "endpoints": [{"type": "wireguard", "tag": "w", "address": ["10.0.0.2/32"], "private_key": "x",
+                 "peers": [{"address": "198.51.100.77", "port": 51820, "public_key": "y", "allowed_ips": ["0.0.0.0/0"]}]}],
+  "route": {"final": "proxy", "default_mark": 6666}
+}

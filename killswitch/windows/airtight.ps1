@@ -188,19 +188,52 @@ $HelperTasks = [ordered]@{
 
 $Lan4    = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255/32')
 $LanDns4 = @('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
-$CoreRe  = '^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore)(\.exe)?$'
+$CoreRe  = '^(mihomo|mihomo-alpha|verge-mihomo|verge-mihomo-alpha|clash|clash-meta|FlClashCore|sing-box)(\.exe)?$'
 $TunRe   = 'Wintun|Meta|Mihomo|Clash|sing-box|FlClash'
 # No TUN pin here, unlike Linux: the rules sit on the physical cards only and never on a TUN, TAP or WireGuard card, so
 # another VPN's own card is not blocked either way. What that VPN sends to its server leaves on the physical card,
 # though, and is blocked unless -AllowVpn lets that server through.
 
 # ------------------------------------------------------------------ node parsing
+# A sing-box config is JSON: the servers are in its outbounds (and WireGuard endpoints), the bootstrap DNS in dns.servers
+function Test-JsonConfig([string]$Path) {
+  foreach ($line in Get-Content -LiteralPath $Path -TotalCount 100 -Encoding UTF8) {
+    $t = $line.Trim(); if ($t) { return ($t.StartsWith('{') -or $t.StartsWith('//') -or $t.StartsWith('/*')) }   # sing-box allows comments
+  }
+  $false
+}
+
+function Read-SingBoxConfig([string]$Path) {
+  # sing-box takes // and /* */ comments, Windows PowerShell's ConvertFrom-Json does not: drop them, but not inside strings
+  $text = [regex]::Replace((Get-Content -LiteralPath $Path -Raw -Encoding UTF8), '("(?:\\.|[^"\\])*")|//[^\n]*|/\*[\s\S]*?\*/', { param($m) $m.Groups[1].Value })
+  try { $text | ConvertFrom-Json }
+  catch { throw (L "Cannot read sing-box config ${Path}: $($_.Exception.Message)" "无法解析 sing-box 配置 ${Path}：$($_.Exception.Message)") }
+}
+
+# Same rule as YAML: a node whose detour is another proxy is a landing, reached only through that one
+function Get-SingBoxServers([string]$Path, [string]$Mode) {
+  $j = Read-SingBoxConfig $Path
+  $type = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+  foreach ($o in @($j.outbounds) + @($j.endpoints)) { if ($o -and $o.tag) { $type[[string]$o.tag] = [string]$o.type } }
+  $nodes = @()
+  foreach ($o in @($j.outbounds)) { if ($o -and $o.server) { $nodes += [pscustomobject]@{ Server = [string]$o.server; Detour = [string]$o.detour } } }
+  foreach ($e in @($j.endpoints)) {
+    if (-not $e) { continue }
+    foreach ($p in @($e.peers)) { if ($p -and $p.address) { $nodes += [pscustomobject]@{ Server = [string]$p.address; Detour = [string]$e.detour } } }
+  }
+  foreach ($n in $nodes) {
+    $isLanding = $n.Detour -and $type[$n.Detour] -ne 'direct'
+    if (($Mode -eq 'Landing') -eq [bool]$isLanding) { $n.Server }
+  }
+}
+
 # Parse the proxies list, telling first hops from landings (nodes with dialer-proxy)
 # Landings are reached only through the chain and never allowed direct: a config mistake would show the landing provider your real IP
 function Get-Servers([string[]]$Files, [ValidateSet('First', 'Landing')][string]$Mode = 'First') {
   $serverRe = '[\s{,]server:\s*["'']?([^"'',}\s]+)'
   foreach ($f in $Files) {
     if (-not (Test-Path -LiteralPath $f)) { throw (L "Cannot read config: $f" "无法读取配置：$f") }
+    if (Test-JsonConfig $f) { Get-SingBoxServers $f $Mode; continue }
     $items = New-Object System.Collections.Generic.List[string]
     $inList = $false; $indent = -1; $cur = $null
     foreach ($line in Get-Content -LiteralPath $f -Encoding UTF8) {
@@ -291,10 +324,16 @@ function Get-PhysicalAliases {
 # Parse -d (working dir) and -f (config file) from the core's command line; quoted paths and spaces are supported
 function Split-CoreCommandLine([string]$CommandLine) {
   $dir = $null; $file = $null
-  if ($CommandLine -match '\s-d\s+(?:"([^"]+)"|(\S+))') { $dir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
-  if ($CommandLine -match '\s-f\s+(?:"([^"]+)"|(\S+))') { $file = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  # sing-box: -D/--directory (working dir), -C/--config-directory (config dir, which wins), -c/--config (config
+  # file), as "-c FILE" or "--config=FILE"; -cmatch, as -c and -C differ only in case
+  $val = '(?:\s+|=)(?:"([^"]+)"|(\S+))'; $cdir = $null
+  if ($CommandLine -cmatch "\s(?:-[dD]|--directory)$val") { $dir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  if ($CommandLine -cmatch "\s(?:-C|--config-directory)$val") { $cdir = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
+  if ($CommandLine -cmatch "\s(?:-[fc]|--config)$val") { $file = if ($Matches[1]) { $Matches[1] } else { $Matches[2] } }
   if ($file -and -not [System.IO.Path]::IsPathRooted($file) -and $dir) { $file = Join-Path $dir $file }
+  if ($cdir) { $dir = $cdir }
   if (-not $file -and $dir -and (Test-Path -LiteralPath (Join-Path $dir 'config.yaml'))) { $file = Join-Path $dir 'config.yaml' }
+  if (-not $file -and $dir -and (Test-Path -LiteralPath (Join-Path $dir 'config.json'))) { $file = Join-Path $dir 'config.json' }
   [pscustomobject]@{ Dir = $dir; File = $file }
 }
 
@@ -316,15 +355,19 @@ function Get-KnownDirs {
     (Join-Path $env:APPDATA 'clash-party'),
     (Join-Path $env:APPDATA 'com.follow\clash'),
     (Join-Path $env:USERPROFILE '.config\mihomo'),
-    (Join-Path $env:USERPROFILE '.config\clash')
+    (Join-Path $env:USERPROFILE '.config\clash'),
+    (Join-Path $env:USERPROFILE '.config\sing-box')
   )
 }
 
+# Proxy configs in a folder: mihomo YAML with proxies, sing-box JSON with outbounds
 function Get-YamlWithProxies([string]$Dir) {
-  Get-ChildItem -LiteralPath $Dir -Recurse -Depth 3 -Filter *.yaml -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Length -lt 20MB } |
-    Where-Object { Select-String -LiteralPath $_.FullName -Pattern '^proxies:' -List -Quiet } |
-    ForEach-Object { $_.FullName }
+  foreach ($kind in @(@('*.yaml', '^proxies:'), @('*.json', '"outbounds"'))) {
+    Get-ChildItem -LiteralPath $Dir -Recurse -Depth 3 -Filter $kind[0] -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Length -lt 20MB } |
+      Where-Object { Select-String -LiteralPath $_.FullName -Pattern $kind[1] -List -Quiet } |
+      ForEach-Object { $_.FullName }
+  }
 }
 
 function Get-AutoConfigs {
@@ -354,9 +397,21 @@ function Expand-Config([string[]]$Paths) {
 
 # Return the first-hop IPv4 addresses to allow
 # Bootstrap DNS from the config: IPv4 addresses under dns.default-nameserver and dns.proxy-server-nameserver
+# (sing-box: the DNS servers with no detour, which go direct)
 function Get-BootstrapServers([string[]]$Files) {
   $out = New-Object System.Collections.Generic.List[string]
   foreach ($f in $Files) {
+    if (Test-JsonConfig $f) {
+      foreach ($d in @((Read-SingBoxConfig $f).dns)) {
+        if (-not $d) { continue }
+        foreach ($sv in @($d.servers)) {
+          if (-not $sv -or $sv.detour) { continue }
+          $v = if ($sv.server) { [string]$sv.server } else { [string]$sv.address }
+          if ($v -match '\d+\.\d+\.\d+\.\d+') { $out.Add($Matches[0]) }
+        }
+      }
+      continue
+    }
     $inDns = $false; $key = $false
     foreach ($line in Get-Content -LiteralPath $f) {
       if ($line -match '^[^\s#]') { $inDns = $line -match '^dns:\s*$'; $key = $false; continue }

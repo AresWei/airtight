@@ -12,6 +12,7 @@
 | **Clash Verge Rev**（桌面） | mihomo | 全局扩展配置（Merge） | `--config auto` | 开启 TUN 需要授权或安装服务 |
 | Clash Party / FlClash（桌面） | mihomo | 覆写（YAML），设为全局 | `--config auto` | 注意客户端自带的 DNS 覆写开关 |
 | **裸 mihomo + systemd**（服务器 / 进阶） | mihomo | 直接作为 config.yaml | `--config auto` | 最稳定，推荐给无头机器 |
+| sing-box（命令行 / systemd） | sing-box | 用 `-t sing-box --linux` 生成 | `--config auto` | `--linux` 会加上 `route.default_mark`，kill switch 才会放行直连网站；`doctor` 会检查 |
 
 ## 三步上手
 

@@ -22,11 +22,13 @@ use serde::Serialize;
 use tauri::Manager;
 
 /// The only files the app ever serves.
-const FILES: [&str; 3] = ["airtight.yaml", "airtight.conf", "airtight.js"];
+const FILES: [&str; 4] = ["airtight.yaml", "airtight.conf", "airtight.js", "airtight.json"];
 const PORTS: std::ops::Range<u16> = 47810..47820;
 const LAN_SHARE: Duration = Duration::from_secs(300);
 /// Links the app may open: the proxy apps' import schemes, and web pages in the browser.
-const LINK_SCHEMES: [&str; 6] = ["flclash://", "clash-verge://", "clash://", "mihomo://", "https://", "http://127.0.0.1:"];
+const LINK_SCHEMES: [&str; 7] = ["flclash://", "clash-verge://", "clash://", "mihomo://", "sing-box://", "https://", "http://127.0.0.1:"];
+/// A subscription larger than this is not a subscription.
+const SUB_MAX: usize = 16 << 20;
 
 struct Local {
     dir: PathBuf,
@@ -142,6 +144,43 @@ fn share_lan(state: tauri::State<Local>, name: String, text: String) -> Result<S
         let _ = fs::remove_dir_all(dir);
     });
     Ok(Share { url, seconds: LAN_SHARE.as_secs() })
+}
+
+/// Only web addresses can be fetched as a subscription.
+fn check_sub_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Ok(())
+    } else {
+        Err("bad-url".into())
+    }
+}
+
+/// Download a subscription for the generator page, which cannot: most providers send no CORS headers.
+/// The User-Agent asks for the Clash format, the one the page reads. The text goes back to the page only.
+/// Errors are codes the page puts in its own language ("bad-url", "too-large", "http-404"), or the
+/// network error itself.
+#[tauri::command]
+async fn fetch_subscription(url: String) -> Result<String, String> {
+    let url = url.trim();
+    check_sub_url(url)?;
+    let _ = rustls::crypto::ring::default_provider().install_default(); // the updater may have installed it already
+    let client = reqwest::Client::builder()
+        .user_agent("clash.meta")
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut res = client.get(url).send().await.map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("http-{}", res.status().as_u16()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if body.len() + chunk.len() > SUB_MAX {
+            return Err("too-large".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// Open a proxy app's import link, or a web page in the browser.
@@ -325,6 +364,7 @@ pub fn run() {
             publish,
             share_lan,
             open_link,
+            fetch_subscription,
             ks_status,
             ks_run,
             ks_policy,
@@ -419,6 +459,12 @@ mod tests {
         assert!(open_link("javascript:alert(1)".into()).is_err());
         assert!(check_name("airtight.yaml").is_ok());
         assert!(check_name("../../.ssh/authorized_keys").is_err());
+        assert!(check_name("airtight.json").is_ok());
+        assert!(open_link("sing-box-evil:x".into()).is_err());
+        assert!(check_sub_url("https://example.com/sub?token=x").is_ok());
+        for bad in ["file:///etc/passwd", "ftp://example.com/sub", "javascript:x", "example.com/sub"] {
+            assert!(check_sub_url(bad).is_err(), "{bad}");
+        }
         assert!(is_tun(Ipv4Addr::new(198, 18, 0, 1)) && !is_tun(Ipv4Addr::new(192, 168, 1, 2)));
     }
 }

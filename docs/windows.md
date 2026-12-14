@@ -12,6 +12,7 @@
 | **FlClash** | mihomo | **Override script** (`config/scripts/*.js`) | `-Config auto` | See the [FlClash guide](flclash.md) |
 | **Clash Verge Rev** | mihomo | Global extend config (Merge) | `-Config auto` | Install Service Mode to enable TUN |
 | Clash Party (formerly Mihomo Party) | mihomo | YAML override, applied globally | `-Config auto` | Also needs service or admin mode for TUN |
+| sing-box (command line) | sing-box | Generated with `-t sing-box` | `-Config auto` | Run it as administrator for TUN |
 | v2rayN | Xray / sing-box | ✗ (different format) | `-NodesFile` | Kill switch and checker only; set DNS inside v2rayN |
 
 ## Three steps
