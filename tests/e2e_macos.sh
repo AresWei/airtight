@@ -26,8 +26,11 @@
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
-# A hosted CI runner talks to GitHub the whole time, so its open connections and DNS servers go in the
-# nodes file. The protected window is kept short and down always runs. Runs as a normal user with sudo.
+# A hosted CI runner talks to GitHub the whole time, so its open connections, its DNS servers and the
+# addresses of GitHub's runner services go in the nodes file. The runner keeps opening new connections, so
+# a long chaos or race phase (the nightly drill) is cut into stretches of at most SEG_MAX seconds with the
+# switch on: between them it is off for a moment and the new addresses are added. Down always runs. Runs as
+# a normal user with sudo.
 #
 #   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [--rounds 20] [--race-seconds 30]
 #   (the older forms still work: a bare ROUNDS argument, and RACE_SECONDS in the environment)
@@ -229,10 +232,47 @@ FIRST=$(echo $TCP_SITES | cut -d' ' -f1)
 echo "reachable before the switch: tcp [$TCP_SITES ] dns [$DNS_SITES ] stun [$STUN_OK]"
 
 GW=$(route -n get default | awk '/gateway:/{print $2}')
-{ $PROBE established; scutil --dns | awk '/nameserver\[[0-9]+\]/{print $3}' | grep -E '^[0-9.]+$'; } |
-  sort -u | grep -vxF -e 1.1.1.1 -e 8.8.8.8 -e "$EVIL" -e "${STUN_HOST:-none}" > "$W/keep.txt"
+# The hosts the runner talks to: GitHub's usual ones and any its own log names (its folder is next to the
+# listener program)
+runner_hosts() {
+  local l d
+  echo github.com api.github.com pipelines.actions.githubusercontent.com broker.actions.githubusercontent.com \
+    results-receiver.actions.githubusercontent.com token.actions.githubusercontent.com
+  l=$(ps -axo command= | awk '/Runner\.Listener/ && !/awk/ {print $1; exit}')
+  d=${l%/bin/*}/_diag
+  [[ -n $l && -d $d ]] || return 0
+  for f in $(ls -t "$d"/Runner_*.log 2>/dev/null | head -2); do grep -hoE 'https://[a-z0-9.-]+' "$f"; done |
+    sed 's,https://,,' | grep -E '(github|githubusercontent|githubapp)\.com$|\.windows\.net$' | sort -u | head -40
+}
+# Everything the runner needs, never a test address
+runner_addrs() {
+  { $PROBE established; scutil --dns | awk '/nameserver\[[0-9]+\]/{print $3}' | grep -E '^[0-9.]+$'
+    for h in $(runner_hosts); do
+      python3 -I -c 'import socket,sys; print(*{a[4][0] for a in socket.getaddrinfo(sys.argv[1], 443, socket.AF_INET)}, sep="\n")' "$h" 2>/dev/null
+    done; } | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' |
+    grep -vxF -e 1.1.1.1 -e 8.8.8.8 -e "$NODE" -e "$EVIL" -e "${STUN_HOST:-none}"
+}
+runner_addrs | sort -u > "$W/keep.txt"
 { cat "$W/keep.txt"; echo $NODE; } > "$W/nodes.txt"
 echo "nodes file: the test node and $(grep -c . "$W/keep.txt") runner address(es); gateway $GW"
+
+SEG_MAX=120
+LAST_UP=$SECONDS
+# breathe: the switch off for a few seconds so the runner's new connections get through, those addresses
+# kept, and on again as before. maybe_breathe NEED: breathe first if the next NEED seconds would make the
+# stretch with the switch on longer than SEG_MAX.
+breathe() {
+  local n0; n0=$(grep -c . "$W/keep.txt")
+  ks down
+  sleep 5
+  { cat "$W/keep.txt"; runner_addrs; } | sort -u > "$W/keep.new" && mv "$W/keep.new" "$W/keep.txt"
+  { cat "$W/keep.txt"; echo $NODE; } > "$W/nodes.txt"
+  ks up --nodes "$W/nodes.txt" --allow-lan-dns
+  sleep 1
+  LAST_UP=$SECONDS
+  echo "    (switch off for 5 s so the runner keeps GitHub: $(( $(grep -c . "$W/keep.txt") - n0 )) new runner address(es))"
+}
+maybe_breathe() { (( SECONDS - LAST_UP + $1 > SEG_MAX )) && breathe; return 0; }
 
 # A policy file adds options to every up: set it aside for the drill, and put it back at the end
 if [[ -e $STATE/policy || -L $STATE/policy ]]; then
@@ -248,6 +288,7 @@ check "  … made to run anyway, it sees the way out around the TUN is open" ok 
 start_core
 ks up --nodes "$W/nodes.txt" --allow-lan-dns
 sleep 1
+LAST_UP=$SECONDS
 
 echo "1. Apps cannot leave around the TUN"
 for s in $TCP_SITES; do check "TCP to $s blocked" blocked p tcp "$s" 443; done
@@ -280,6 +321,7 @@ echo "3. Chaos: kill the core $ROUNDS times"
 before=$LEAKS
 : > "$W/recovery.txt"
 for _ in $(seq "$ROUNDS"); do
+  maybe_breathe 10
   stop_core
   for s in $TCP_SITES; do count p tcp "$s" 443 1; done
   [[ -n $DNS_SITES ]] && count p dns "$(echo $DNS_SITES | cut -d' ' -f1)" 1
@@ -299,15 +341,22 @@ if [[ -s $W/recovery.txt ]]; then
 fi
 
 echo "4. Refresh race"
-# at least 10 reloads, and more until the race is over (a long nightly race keeps reloading)
-( n=0; end=$((SECONDS + RACE_SECONDS))
-  while [[ $n -lt 10 || $SECONDS -lt $end ]]; do sudo AIRTIGHT_LANG=en bash "$KS" refresh >/dev/null 2>&1; n=$((n + 1)); done ) &
-RPID=$!
-out=$($PROBE race "$RACE_SECONDS" "$FIRST" 443); race_rc=$?
-wait $RPID
-echo "    $out"
-a=$(echo "$out" | sed -n 's/.*attempts=\([0-9]*\).*/\1/p'); l=$(echo "$out" | sed -n 's/.*leaks=\([0-9]*\).*/\1/p')
-BLOCKED=$((BLOCKED + ${a:-0} - ${l:-0})); LEAKS=$((LEAKS + ${l:-0}))
+# in stretches of at most SEG_MAX seconds; in each, at least 10 reloads and more until it is over
+race_rc=0; left=$RACE_SECONDS
+while :; do
+  seg=$(( left < SEG_MAX ? left : SEG_MAX ))
+  maybe_breathe "$((seg + 10))"
+  ( n=0; end=$((SECONDS + seg))
+    while [[ $n -lt 10 || $SECONDS -lt $end ]]; do sudo AIRTIGHT_LANG=en bash "$KS" refresh >/dev/null 2>&1; n=$((n + 1)); done ) &
+  RPID=$!
+  out=$($PROBE race "$seg" "$FIRST" 443) || race_rc=1
+  wait $RPID
+  echo "    $out"
+  a=$(echo "$out" | sed -n 's/.*attempts=\([0-9]*\).*/\1/p'); l=$(echo "$out" | sed -n 's/.*leaks=\([0-9]*\).*/\1/p')
+  BLOCKED=$((BLOCKED + ${a:-0} - ${l:-0})); LEAKS=$((LEAKS + ${l:-0}))
+  left=$((left - seg))
+  (( left > 0 )) || break
+done
 if [[ $race_rc -eq 0 ]]; then echo "  PASS  nothing got out while the rules were reloaded"; else echo "  FAIL  connections got out while the rules were reloaded"; FAILED=1; fi
 check "still on after the race" ok test -n "$(sudo pfctl -a com.apple/250.Airtight -sr 2>/dev/null)"
 
