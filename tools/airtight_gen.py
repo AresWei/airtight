@@ -1027,6 +1027,8 @@ def _sb_valid(o: dict) -> dict:
     port = o.get("server_port", 0)
     if not isinstance(port, int) or not 0 <= port <= 65535:
         raise ValueError(T(f"port {port} is out of range", f"端口 {port} 超出范围"))
+    if not port and not o.get("server_ports"):
+        raise ValueError(T("no port", "缺少端口"))
     if o["type"] in ("vmess", "vless", "tuic") and not UUID_RE.match(str(o.get("uuid", ""))):
         raise ValueError(T("no valid uuid", "缺少有效的 uuid"))
     if o["type"] == "shadowsocks":
