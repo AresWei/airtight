@@ -25,7 +25,7 @@
 2. **Make your config and import it.** Answer four questions (where you are, which country sites should see, your landing if you have one, your app), then press **Import**: FlClash, Clash Verge Rev and Clash Party take it in one click, and Shadowrocket on your iPhone gets it from a QR code. Your subscription link stays on your computer.
 3. **Turn on protection.** On the **Protect** page, switch the kill switch on and run the leak test. From then on, if the proxy crashes or is closed, no app can reach the internet around it until it is back.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/app-protect-dark.png"><img src="docs/images/en/app-protect.png" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></picture></p>
+<p align="center"><img src="docs/images/en/app-protect.png#gh-light-mode-only" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"><img src="docs/images/en/app-protect-dark.png#gh-dark-mode-only" alt="The desktop app's Protect page: the kill switch on, a leak test with 2 attempts blocked and 0 out, the guard running" width="100%"></p>
 <p align="center"><sub><b>The Protect page</b>, switched on, right after a leak test (simulated status). Rendered by <code>tools/readme_shots.mjs</code>.</sub></p>
 
 **No install, 30 seconds:** with your proxy on, open the [leak checker](https://areswei.github.io/airtight/check/) (works in Safari on iPhone too). If it says *leaking*, paste your config into the [config audit](https://areswei.github.io/airtight/audit/) to see which line causes it. Both run entirely in your browser.
@@ -34,7 +34,7 @@
 
 Proxy rule sets live inside the client process. When that process crashes or is killed, its TUN routes disappear and your system **quietly falls back to your real connection**. Airtight adds the missing safety net at the operating-system firewall, ships configurations that close the common leak paths, and turns every protection into something you can test.
 
-<p align="center"><img src="docs/images/en/how-it-works.svg" alt="Traffic with the proxy running versus after the proxy is killed" width="100%"></p>
+<p align="center"><img src="docs/images/en/how-it-works.svg#gh-light-mode-only" alt="Traffic with the proxy running versus after the proxy is killed" width="100%"><img src="docs/images/en/how-it-works-dark.svg#gh-dark-mode-only" alt="Traffic with the proxy running versus after the proxy is killed" width="100%"></p>
 <p align="center"><sub><b>How it works.</b> Left: the proxy is running, so apps go through the TUN to the core and out via the first-hop node. Right: the core has been killed and the TUN is gone. Without Airtight, apps fall back to the network card and your real IP; with Airtight, the firewall on the card lets nothing out.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 | Leak | Usual cause | What Airtight does | Layer |
@@ -66,7 +66,7 @@ Then confirm the result with the [leak checker](https://areswei.github.io/airtig
 
 ## Where you are matters
 
-<p align="center"><img src="docs/images/en/regions.svg" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
+<p align="center"><img src="docs/images/en/regions.svg#gh-light-mode-only" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"><img src="docs/images/en/regions-dark.svg#gh-dark-mode-only" alt="Three region setups: default China split, full tunnel from China, and an overseas user with a Japanese exit" width="100%"></p>
 <p align="center"><sub><b>Where you are, and what websites see.</b> Each row is one <code>[region]</code> setup. Dark box = you and where you are; teal border = the proxy node and its region; the pill on the right is what websites see; the grey line is the setting that produces it.<br><b>Legend:</b> solid teal = through the proxy · dashed amber = direct, made by the proxy core itself, which the kill switch lets through.</sub></p>
 
 A `[region]` section in the profile says where you are and what should go direct:
@@ -89,7 +89,7 @@ Region pinning fixes the IP and DNS side; time zone, language and account histor
 
 ## Pick a topology
 
-<p align="center"><img src="docs/images/en/topologies.svg" alt="Five proxy topologies and the exit each one produces" width="100%"></p>
+<p align="center"><img src="docs/images/en/topologies.svg#gh-light-mode-only" alt="Five proxy topologies and the exit each one produces" width="100%"><img src="docs/images/en/topologies-dark.svg#gh-dark-mode-only" alt="Five proxy topologies and the exit each one produces" width="100%"></p>
 <p align="center"><sub><b>Topologies.</b> One row per preset. Dark box = your device; teal border = the hop whose IP websites see; the pill on the right is the resulting exit (teal = fixed, amber = may change); dashed arrow = traffic that stays on the provider node.</sub></p>
 
 "Provider" below means a commercial proxy subscription (called *airport* / 机场 in Chinese communities). A "landing" is the last hop the website sees, such as a residential IP or your own VPS.
@@ -170,7 +170,7 @@ probe_via = "ai"            # route the checker's probes through this group to t
 
 ### Extra protection for chain proxies
 
-<p align="center"><img src="docs/images/en/udp-trap.svg" alt="UDP bypassing the landing in a chain proxy" width="100%"></p>
+<p align="center"><img src="docs/images/en/udp-trap.svg#gh-light-mode-only" alt="UDP bypassing the landing in a chain proxy" width="100%"><img src="docs/images/en/udp-trap-dark.svg#gh-dark-mode-only" alt="UDP bypassing the landing in a chain proxy" width="100%"></p>
 <p align="center"><sub><b>The UDP trap.</b> Left: socks5 and http landings often can't carry UDP, so QUIC, WebRTC and calls leave from the provider node and the site sees two IPs. Right: Airtight refuses that service's UDP, so the site only ever sees the landing. Green = TCP through the landing; red dashed = UDP.<br><b>Legend:</b> green = protected path or allowed traffic · red = leak or blocked traffic · dashed grey = a component that has stopped.</sub></p>
 
 | Risk | How Airtight handles it |
@@ -200,12 +200,12 @@ The same commands on Linux, macOS and Windows:
 | `trust` / `untrust` / `networks` | Mark the current network as trusted (by the router's MAC address), unmark it, list them; used with `--trusted-lan` |
 | `policy set KEY VALUE --apply` | Options every `up` adds (`trusted-lan`, `allow-vpn`, on Linux / macOS `any-tun`, `tun`, on Windows `block-services`), kept in a file only root can change; the app's Networks and other VPNs card sets the same |
 
-<p align="center"><img src="docs/images/en/killswitch-commands.svg" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
+<p align="center"><img src="docs/images/en/killswitch-commands.svg#gh-light-mode-only" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"><img src="docs/images/en/killswitch-commands-dark.svg#gh-dark-mode-only" alt="Kill switch commands: detect, doctor, up, install, then status, refresh, pause and down" width="100%"></p>
 <p align="center"><sub><b>Kill switch commands.</b> Run the top row once, left to right; the bottom row is for day-to-day use. Bold = Linux / macOS command, grey = the Windows equivalent. Windows firewall rules persist across reboots on their own, so Windows has no install step.</sub></p>
 
 Options for `up`: `--allow-vpn HOST` lets another VPN reach its own server and nothing else; `--trusted-lan` opens the LAN only on networks marked with `trust`; on Linux and macOS only the TUN your config turns on is let out, and `--any-tun` lets out any TUN card. On Windows the new commands are `Selftest`, `InstallGuard`, `InstallHelper -User NAME`, `Trust` / `Untrust` / `Networks` and `Policy -Key K -Value V -Apply`, and the options `-AllowVpn`, `-TrustedLan` and `-BlockServices NAME` (see [background services on Windows](docs/windows.md)).
 
-<p align="center"><img src="docs/images/en/guard.png" alt="How the guard works: rules removed or widened are put back within 5 seconds; after a network change or a wake it runs the leak test and notifies you if anything got out" width="100%"></p>
+<p align="center"><img src="docs/images/en/guard.png#gh-light-mode-only" alt="How the guard works: rules removed or widened are put back within 5 seconds; after a network change or a wake it runs the leak test and notifies you if anything got out" width="100%"><img src="docs/images/en/guard-dark.png#gh-dark-mode-only" alt="How the guard works: rules removed or widened are put back within 5 seconds; after a network change or a wake it runs the leak test and notifies you if anything got out" width="100%"></p>
 <p align="center"><sub><b>What the guard does</b> once <code>guard-install</code> (<code>InstallGuard</code>) is run. Top: the rules are put back. Bottom: the automatic leak test and its two outcomes.</sub></p>
 
 ```bash
@@ -224,7 +224,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\killswitch\windows\airtight.ps1 Up -Config auto
 ```
 
-<p align="center"><img src="docs/images/en/killswitch-rules.svg" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
+<p align="center"><img src="docs/images/en/killswitch-rules.svg#gh-light-mode-only" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"><img src="docs/images/en/killswitch-rules-dark.svg#gh-dark-mode-only" alt="Table of outbound traffic the kill switch allows or blocks on Linux, macOS and Windows" width="100%"></p>
 <p align="center"><sub><b>What the kill switch lets out.</b> Rows are kinds of outbound traffic; ✓ green = allowed, ✗ red = blocked. Each column shows the rule or set that does it on that OS, in the names you'll see in <code>status</code> or the firewall UI.</sub></p>
 
 Besides the egress allowlist, the kill switch also:
@@ -250,8 +250,8 @@ What they check:
 
 The script ends with one of three verdicts: **sealed** (every check ran and passed), **leaking** (at least one leak), or **not proven** (no leak found, but a check could not run, so it is not a pass). Exit codes 0, 1 and 3.
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/en/checker-result-dark.png"><img src="docs/images/en/checker-result.png" alt="The leak checker on a phone after a run: Sealed, 7 of 7 passed (simulated data)" width="100%"></picture></p>
-<p align="center"><sub><b>The leak checker on a phone</b>: the real page after a run, its network answered with documentation addresses. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
+<p align="center"><img src="docs/images/en/checker-result.png#gh-light-mode-only" alt="The leak checker on two phones: one run sealed, 7 of 7 passed; one leaking, with the DNS resolver in the user's own country (simulated data)" width="100%"><img src="docs/images/en/checker-result-dark.png#gh-dark-mode-only" alt="The leak checker on two phones: one run sealed, 7 of 7 passed; one leaking, with the DNS resolver in the user's own country (simulated data)" width="100%"></p>
+<p align="center"><sub><b>The leak checker on a phone</b>: the real page after two runs, a sealed one and one with two leaks, each beside a row of what it found. The network is answered with documentation addresses. Ring and labels: teal = pass, red = leak found, amber = could not be decided (for example, the network was down), grey = skipped.</sub></p>
 
 ```bash
 python3 check/airtight_check.py
@@ -262,7 +262,7 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 
 ## How it's tested
 
-<p align="center"><img src="docs/images/en/tested.png" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"></p>
+<p align="center"><img src="docs/images/en/tested.png#gh-light-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"><img src="docs/images/en/tested-dark.png#gh-dark-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"></p>
 <p align="center"><sub><b>The numbers behind the checks below.</b></sub></p>
 
 Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.yml)):
