@@ -1,6 +1,7 @@
 // The web generator under Pyodide (the browser's Python): every target, both languages, and the saved profile.
-//   npm install pyodide@314.0.8 && node tests/test_web_pyodide.mjs
+//   npm install pyodide@314.0.8 js-yaml@5.5.0 && node tests/test_web_pyodide.mjs
 import { loadPyodide } from "pyodide";
+import * as yaml from "js-yaml";
 import fs from "node:fs";
 
 const py = await loadPyodide();
@@ -25,6 +26,15 @@ for (const lang of ["en", "zh"]) {
     console.log(`${ok ? "PASS" : "FAIL"} ${lang} ${target}${mixed ? " (English text in Chinese warnings)" : ""}`);
     failed += !ok;
   }
+}
+// sing-box: the page reads a pasted Clash subscription with js-yaml and hands the nodes over as JSON
+const nodes = yaml.load(fs.readFileSync("tests/fixtures/clash-subscription.yaml", "utf8")).proxies;
+for (const linux of [false, true]) {
+  const r = JSON.parse(web.run(JSON.stringify(profile("zh")), "sing-box", "zh", JSON.stringify(nodes), linux));
+  const cfg = r.ok ? JSON.parse(r.text) : {};
+  const ok = r.ok && cfg.outbounds.length > 5 && ("default_mark" in cfg.route) === linux;
+  console.log(`${ok ? "PASS" : "FAIL"} sing-box linux=${linux}${r.ok ? "" : " " + r.error}`);
+  failed += !ok;
 }
 const toml = web.to_toml(JSON.stringify(profile("en")));
 const back = py.runPython(`import tomllib, json; json.dumps(tomllib.loads(${JSON.stringify(toml)}))`);

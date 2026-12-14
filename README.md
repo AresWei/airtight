@@ -112,6 +112,8 @@ Every preset is generated in three formats:
 | **FlClash** / Verge (override script, subscription keeps updating) | mihomo JS | [`config/scripts/`](config/scripts/) |
 | **Shadowrocket** (iPhone / iPad / Mac) | `.conf` | [`config/shadowrocket/`](config/shadowrocket/) |
 
+sing-box (1.12 or later) has no subscription of its own, so it has no preset file: the generator reads your provider's nodes from its Clash subscription (`--nodes-from` takes the file or the link; in the web generator and the app, paste it or open the file) and writes them into the config.
+
 These presets use English group names such as `🛫 Front` and `🤖 AI`. The same presets with Chinese group names and comments are in [`config/zh-CN/`](config/zh-CN/) (from [`profiles/zh-CN/`](profiles/zh-CN/)).
 
 Replace `CHANGE_ME` and the example IPs, or copy a profile and generate your own:
@@ -120,6 +122,7 @@ Replace `CHANGE_ME` and the example IPs, or copy a profile and generate your own
 python3 tools/airtight_gen.py profiles/chain.toml -o my.yaml                    # mihomo YAML
 python3 tools/airtight_gen.py profiles/chain.toml -t mihomo-js -o my.js         # FlClash / Verge script
 python3 tools/airtight_gen.py profiles/chain.toml -t shadowrocket -o my.conf    # Shadowrocket
+python3 tools/airtight_gen.py profiles/chain.toml -t sing-box --nodes-from SUB -o my.json   # sing-box (add --linux on Linux)
 python3 tools/airtight_gen.py --list-services                                   # services you can route
 python3 tools/airtight_gen.py profiles/chain.toml --lang zh -o my.yaml          # Chinese group names and comments
 ```
@@ -306,7 +309,8 @@ The [acceptance workflow](.github/workflows/accept.yml) also installs the real `
 - [x] Kill switch that puts itself back (guard), with a leak self-test and a leak notification
 - [x] Kill-switch drills on Windows and macOS in CI
 - [x] Signed in-app updates
-- [ ] Stash and sing-box output
+- [x] sing-box output, and a kill switch that reads sing-box configs
+- [ ] Stash output
 - [ ] OpenWrt gateway mode
 
 ## Contributing

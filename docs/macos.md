@@ -14,6 +14,7 @@
 | FlClash | mihomo | Override script / imported config | `--config auto` | Keep DNS override entries empty; see the [FlClash guide](flclash.md) |
 | Shadowrocket | Shadowrocket | `config/shadowrocket/*.conf` | `--nodes nodes.txt` | Same steps as the [iPhone guide](ios.md) |
 | Plain mihomo (launchd) | mihomo | As `config.yaml` | `--config auto` | Advanced |
+| sing-box (its app or the command line) | sing-box | Generated with `-t sing-box`, or imported from the [app](app.md) | `--config FILE` (`auto` finds a running command-line core) | Direct sites need the core to run as root |
 
 ## Three steps
 

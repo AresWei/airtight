@@ -9,11 +9,15 @@ import json
 import airtight_gen as gen
 
 
-def run(profile_json: str, target: str, lang: str) -> str:
-    """Profile (JSON) → {"ok", "text", "warnings", "notes"} or {"ok": false, "error"}."""
+def run(profile_json: str, target: str, lang: str, nodes_json: str = "null", linux: bool = False) -> str:
+    """Profile (JSON) → {"ok", "text", "warnings", "notes"} or {"ok": false, "error"}.
+
+    nodes_json: for sing-box, the provider's nodes the page read from a pasted subscription (a Clash
+    subscription's proxies or a sing-box one's outbounds); linux: the sing-box config runs on Linux."""
     gen.ZH = lang == "zh"  # messages follow the page language
     try:
-        text, warnings, notes = gen.generate(json.loads(profile_json), target, "airtight.toml", lang)
+        text, warnings, notes = gen.generate(json.loads(profile_json), target, "airtight.toml", lang,
+                                             nodes=json.loads(nodes_json), linux=bool(linux))
     except (gen.ProfileError, KeyError, ValueError) as e:
         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
     return json.dumps({"ok": True, "text": text, "warnings": warnings, "notes": notes}, ensure_ascii=False)

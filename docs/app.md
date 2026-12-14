@@ -45,6 +45,7 @@ Answer the four questions, choose your app, and press **Import**.
 |---|---|
 | FlClash, Clash Verge Rev, Clash Party | The app opens and offers to add the profile "Airtight". Select it and turn on TUN |
 | Other mihomo clients | You get a local address to add as a profile |
+| sing-box | The sing-box app offers to add the remote profile "Airtight". Select it and start |
 | Shadowrocket (iPhone) | A QR code. Scan it with the iPhone's Camera and open the link in Shadowrocket |
 
 How the config travels:
@@ -52,7 +53,7 @@ How the config travels:
 - **To a proxy app on this computer:** it is fetched from `127.0.0.1`, under an address that starts with a random secret. There is no server anywhere else. Your subscription link and landing password are written into the config and stay on this machine.
 - **To an iPhone:** the phone fetches it from this computer over your Wi-Fi, on a fresh address that stops working after five minutes. On the local network the file is not encrypted, so on a shared or public Wi-Fi download the file and use AirDrop instead.
 
-One-click import uses the full config file, which downloads your subscription itself, so it needs your subscription link. The proxy app updates the profile from the same local address; keep Airtight open when it does, or change your answers and import again.
+One-click import uses the full config file, which downloads your subscription itself, so it needs your subscription link. sing-box cannot download a subscription, so for it the app downloads your Clash subscription once (or you paste it or open the file) and puts the nodes in the config: import again when your provider changes its nodes. The proxy app updates the profile from the same local address; keep Airtight open when it does, or change your answers and import again.
 
 ## Protect: the kill switch and the self-test
 

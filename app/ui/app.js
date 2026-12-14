@@ -26,6 +26,8 @@
     party: { name: "Clash Party", scheme: "mihomo" },
     mihomo: { name: "mihomo", scheme: null },
   };
+  // sing-box's apps (Android, Apple) import a remote profile, which they refresh from this computer
+  const singboxLink = (url) => `sing-box://import-remote-profile?url=${encodeURIComponent(url)}#Airtight`;
   const css = document.createElement("style");
   css.textContent = `
     #app-actions { margin-top: 16px; padding: 14px 16px; background: var(--item, #fff); border: 1px solid var(--seam); border-radius: 12px; display: grid; gap: 10px; }
@@ -66,6 +68,28 @@
                                              .replace(/in your browser|在你的浏览器里/, (m) => (/in/.test(m) ? "inside this app" : "在本应用内"));
     const yaml = document.querySelector('input[name=kind][value=yaml]');
     if (yaml) { yaml.checked = true; yaml.dispatchEvent(new Event("input", { bubbles: true })); }
+    // sing-box: the app can download the subscription itself (a web page cannot: providers send no CORS headers)
+    const sb = document.getElementById("sb-sub");
+    if (sb) {
+      const row = document.createElement("div");
+      row.className = "sb-file";
+      row.innerHTML = `<input type="url" id="sb-url" spellcheck="false" placeholder="${t("Or your Clash subscription link: https://…", "或填写 Clash 订阅链接：https://…")}" style="flex:1;min-width:220px">
+        <button type="button" class="secondary" id="sb-fetch">${t("Download", "下载")}</button><span id="sb-fetch-out"></span>`;
+      sb.closest("label").after(row);
+      document.getElementById("sb-fetch").onclick = async () => {
+        const out = document.getElementById("sb-fetch-out"), url = document.getElementById("sb-url").value.trim();
+        if (!url) return;
+        out.textContent = t("Downloading…", "正在下载…");
+        try {
+          sb.value = await invoke("fetch_subscription", { url });
+          out.textContent = "";
+          sb.dispatchEvent(new Event("input", { bubbles: true }));
+        } catch (err) {
+          out.textContent = t(`Could not download it (${err}). Open the link in a browser and paste what it shows.`,
+                              `下载失败（${err}）。请在浏览器里打开这个链接，把显示的内容粘贴进来。`);
+        }
+      };
+    }
   });
 
   function render(note) {
@@ -83,6 +107,15 @@
         <div class="go"><button type="button" class="primary" id="app-share">${t("Show the QR code", "显示二维码")}</button></div>
         <div id="app-out"></div>`;
       document.getElementById("app-share").onclick = share;
+      return;
+    }
+    if (last.app === "singbox") {
+      box.innerHTML = `<h3>${t("One-click import", "一键导入")}</h3>
+        <p>${t("The sing-box app gets the config from this computer (127.0.0.1) and refreshes it from here while this app is open. Nothing is uploaded. On the command line, download the file instead.",
+               "sing-box App 从这台电脑（127.0.0.1）获取配置，本应用打开时会从这里更新。不会上传任何内容。命令行请改为下载文件。")}</p>
+        <div class="go"><button type="button" class="primary" id="app-import">${t("Import into sing-box", "导入 sing-box")}</button></div>
+        <div id="app-out">${note || ""}</div>`;
+      document.getElementById("app-import").onclick = importSingbox;
       return;
     }
     const c = CLIENTS[last.app] || CLIENTS.mihomo;
@@ -118,6 +151,19 @@
       } else {
         out.innerHTML = `<p><code>${esc(url)}</code></p>`;
       }
+    } catch (err) {
+      out.innerHTML = `<p class="warn">${esc(err)}</p>`;
+    }
+  }
+
+  async function importSingbox() {
+    const out = document.getElementById("app-out");
+    try {
+      const url = await invoke("publish", { name: "airtight.json", text: last.text });
+      await invoke("open_link", { url: singboxLink(url) });
+      out.innerHTML = `<p>${t("sing-box should now offer to add the profile “Airtight”. Select it and start, then run the leak check. Change your answers here and import again to update it.",
+                              "sing-box 现在应该会提示添加配置「Airtight」。选中后启动，然后运行泄漏检测。在这里修改答案后重新导入即可更新。")}</p>
+        <p>${t("Nothing happened? In sing-box, add a remote profile with this address:", "没有反应？请在 sing-box 里用这个地址添加远程配置：")}<br><code>${esc(url)}</code></p>`;
     } catch (err) {
       out.innerHTML = `<p class="warn">${esc(err)}</p>`;
     }
