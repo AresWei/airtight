@@ -928,17 +928,9 @@ def clash_to_singbox(p: dict) -> dict:
     base: dict = {"tag": name, "server": str(p.get("server", "")), "server_port": int(p.get("port", 0) or 0)}
     if not base["server"] or not base["server_port"] and kind not in ("hysteria2", "hy2"):   # Hysteria 2 may give ports
         raise ValueError(T(f"{name}: no server or port", f"{name}：缺少 server 或 port"))
-    if not 0 <= base["server_port"] <= 65535:
-        raise ValueError(T(f"{name}: port {base['server_port']} is out of range", f"{name}：端口 {base['server_port']} 超出范围"))
-    if kind in ("vmess", "vless", "tuic") and not UUID_RE.match(str(p.get("uuid", ""))):
-        raise ValueError(T(f"{name}: no valid uuid", f"{name}：缺少有效的 uuid"))
     tcp_only = p.get("udp") is False
     if kind == "ss":
         o = {"type": "shadowsocks", **base, "method": str(p.get("cipher", "")), "password": str(p.get("password", ""))}
-        if o["method"] not in SB_SS_METHODS:
-            raise ValueError(T(f"{name}: sing-box has no cipher {o['method'] or '?'}", f"{name}：sing-box 没有加密方式 {o['method'] or '?'}"))
-        if o["method"].startswith("2022-") and not _ss2022_key_ok(o["method"], o["password"]):
-            raise ValueError(T(f"{name}: the 2022 key is not base64 of the right length", f"{name}：2022 密钥不是正确长度的 base64"))
         plugin = p.get("plugin")
         if plugin:
             po = _opts(p, "plugin-opts")
@@ -1027,6 +1019,22 @@ def clash_to_singbox(p: dict) -> dict:
         raise ValueError(T(f"{name}: sing-box has no {kind or '?'} outbound", f"{name}：sing-box 没有 {kind or '?'} 类型的出站"))
     if tcp_only and o["type"] in ("shadowsocks", "vmess", "vless", "trojan", "socks", "anytls"):
         o["network"] = "tcp"
+    return _sb_valid(o)
+
+
+def _sb_valid(o: dict) -> dict:
+    """The outbound, if sing-box would start with it; ValueError (and why) if one bad node would stop the whole config."""
+    port = o.get("server_port", 0)
+    if not isinstance(port, int) or not 0 <= port <= 65535:
+        raise ValueError(T(f"port {port} is out of range", f"端口 {port} 超出范围"))
+    if o["type"] in ("vmess", "vless", "tuic") and not UUID_RE.match(str(o.get("uuid", ""))):
+        raise ValueError(T("no valid uuid", "缺少有效的 uuid"))
+    if o["type"] == "shadowsocks":
+        method = str(o.get("method", ""))
+        if method not in SB_SS_METHODS:
+            raise ValueError(T(f"sing-box has no cipher {method or '?'}", f"sing-box 没有加密方式 {method or '?'}"))
+        if method.startswith("2022-") and not _ss2022_key_ok(method, str(o.get("password", ""))):
+            raise ValueError(T("the 2022 key is not base64 of the right length", "2022 密钥不是正确长度的 base64"))
     return o
 
 
@@ -1042,11 +1050,11 @@ def singbox_nodes(nodes: list) -> tuple[list[dict], list[str]]:
             if "tag" in n:   # already a sing-box outbound: keep it, without links to outbounds or resolvers it brought along
                 if not isinstance(n["tag"], str) or not n["tag"]:
                     raise ValueError(T("a node without a name", "一个没有名字的节点"))
-                o = {k: v for k, v in n.items() if k not in ("detour", "domain_resolver")}
+                o = _sb_valid({k: v for k, v in n.items() if k not in ("detour", "domain_resolver")})
             else:
                 o = clash_to_singbox(n)
         except (ValueError, TypeError, AttributeError, KeyError) as e:
-            name, msg = str(n.get("name", "")), str(e)
+            name, msg = str(n.get("name") or n.get("tag") or ""), str(e)
             skipped.append(msg if not name or msg.startswith(name) else f"{name}: {msg}")
             continue
         if o["tag"] in seen:
@@ -1162,7 +1170,8 @@ def render_singbox(model: dict, nodes: list | None, linux: bool = False) -> tupl
                                  "sing-box 不能自己从机场订阅里取节点：请提供机场节点（--nodes-from，Clash 或 sing-box 订阅的文件或链接）"))
         if not picked:
             raise ProfileError(T("No provider node is left after the filters (junk names, landings, region): "
-                                 "the front group would be empty", "按过滤条件（无效节点、落地、地区）筛完后没有剩下机场节点：前置组会是空的"))
+                                 "the front group would be empty", "按过滤条件（无效节点、落地、地区）筛完后没有剩下机场节点：前置组会是空的")
+                               + "".join(f"\n  {x}" for x in w))
         provider = [o["tag"] for o in picked]
         node_outbounds = picked
     else:

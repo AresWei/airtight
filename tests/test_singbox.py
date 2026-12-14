@@ -230,13 +230,15 @@ hostile = [{"name": "c20", "type": "ss", "server": "192.0.2.1", "port": 1, "ciph
            {"type": "socks", "tag": 5, "server": "192.0.2.1", "server_port": 1},
            {"type": "socks", "tag": "sb", "server": "192.0.2.1", "server_port": 1, "detour": "proxy", "domain_resolver": "dns-direct"},
            {"name": "hy", "type": "hy2", "server": "192.0.2.1", "port": 443, "password": "x", "up": "1 Gbps", "down": "500 Kbps"},
+           {"type": "shadowsocks", "tag": "sb-c20", "server": "192.0.2.1", "server_port": 1, "method": "chacha20", "password": "x"},
+           {"type": "vless", "tag": "sb-uuid", "server": "192.0.2.1", "server_port": 1, "uuid": "bad"},
            {"name": "ok", "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"}]
 profile = tomllib.loads((ROOT / "profiles/chain.toml").read_text(encoding="utf-8"))
 text, warns, _ = gen.generate(profile, "sing-box", "chain.toml", "en", nodes=hostile)
 cfg = json.loads(text)
 tags = {o["tag"] for o in cfg["outbounds"]}
 hy = next(o for o in cfg["outbounds"] if o["tag"] == "hy")
-problems = [t for t in ("c20", "k2022", "tuic4", "bigport", "pin") if t in tags]
+problems = [t for t in ("c20", "k2022", "tuic4", "bigport", "pin", "sb-c20", "sb-uuid") if t in tags]
 problems += [] if {"wsbad", "sb", "hy", "ok"} <= tags else ["a usable node was dropped"]
 problems += [] if hy.get("up_mbps") == 1000 and "down_mbps" not in hy else [f"bandwidth {hy}"]
 problems += [] if "detour" not in next(o for o in cfg["outbounds"] if o["tag"] == "sb") else ["a copied node kept its detour"]

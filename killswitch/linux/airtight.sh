@@ -262,6 +262,7 @@ function open_(c) {
 function close_(c,   a, m, p) {
   if (d < 1 || (c == "}") != (T[d] == "{")) fail("brackets that don't match")
   if (d == 3 && K[2] == "outbounds" && OB["tag"] != "") {
+    if (OB["tag"] in TYPE) fail("two outbounds with the same tag")   # sing-box refuses this: here it can only be a misreading
     TYPE[OB["tag"]] = OB["type"]
     if (OB["server"] != "") { NN++; NS[NN] = OB["server"]; ND[NN] = OB["detour"] }
   }

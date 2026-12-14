@@ -369,6 +369,7 @@ function open_(c) {
 function close_(c,   a, m, p) {
   if (d < 1 || (c == "}") != (T[d] == "{")) fail("brackets that don't match")
   if (d == 3 && K[2] == "outbounds" && OB["tag"] != "") {
+    if (OB["tag"] in TYPE) fail("two outbounds with the same tag")   # sing-box refuses this: here it can only be a misreading
     TYPE[OB["tag"]] = OB["type"]
     if (OB["server"] != "") { NN++; NS[NN] = OB["server"]; ND[NN] = OB["detour"] }
   }
@@ -454,7 +455,9 @@ opt_value() {
   local re=" ($2)[ =](.*)" v
   [[ $1 =~ $re ]] || return 0
   v=${BASH_REMATCH[2]}
-  printf '%s' "${v%% -[a-zA-Z-]*}"
+  v=${v%% -[a-zA-Z-]*}
+  [[ $v =~ ^(.*)\ (run|check|format|merge)$ ]] && v=${BASH_REMATCH[1]}   # sing-box -c FILE run: global options come first
+  printf '%s' "$v"
 }
 
 core_args() {  # pid → "dir<TAB>file" (mihomo: -d DIR -f FILE; sing-box: -D/--directory DIR, -c/--config FILE,

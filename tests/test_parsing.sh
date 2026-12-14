@@ -65,11 +65,13 @@ for os in ${TEST_OS:-linux macos}; do
   tf=$("${BASH_BIN:-bash}" "$K" nodes --config tests/fixtures/sing-box-tricky.json 2>/dev/null | tr '\n' ' ')
   tl=$("${BASH_BIN:-bash}" "$K" landings --config tests/fixtures/sing-box-tricky.json 2>/dev/null | tr '\n' ' ')
   bad=$(mktemp); printf '{"outbounds": [{"type": "socks", "tag": "a", "server": "192.0.2.5"} {"type": "socks"}]}' > "$bad"
+  dup=$(mktemp); printf '{"outbounds": [{"type": "selector", "tag": "p\\bq", "outbounds": ["n"]}, {"type": "socks", "tag": "L", "server": "203.0.113.9", "detour": "p\\bq"}, {"type": "direct", "tag": "pbq"}]}' > "$dup"
   if [[ $tf != "198.51.100.1 198.51.100.2 " || $tl != "203.0.113.10 203.0.113.11 203.0.113.9 " ]] ||
-     "${BASH_BIN:-bash}" "$K" nodes --config "$bad" >/dev/null 2>&1; then
+     "${BASH_BIN:-bash}" "$K" nodes --config "$bad" >/dev/null 2>&1 || "${BASH_BIN:-bash}" "$K" nodes --config "$dup" >/dev/null 2>&1; then
+    rm -f "$dup"
     rm -f "$bad"; echo "FAIL [$os]: sing-box tricky <$tf> <$tl> or a broken config was read"; exit 1
   fi
-  rm -f "$bad"
+  rm -f "$bad" "$dup"
   # a big subscription reads in about linear time (macOS awk took minutes for 300 nodes when each character was a substr)
   big=$(mktemp)
   { printf '{"outbounds": ['; for ((k = 1; k <= 400; k++)); do
@@ -94,9 +96,9 @@ eval "$(sed -n '/^opt_value() {/,/^}/p' killswitch/macos/airtight.sh)"
 args='/opt/homebrew/opt/sing-box/bin/sing-box run --config /opt/homebrew/etc/sing-box/config.json --directory /opt/homebrew/var/lib/sing-box'
 got="$(opt_value "$args" '-f|-c|--config')|$(opt_value "$args" '-d|-D|--directory')|$(opt_value "$args" '-C|--config-directory')"
 args2='/Applications/X.app/mihomo -d /Users/a/Library/Application Support/x -f /Users/a/Library/Application Support/x/c.yaml'
-got2="$(opt_value "$args2" '-d|-D|--directory')|$(opt_value "$args2" '-f|-c|--config')|$(opt_value "sing-box run -C /etc/sb --config=/etc/sb/a.json" '-f|-c|--config')"
+got2="$(opt_value "$args2" '-d|-D|--directory')|$(opt_value "$args2" '-f|-c|--config')|$(opt_value "sing-box run -C /etc/sb --config=/etc/sb/a.json" '-f|-c|--config')|$(opt_value "sing-box -C /etc/sing-box run" '-C|--config-directory')"
 if [[ $got != "/opt/homebrew/etc/sing-box/config.json|/opt/homebrew/var/lib/sing-box|" ||
-      $got2 != "/Users/a/Library/Application Support/x|/Users/a/Library/Application Support/x/c.yaml|/etc/sb/a.json" ]]; then
+      $got2 != "/Users/a/Library/Application Support/x|/Users/a/Library/Application Support/x/c.yaml|/etc/sb/a.json|/etc/sing-box" ]]; then
   echo "FAIL [macos]: core options <$got> <$got2>"; exit 1
 fi
 echo "PASS [macos] core options"
