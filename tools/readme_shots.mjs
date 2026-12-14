@@ -415,6 +415,55 @@ function checkerHero(t, lang, ok, bad, c = C) {
 </body></html>`;
 }
 
+// The banner at the top of both READMEs (also the repository's social preview): the name, the promise, and the
+// leak check's answer with its seven checks, as the checker page names them
+function social() {
+  const c = D;
+  const rows = [["Single exit", "one IP"], ["Expected exit", "= landing"], ["UDP exit", "= TCP exit"], ["WebRTC local address", "hidden"],
+    ["IPv6", "no exit"], ["DNS resolver", "abroad"], ["Time zone and language", "match"]];
+  const tick = `<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="10" fill="${c.sealed}" opacity=".16"/><path d="M5.8 10.3l2.7 2.7 5.7-6" fill="none" stroke="${c.sealed}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const R = 34, L = 2 * Math.PI * R, seg = L / 7;
+  const arcs = rows.map((_, i) => `<circle cx="44" cy="44" r="${R}" fill="none" stroke="${c.sealed}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${seg - 9} ${L}" stroke-dashoffset="${-(i * seg + 4.5)}" transform="rotate(-90 44 44)"/>`).join("");
+  return base(1280, 640, "en", c) + `<style>
+  body { background: radial-gradient(900px 560px at 86% 30%, rgba(61,191,168,.13), transparent 62%), linear-gradient(160deg, #0F1A24 0%, #0A1118 100%); }
+  .left { position: absolute; left: 84px; top: 0; bottom: 0; width: 680px; display: flex; flex-direction: column; justify-content: center; }
+  .over { display: flex; align-items: center; gap: 14px; font: 500 14px/1 ${MONO}; letter-spacing: .16em; color: ${c.sealed}; }
+  .over::before { content: ""; width: 34px; height: 2px; background: ${c.sealed}; }
+  h1 { font-size: 124px; line-height: 1; letter-spacing: -.045em; font-weight: 800; margin: 26px 0 26px -5px; color: #F4F7F9; }
+  h1 b { color: ${c.sealed}; }
+  .tag { font-size: 33px; line-height: 1.22; font-weight: 650; letter-spacing: -.015em; color: #F4F7F9; }
+  .tag span { color: ${c.muted}; }
+  .sub { margin-top: 20px; font-size: 19px; line-height: 1.5; color: ${c.muted}; max-width: 560px; }
+  .chips { margin-top: 34px; display: flex; gap: 10px; }
+  .chips span { white-space: nowrap; font: 500 13.5px/1 ${MONO}; color: #C6D2DC; border: 1px solid ${c.seam}; border-radius: 999px; padding: 9px 13px; background: rgba(255,255,255,.02); }
+  .url { margin-top: 26px; font: 500 13.5px/1 ${MONO}; color: #6F8292; }
+  .card { position: absolute; left: 800px; top: 62px; width: 396px; border-radius: 22px; padding: 26px 28px 20px;
+    background: linear-gradient(180deg, #17242F, #131E28); border: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 50px 100px -30px rgba(0,0,0,.75), 0 0 0 6px rgba(255,255,255,.02); }
+  .head { display: flex; align-items: center; gap: 20px; padding-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,.07); }
+  .head small { display: block; font: 500 11.5px/1 ${MONO}; letter-spacing: .16em; color: ${c.muted}; }
+  .head strong { display: block; font-size: 38px; line-height: 1.1; letter-spacing: -.02em; color: ${c.sealed}; margin: 7px 0 4px; }
+  .head em { font-style: normal; font-size: 14px; color: ${c.muted}; }
+  .row { display: flex; align-items: center; gap: 13px; height: 48px; border-bottom: 1px solid rgba(255,255,255,.055); font-size: 16px; font-weight: 550; color: ${c.ink}; }
+  .row:last-child { border-bottom: 0; }
+  .row code { margin-left: auto; font: 500 12.5px/1 ${MONO}; color: ${c.muted}; }
+</style></head><body>
+  <div class="left">
+    <div class="over">OPEN SOURCE · MIT</div>
+    <h1>Airtight<b>.</b></h1>
+    <p class="tag">Your proxy can crash.<br><span>Your real IP still stays home.</span></p>
+    <p class="sub">A leak-proof layer for Clash / mihomo, sing-box and Shadowrocket: configs, an OS-level kill switch, and a leak checker that proves it.</p>
+    <div class="chips"><span>mihomo</span><span>sing-box</span><span>Clash Verge Rev</span><span>Shadowrocket</span><span>Win · macOS · Linux</span></div>
+    <p class="url">github.com/AresWei/airtight</p>
+  </div>
+  <div class="card">
+    <div class="head"><svg viewBox="0 0 88 88" width="88" height="88">${arcs}<path d="M31 45l9 9 18-19" fill="none" stroke="${c.sealed}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><small>LEAK CHECK</small><strong>Sealed</strong><em>7 of 7 passed</em></div></div>
+    ${rows.map(([a, b]) => `<div class="row">${tick}<span>${a}</span><code>${b}</code></div>`).join("")}
+  </div>
+</body></html>`;
+}
+
 async function render(browser, html, w, h, file) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
@@ -432,6 +481,8 @@ async function render(browser, html, w, h, file) {
 }
 
 const browser = await chromium.launch();
+await render(browser, social(), 1280, 640, path.join(out, "social-preview.png"));
+if (process.env.ONLY === "social") { await browser.close(); process.exit(0); }
 for (const lang of ["en", "zh"]) {
   const t = T[lang];
   await render(browser, hero(t, lang, await protectShot(browser, lang, false)), 1280, 720, path.join(out, lang, "app-protect.png"));
