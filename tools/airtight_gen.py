@@ -492,7 +492,8 @@ def compile_profile(profile: dict, strict: bool) -> dict:
             g.update({"url": TEST_URL, "interval": 120, "lazy": False})
             warnings.append(T(f"Service {key} has several landings; they are used as same-region backups, and mixing regions changes the exit country", f"服务 {key} 配置了多个落地，作为同地区备份使用；不同地区会导致出口国家变化"))
         groups.append(g)
-        resolved.append({"key": key, "name": gname, "members": members, "type": gtype, "udp_block": udp_block})
+        resolved.append({"key": key, "name": gname, "members": members, "type": gtype, "udp_block": udp_block,
+                         "matchers": list(matchers)})
         if udp_block:
             udp_blocked.append(key)
             for m in matchers:
@@ -554,6 +555,7 @@ def compile_profile(profile: dict, strict: bool) -> dict:
         "probe": all_services[probe][0] if probe else None,
         "custom": dict(custom),
         "sr": profile.get("shadowrocket", {}),
+        "front_pool": pool, "front_group": front_group,
         "needs_subscription": front_source == "airport" and not subscription,
         "region": region,
     }
@@ -792,6 +794,419 @@ def render_shadowrocket(model: dict, source: str) -> tuple[str, list[str]]:
     return "\n".join(lines) + "\n", notes
 
 
+# ---------------------------------------------------------------- render: sing-box JSON (1.12 and later)
+# sing-box has no subscription of its own: provider nodes come in as a list (a Clash subscription's proxies,
+# or a sing-box subscription's outbounds), and the front groups list them by name.
+SB_GEOSITE = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-{}.srs"
+SB_GEOIP = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-{}.srs"
+SB_NODE_TYPES = {"shadowsocks", "vmess", "vless", "trojan", "hysteria2", "tuic", "socks", "http", "anytls", "hysteria"}
+SB_FAKEIP_LOCAL = ["lan", "local", "localhost", "home.arpa"]      # fake-ip-filter names that stay on the LAN
+SB_FAKEIP_REAL = ["msftconnecttest.com", "msftncsi.com", "pool.ntp.org"]  # real answers, from the remote DoH
+SB_FAKEIP_REGEX = [r"^time\.[^.]+\.(com|gov)$"]
+
+
+def _sb_tls(p: dict, default_on: bool = False, sni_key: str = "servername") -> dict | None:
+    on = bool(p.get("tls", default_on))
+    reality = p.get("reality-opts")
+    if not on and not reality:
+        return None
+    t: dict = {"enabled": True}
+    sni = p.get(sni_key) or p.get("sni") or p.get("servername")
+    if sni:
+        t["server_name"] = str(sni)
+    if p.get("skip-cert-verify"):
+        t["insecure"] = True
+    if p.get("alpn"):
+        t["alpn"] = [str(a) for a in (p["alpn"] if isinstance(p["alpn"], list) else [p["alpn"]])]
+    fp = p.get("client-fingerprint")
+    if reality:
+        t["reality"] = {"enabled": True, "public_key": str(reality.get("public-key", ""))}
+        if reality.get("short-id") is not None:
+            t["reality"]["short_id"] = str(reality["short-id"])
+        fp = fp or "chrome"  # REALITY needs a uTLS fingerprint
+    if fp:
+        t["utls"] = {"enabled": True, "fingerprint": str(fp)}
+    return t
+
+
+def _sb_transport(p: dict) -> dict | None:
+    net = p.get("network", "tcp")
+    if net == "ws":
+        o = p.get("ws-opts", {}) or {}
+        t: dict = {"type": "ws", "path": str(o.get("path", "/"))}
+        if o.get("headers"):
+            t["headers"] = {str(k): str(v) for k, v in o["headers"].items()}
+        if o.get("max-early-data"):
+            t["max_early_data"] = int(o["max-early-data"])
+            t["early_data_header_name"] = str(o.get("early-data-header-name", "Sec-WebSocket-Protocol"))
+        return t
+    if net == "grpc":
+        o = p.get("grpc-opts", {}) or {}
+        return {"type": "grpc", "service_name": str(o.get("grpc-service-name", ""))}
+    if net == "h2":
+        o = p.get("h2-opts", {}) or {}
+        t = {"type": "http", "path": str(o.get("path", "/"))}
+        if o.get("host"):
+            t["host"] = [str(h) for h in o["host"]]
+        return t
+    if net == "http":
+        o = p.get("http-opts", {}) or {}
+        t = {"type": "http", "method": str(o.get("method", "GET"))}
+        path = o.get("path")
+        if path:
+            t["path"] = str(path[0] if isinstance(path, list) else path)
+        hosts = (o.get("headers", {}) or {}).get("Host")
+        if hosts:
+            t["host"] = [str(h) for h in (hosts if isinstance(hosts, list) else [hosts])]
+        return t
+    if net == "httpupgrade":
+        o = p.get("http-upgrade-opts", p.get("ws-opts", {})) or {}
+        t = {"type": "httpupgrade", "path": str(o.get("path", "/"))}
+        host = (o.get("headers", {}) or {}).get("Host") or o.get("host")
+        if host:
+            t["host"] = str(host)
+        return t
+    if net in ("tcp", None, ""):
+        return None
+    raise ValueError(T(f"transport {net!r} has no sing-box equivalent", f"传输方式 {net!r} 在 sing-box 中没有对应"))
+
+
+def _sb_ports(v) -> list[str]:
+    """mihomo's ports ("443,20000-30000") → sing-box server_ports (["443", "20000:30000"])."""
+    out = []
+    for part in str(v).replace("/", ",").split(","):
+        part = part.strip()
+        if part:
+            out.append(part.replace("-", ":") if "-" in part else f"{part}:{part}")
+    return out
+
+
+def clash_to_singbox(p: dict) -> dict:
+    """One Clash / mihomo proxy → one sing-box outbound. ValueError if sing-box can't carry it."""
+    kind = str(p.get("type", "")).lower()
+    name = str(p.get("name", ""))
+    if not name:
+        raise ValueError(T("a node without a name", "一个没有名字的节点"))
+    base: dict = {"tag": name, "server": str(p.get("server", "")), "server_port": int(p.get("port", 0) or 0)}
+    if not base["server"] or not base["server_port"] and kind != "hysteria2":
+        raise ValueError(T(f"{name}: no server or port", f"{name}：缺少 server 或 port"))
+    tcp_only = p.get("udp") is False
+    if kind == "ss":
+        o = {"type": "shadowsocks", **base, "method": str(p.get("cipher", "")), "password": str(p.get("password", ""))}
+        plugin = p.get("plugin")
+        if plugin:
+            po = p.get("plugin-opts", {}) or {}
+            if plugin == "obfs":
+                o["plugin"] = "obfs-local"
+                opts = [f"obfs={po.get('mode', 'http')}"] + ([f"obfs-host={po['host']}"] if po.get("host") else [])
+            elif plugin == "v2ray-plugin":
+                o["plugin"] = "v2ray-plugin"
+                opts = [f"mode={po.get('mode', 'websocket')}"] + ([f"host={po['host']}"] if po.get("host") else []) \
+                    + ([f"path={po['path']}"] if po.get("path") else []) + (["tls"] if po.get("tls") else [])
+            else:
+                raise ValueError(T(f"{name}: shadowsocks plugin {plugin!r} has no sing-box equivalent",
+                                   f"{name}：shadowsocks 插件 {plugin!r} 在 sing-box 中没有对应"))
+            o["plugin_opts"] = ";".join(opts)
+        if p.get("udp-over-tcp"):
+            o["udp_over_tcp"] = True
+    elif kind == "vmess":
+        o = {"type": "vmess", **base, "uuid": str(p.get("uuid", "")), "security": str(p.get("cipher", "auto")),
+             "alter_id": int(p.get("alterId", 0) or 0)}
+        tls = _sb_tls(p)
+        if tls:
+            o["tls"] = tls
+        tr = _sb_transport(p)
+        if tr:
+            o["transport"] = tr
+    elif kind == "vless":
+        o = {"type": "vless", **base, "uuid": str(p.get("uuid", ""))}
+        if p.get("flow"):
+            o["flow"] = str(p["flow"])
+        tls = _sb_tls(p)
+        if tls:
+            o["tls"] = tls
+        tr = _sb_transport(p)
+        if tr:
+            o["transport"] = tr
+        o["packet_encoding"] = "xudp"
+    elif kind == "trojan":
+        o = {"type": "trojan", **base, "password": str(p.get("password", ""))}
+        o["tls"] = _sb_tls(p, default_on=True, sni_key="sni")
+        tr = _sb_transport(p)
+        if tr:
+            o["transport"] = tr
+    elif kind in ("hysteria2", "hy2"):
+        o = {"type": "hysteria2", **base, "password": str(p.get("password", p.get("auth", "")))}
+        if p.get("ports"):
+            o["server_ports"] = _sb_ports(p["ports"])
+        if not o["server_port"] and not o.get("server_ports"):
+            raise ValueError(T(f"{name}: no port", f"{name}：缺少端口"))
+        if not o["server_port"]:
+            del o["server_port"]
+        if p.get("obfs"):
+            o["obfs"] = {"type": str(p["obfs"]), "password": str(p.get("obfs-password", ""))}
+        for k, sk in (("up", "up_mbps"), ("down", "down_mbps")):
+            if p.get(k):
+                m = re.match(r"\s*(\d+)", str(p[k]))
+                if m:
+                    o[sk] = int(m.group(1))
+        o["tls"] = _sb_tls(p, default_on=True, sni_key="sni")
+    elif kind == "tuic":
+        o = {"type": "tuic", **base, "uuid": str(p.get("uuid", "")), "password": str(p.get("password", ""))}
+        if p.get("congestion-controller"):
+            o["congestion_control"] = str(p["congestion-controller"])
+        if p.get("udp-relay-mode"):
+            o["udp_relay_mode"] = str(p["udp-relay-mode"])
+        if p.get("reduce-rtt"):
+            o["zero_rtt_handshake"] = True
+        o["tls"] = _sb_tls(p, default_on=True, sni_key="sni") or {"enabled": True}
+        if p.get("disable-sni"):
+            o["tls"]["disable_sni"] = True
+    elif kind == "anytls":
+        o = {"type": "anytls", **base, "password": str(p.get("password", ""))}
+        o["tls"] = _sb_tls(p, default_on=True, sni_key="sni")
+    elif kind in ("socks5", "socks"):
+        o = {"type": "socks", **base, "version": "5"}
+        if p.get("username"):
+            o["username"], o["password"] = str(p["username"]), str(p.get("password", ""))
+        if p.get("tls"):
+            raise ValueError(T(f"{name}: socks5 over TLS has no sing-box equivalent", f"{name}：sing-box 不支持 TLS 上的 socks5"))
+    elif kind == "http":
+        o = {"type": "http", **base}
+        if p.get("username"):
+            o["username"], o["password"] = str(p["username"]), str(p.get("password", ""))
+        tls = _sb_tls(p, sni_key="sni")
+        if tls:
+            o["tls"] = tls
+    else:
+        raise ValueError(T(f"{name}: sing-box has no {kind or '?'} outbound", f"{name}：sing-box 没有 {kind or '?'} 类型的出站"))
+    if tcp_only and o["type"] in ("shadowsocks", "vmess", "vless", "trojan", "socks", "anytls"):
+        o["network"] = "tcp"
+    return o
+
+
+def singbox_nodes(nodes: list) -> tuple[list[dict], list[str]]:
+    """Provider nodes (Clash proxies or sing-box outbounds) → (sing-box outbounds, warnings for the ones left out)."""
+    out, skipped, seen = [], [], set()
+    for n in nodes or []:
+        if not isinstance(n, dict):
+            continue
+        try:
+            o = dict(n) if "tag" in n and str(n.get("type", "")) in SB_NODE_TYPES else clash_to_singbox(n)
+        except (ValueError, TypeError) as e:
+            skipped.append(str(e))
+            continue
+        if o["tag"] in seen:
+            skipped.append(T(f"{o['tag']}: a second node with this name", f"{o['tag']}：同名节点重复"))
+            continue
+        seen.add(o["tag"])
+        out.append(o)
+    warnings = []
+    if skipped:
+        warnings.append(T(f"{len(skipped)} node(s) left out, sing-box can't use them: ", f"有 {len(skipped)} 个节点 sing-box 用不了，已略去：")
+                        + "; ".join(skipped[:5]) + ("…" if len(skipped) > 5 else ""))
+    return out, warnings
+
+
+def parse_subscription(text: str) -> list:
+    """A downloaded subscription → its nodes: Clash / mihomo YAML (proxies) or sing-box JSON (outbounds)."""
+    t = text.strip()
+    data = None
+    if t.startswith("{"):
+        data = json.loads(t)
+    else:
+        try:
+            import yaml  # type: ignore
+        except ImportError:
+            raise ProfileError(T("Reading a Clash subscription needs PyYAML: pip install pyyaml",
+                                 "读取 Clash 订阅需要 PyYAML：pip install pyyaml"))
+        try:
+            data = yaml.safe_load(t)
+        except yaml.YAMLError:
+            data = None
+    if isinstance(data, dict) and isinstance(data.get("proxies"), list):
+        return data["proxies"]
+    if isinstance(data, dict) and isinstance(data.get("outbounds"), list):
+        return [o for o in data["outbounds"] if isinstance(o, dict) and o.get("type") in SB_NODE_TYPES]
+    if re.match(r"^[A-Za-z0-9+/=\s_-]+$", t) or re.search(r"^(ss|ssr|vmess|vless|trojan|hysteria2|hy2|tuic)://", t, re.M):
+        raise ProfileError(T("This subscription is a list of share links, not a Clash or sing-box config. "
+                             "Ask your provider for the Clash (mihomo) link, or add &flag=clash to it",
+                             "这个订阅是一串分享链接，不是 Clash 或 sing-box 配置。请在机场后台复制 Clash（mihomo）订阅，"
+                             "或在链接末尾加上 &flag=clash"))
+    raise ProfileError(T("This doesn't look like a Clash or sing-box subscription", "这看起来不是 Clash 或 sing-box 订阅"))
+
+
+def fetch_subscription(url: str) -> str:
+    """Download a subscription as a Clash client would (most providers answer this user agent with Clash YAML)."""
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "clash.meta"})
+    with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 (the user's own subscription URL)
+        return r.read().decode("utf-8", "replace")
+
+
+def _sb_match(m: str, rule_sets: dict) -> dict:
+    """One mihomo matcher (no target) → sing-box rule fields; GEOSITE / GEOIP become remote rule-sets."""
+    kind, _, val = m.partition(",")
+    val = val.split(",")[0].strip()
+    kind = kind.strip().upper()
+    if kind == "GEOSITE":
+        tag = f"geosite-{val.lower()}"
+        rule_sets[tag] = SB_GEOSITE.format(val.lower())
+        return {"rule_set": [tag]}
+    if kind == "GEOIP":
+        if val.lower() == "private":
+            return {"ip_is_private": True}
+        tag = f"geoip-{val.lower()}"
+        rule_sets[tag] = SB_GEOIP.format(val.lower())
+        return {"rule_set": [tag]}
+    simple = {"DOMAIN": "domain", "DOMAIN-SUFFIX": "domain_suffix", "DOMAIN-KEYWORD": "domain_keyword",
+              "DOMAIN-REGEX": "domain_regex", "IP-CIDR": "ip_cidr", "IP-CIDR6": "ip_cidr",
+              "PROCESS-NAME": "process_name", "PROCESS-PATH": "process_path"}
+    if kind in simple:
+        return {simple[kind]: [val]}
+    if kind in ("DST-PORT", "PORT"):
+        if "-" in val:
+            return {"port_range": [val.replace("-", ":")]}
+        return {"port": [int(val)]}
+    if kind == "NETWORK":
+        return {"network": [val.lower()]}
+    raise ProfileError(T(f"sing-box output can't express the rule {m!r}", f"sing-box 输出无法表达规则 {m!r}"))
+
+
+def render_singbox(model: dict, nodes: list | None, linux: bool = False) -> tuple[str, list[str], list[str]]:
+    warnings, notes = [], []
+    region = model["region"]
+    by_name = {}
+    for p in model["body"].get("proxies", []):
+        o = clash_to_singbox({k: v for k, v in p.items() if k != "dialer-proxy"})
+        if p.get("dialer-proxy"):
+            o["detour"] = p["dialer-proxy"]
+        by_name[o["tag"]] = o
+    own = list(by_name)
+
+    # the provider's nodes, filtered as the mihomo pool would be
+    pool = model["front_pool"]
+    if "include-all" in pool:
+        sub, w = singbox_nodes(nodes or [])
+        warnings += w
+        excl = re.compile(pool["exclude-filter"])
+        keep = re.compile(pool["filter"]) if pool.get("filter") else None
+        picked = [o for o in sub if o["tag"] not in by_name and not excl.search(o["tag"])
+                  and (keep is None or keep.search(o["tag"]))]
+        if not nodes:
+            raise ProfileError(T("sing-box has no subscription of its own: give the provider's nodes (--nodes-from, "
+                                 "a Clash or sing-box subscription file or link)",
+                                 "sing-box 没有内置订阅：请提供机场节点（--nodes-from，Clash 或 sing-box 订阅的文件或链接）"))
+        if not picked:
+            raise ProfileError(T("No provider node is left after the filters (junk names, landings, region): "
+                                 "the front group would be empty", "按过滤条件（无效节点、落地、地区）筛完后没有剩下机场节点：前置组会是空的"))
+        provider = [o["tag"] for o in picked]
+        node_outbounds = picked
+    else:
+        provider = list(pool["proxies"])
+        node_outbounds = []
+        if nodes:
+            notes.append(T("front.source = \"nodes\": the provider nodes you gave are not used",
+                           "front.source = \"nodes\"：提供的机场节点不会被使用"))
+
+    outbounds: list[dict] = []
+    fallback_seen = False
+    for g in model["body"]["proxy-groups"]:
+        members = provider if g["name"] in (FRONT, FIXED) else list(g["proxies"])
+        if g["type"] == "select":
+            outbounds.append({"type": "selector", "tag": g["name"], "outbounds": members,
+                              "interrupt_exist_connections": True})
+        else:
+            if g["type"] == "fallback":
+                fallback_seen = True
+            ob = {"type": "urltest", "tag": g["name"], "outbounds": members, "url": TEST_URL,
+                  "interval": f"{int(g.get('interval', 300))}s", "interrupt_exist_connections": True}
+            if g["type"] == "url-test":
+                ob["tolerance"] = int(g.get("tolerance", 150))
+            else:
+                ob["tolerance"] = 60000  # fallback: keep the first one that works, switch only when it fails
+            outbounds.append(ob)
+    if fallback_seen:
+        notes.append(T("sing-box has no fallback group: urltest with a very high tolerance stands in for it, so it "
+                       "stays on a working node and moves only when that node fails, though not always to the first in order",
+                       "sing-box 没有 fallback 组：用容差极大的 urltest 代替，它会停留在可用节点上，只在该节点失效时切换，但不一定按顺序选第一个"))
+    outbounds += [by_name[n] for n in own] + node_outbounds
+    outbounds.append({"type": "direct", "tag": "direct"})
+
+    # rules, in the mihomo order
+    rule_sets: dict[str, str] = {}
+    rules: list[dict] = [
+        {"action": "sniff"},
+        {"type": "logical", "mode": "or", "rules": [{"protocol": "dns"}, {"port": 53}], "action": "hijack-dns"},
+        {"ip_version": 6, "action": "reject"},
+        {"port": 853, "action": "reject"},
+        {"domain_suffix": list(DOH_BLOCK), "action": "reject"},
+        {**_sb_match("GEOSITE,private", rule_sets), "outbound": "direct"},
+        {"ip_is_private": True, "outbound": "direct"},
+    ]
+    if model["probe"]:
+        rules.append({"domain": list(PROBE_DOMAINS), "outbound": model["probe"]})
+    for svc in model["services"]:
+        if svc["udp_block"]:
+            rules += [{"network": ["udp"], **_sb_match(m, rule_sets), "action": "reject"} for m in svc["matchers"]]
+    for svc in model["services"]:
+        rules += [{**_sb_match(m, rule_sets), "outbound": svc["name"]} for m in svc["matchers"]]
+    home_dns: list[dict] = []
+    for m in region["direct_rules"]:
+        rules.append({**_sb_match(m, rule_sets), "outbound": "direct"})
+    if region["direct"] == "home":
+        if region["home"] == "CN":
+            rules.append({**_sb_match("GEOSITE,cn", rule_sets), "outbound": "direct"})
+            rules.append({**_sb_match("GEOIP,CN", rule_sets), "outbound": "direct"})
+            home_dns.append({"rule_set": ["geosite-cn"], "server": "local"})
+        else:
+            tlds, geo = HOMES[region["home"]]
+            rules.append({"domain_suffix": list(tlds), "outbound": "direct"})
+            rules.append({**_sb_match(f"GEOIP,{geo}", rule_sets), "outbound": "direct"})
+            home_dns.append({"domain_suffix": list(tlds), "server": "local"})
+    if model["default_udp_block"]:
+        rules.append({"network": ["udp"], "action": "reject"})
+
+    d = dns_servers(region)
+    host = lambda u: re.sub(r"^https://([^/]+)/.*$", r"\1", u)  # noqa: E731
+    dns = {
+        "servers": [
+            {"type": "https", "tag": "remote", "server": host(d["nameserver"][0]), "detour": DEFAULT},
+            {"type": "https", "tag": "local", "server": host(d["direct-nameserver"][0])},
+            {"type": "https", "tag": "boot", "server": host(d["proxy-server-nameserver"][0])},
+            {"type": "fakeip", "tag": "fakeip", "inet4_range": "198.18.0.0/15"},
+        ],
+        "rules": [{"domain_suffix": SB_FAKEIP_LOCAL, "server": "local"},
+                  {"rule_set": ["geosite-private"], "server": "local"},
+                  {"domain_suffix": SB_FAKEIP_REAL, "server": "remote"},
+                  {"domain_regex": SB_FAKEIP_REGEX, "server": "remote"}]
+                 + home_dns + [{"query_type": ["A", "AAAA"], "server": "fakeip"}],
+        "final": "remote",
+        "strategy": "ipv4_only",
+    }
+    route = {"rules": rules, "final": DEFAULT, "auto_detect_interface": True,
+             "default_domain_resolver": "boot",
+             "rule_set": [{"type": "remote", "tag": t, "format": "binary", "url": u, "download_detour": DEFAULT}
+                          for t, u in rule_sets.items()]}
+    if linux:
+        route["default_mark"] = ROUTING_MARK
+    config = {
+        "log": {"level": "warn"},
+        "dns": dns,
+        "inbounds": [{"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+                      "auto_route": True, "strict_route": True, "stack": "mixed"}],
+        "outbounds": outbounds,
+        "route": route,
+        "experimental": {"cache_file": {"enabled": True, "store_fakeip": True}},
+    }
+    if not linux:
+        notes.append(T("Made for the sing-box apps and macOS / Windows. For sing-box on Linux, make it with the Linux "
+                       "option (--linux): it sets the routing mark the kill switch lets through",
+                       "适用于 sing-box 客户端和 macOS / Windows。Linux 上的 sing-box 请用 Linux 选项（--linux）生成："
+                       "它会设置 kill switch 放行所需的路由标记"))
+    return json.dumps(config, ensure_ascii=False, indent=2) + "\n", warnings, notes
+
+
 def _check_cycles(landings: list[dict]) -> None:
     via = {l["name"]: l.get("via", "front") for l in landings}
     for start in via:
@@ -804,8 +1219,10 @@ def _check_cycles(landings: list[dict]) -> None:
 
 
 def generate(profile: dict, target: str = "mihomo", source: str = "profile.toml",
-             lang: str | None = None, strict: bool = False) -> tuple[str, list[str], list[str]]:
-    """One profile → (text, warnings, notes). Used by the command line and by the web generator."""
+             lang: str | None = None, strict: bool = False, nodes: list | None = None,
+             linux: bool = False) -> tuple[str, list[str], list[str]]:
+    """One profile → (text, warnings, notes). Used by the command line and by the web generator.
+    nodes: the provider's nodes for sing-box (Clash proxies or sing-box outbounds); linux: sing-box on Linux."""
     set_output_lang(lang or profile.get("lang", "en"))
     model = compile_profile(profile, strict)
     if target == "mihomo":
@@ -821,6 +1238,11 @@ def generate(profile: dict, target: str = "mihomo", source: str = "profile.toml"
     if target == "shadowrocket":
         text, notes = render_shadowrocket(model, source)
         return text, list(model["warnings"]), notes
+    if target == "sing-box":
+        text, warnings, notes = render_singbox(model, nodes, linux)
+        if strict and warnings:
+            raise ProfileError(T("strict mode:", "strict 模式：") + "\n  - " + "\n  - ".join(warnings))
+        return text, list(model["warnings"]) + warnings, notes
     raise ProfileError(T(f"Unknown target: {target}", f"未知输出格式：{target}"))
 
 
@@ -829,11 +1251,19 @@ def main() -> int:
     ap.add_argument("profile", nargs="?", help=T("TOML topology profile", "TOML 拓扑描述文件"))
     ap.add_argument("-o", "--output", help=T("output file (default: standard output)", "输出文件（默认打印到标准输出）"))
     ap.add_argument("--strict", action="store_true", help=T("treat warnings as errors", "把警告视为错误"))
-    ap.add_argument("-t", "--target", default="mihomo", choices=["mihomo", "mihomo-js", "shadowrocket"],
+    ap.add_argument("-t", "--target", default="mihomo", choices=["mihomo", "mihomo-js", "shadowrocket", "sing-box"],
                     help=T("mihomo = YAML (import into Clash Verge Rev / Clash Party / FlClash); "
-                           "mihomo-js = override script (FlClash / Verge global extend script); shadowrocket = .conf",
+                           "mihomo-js = override script (FlClash / Verge global extend script); shadowrocket = .conf; "
+                           "sing-box = JSON for sing-box 1.12 or later (needs --nodes-from)",
                            "mihomo = YAML（Clash Verge Rev / Clash Party / FlClash 导入）；"
-                           "mihomo-js = 覆写脚本（FlClash / Verge 全局扩展脚本）；shadowrocket = 小火箭 .conf"))
+                           "mihomo-js = 覆写脚本（FlClash / Verge 全局扩展脚本）；shadowrocket = 小火箭 .conf；"
+                           "sing-box = sing-box 1.12 及以上版本的 JSON（需要 --nodes-from）"))
+    ap.add_argument("--nodes-from", metavar="FILE_OR_URL",
+                    help=T("sing-box: the provider's nodes, from a Clash or sing-box subscription (a file, or its link)",
+                           "sing-box：机场节点来源，Clash 或 sing-box 订阅（文件或订阅链接）"))
+    ap.add_argument("--linux", action="store_true",
+                    help=T("sing-box: for sing-box on Linux (sets the routing mark the kill switch lets through)",
+                           "sing-box：用于 Linux 上的 sing-box（设置 kill switch 放行所需的路由标记）"))
     ap.add_argument("--lang", choices=["en", "zh"],
                     help=T("language of group names and comments in the output (default: the profile's lang, else en)",
                            "输出文件中组名与注释的语言（默认取 profile 的 lang，否则为 en）"))
@@ -851,8 +1281,13 @@ def main() -> int:
     path = Path(a.profile)
     try:
         profile = tomllib.loads(path.read_text(encoding="utf-8"))
-        text, warnings, notes = generate(profile, a.target, path.as_posix(), a.lang, a.strict)
-    except (ProfileError, tomllib.TOMLDecodeError, KeyError) as e:
+        nodes = None
+        if a.nodes_from:
+            src = a.nodes_from
+            sub_text = fetch_subscription(src) if re.match(r"^https?://", src) else Path(src).read_text(encoding="utf-8")
+            nodes = parse_subscription(sub_text)
+        text, warnings, notes = generate(profile, a.target, path.as_posix(), a.lang, a.strict, nodes, a.linux)
+    except (ProfileError, tomllib.TOMLDecodeError, KeyError, OSError, ValueError) as e:
         print(T(f"airtight-gen: error: {e}", f"airtight-gen: 错误：{e}"), file=sys.stderr)
         return 2
     for w in warnings:

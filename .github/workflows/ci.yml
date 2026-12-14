@@ -33,7 +33,7 @@ jobs:
 
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py tests/test_corpus.py tests/fuzz_audit.py
+          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tests/test_singbox.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py tests/test_corpus.py tests/fuzz_audit.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date (EN and ZH)
@@ -99,6 +99,18 @@ jobs:
           yaml.safe_dump(d, open(sys.argv[2], "w", encoding="utf-8"), allow_unicode=True, sort_keys=False)
           PY
             echo "== $f"; ./m -t -d /tmp/mh -f /tmp/mh/config.yaml
+          done
+
+      - name: sing-box output passes sing-box check (the oldest supported, 1.12, and the latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api repos/SagerNet/sing-box/releases/latest --jq .tag_name)
+          for v in 1.12.25 "${latest#v}"; do
+            curl -fsSL --retry 5 --retry-all-errors -o sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-linux-amd64.tar.gz"
+            tar xzf sb.tgz
+            echo "== sing-box $v"
+            SING_BOX="$PWD/sing-box-$v-linux-amd64/sing-box" python tests/test_singbox.py
           done
 
   e2e-linux:
