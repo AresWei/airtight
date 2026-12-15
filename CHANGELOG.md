@@ -4,6 +4,12 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+- **sing-box output: `ws-opts` now follow mihomo.** `v2ray-http-upgrade: true` becomes an `httpupgrade` transport; it was written as WebSocket, which fails against an HTTPUpgrade server. `?ed=2048` in a ws path comes off the path and is sent as early data in `Sec-WebSocket-Protocol`, as mihomo does, and `?ed=0` turns early data off. `max-early-data` without `early-data-header-name` keeps the early data in the path instead of forcing a header. A node whose early data length is over sing-box's limit is left out, instead of breaking the whole config.
+
+中文说明：
+
+- **sing-box 输出：`ws-opts` 按 mihomo 的行为转换。** `v2ray-http-upgrade: true` 现在转成 `httpupgrade` 传输；之前写成 WebSocket，HTTPUpgrade 服务端连不上。ws 路径里的 `?ed=2048` 会从路径中去掉，改为通过 `Sec-WebSocket-Protocol` 发送早期数据，和 mihomo 一致；`?ed=0` 则关闭早期数据。只写 `max-early-data`、没写 `early-data-header-name` 时，早期数据留在路径里，不再强行改放请求头。早期数据长度超出 sing-box 上限的节点会被略去，不会让整份配置失效。
+
 ## [2.3.0]
 
 - **sing-box output.** The generator writes a sing-box config (1.12 or later) with the same routing and leak rules as the mihomo one: fake-IP DNS through the proxy, IPv6, DoH and DNS over TLS refused, rule sets downloaded through the proxy, a strict TUN. sing-box can't take nodes from a provider's subscription by itself, so the provider's nodes come from its Clash (or sing-box) subscription and are converted (Shadowsocks, VMess, VLESS with Reality, Trojan, Hysteria 2, TUIC, AnyTLS, SOCKS, HTTP; the rest are listed and left out). On the command line: `-t sing-box --nodes-from FILE_OR_URL`, and `--linux` on Linux. The web generator reads a pasted or opened subscription; the app can also download it from the link and import the result into the sing-box app on macOS in one click. CI checks every output with `sing-box check`, on 1.12 and the latest release.
