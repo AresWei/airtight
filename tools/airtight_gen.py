@@ -840,16 +840,43 @@ def _sb_tls(p: dict, default_on: bool = False, sni_key: str = "servername") -> d
     return t
 
 
+def _ws_path_early_data(path: str) -> tuple[str, int | None]:
+    """Split "?ed=N" off a ws path, as mihomo does: (path without ed, N), or (path, None) if there is no usable ed."""
+    path, hash_, frag = path.partition("#")
+    base, sep, query = path.partition("?")
+    parts = query.split("&") if sep else []
+    ed = next((kv.partition("=")[2] for kv in parts if kv.partition("=")[0] == "ed"), None)
+    if ed is None or not re.fullmatch(r"[+-]?[0-9]+", ed):   # mihomo looks at the first ed only, and only if it's a number
+        return path + hash_ + frag, None
+    rest = [kv for kv in parts if kv and kv.partition("=")[0] != "ed"]
+    return base + ("?" + "&".join(rest) if rest else "") + hash_ + frag, int(ed)
+
+
 def _sb_transport(p: dict) -> dict | None:
     net = p.get("network", "tcp")
     if net == "ws":
         o = _opts(p, "ws-opts")
-        t: dict = {"type": "ws", "path": str(o.get("path", "/"))}
-        if isinstance(o.get("headers"), dict):
-            t["headers"] = {str(k): str(v) for k, v in o["headers"].items()}
-        if o.get("max-early-data"):
+        path, ed = _ws_path_early_data(str(o.get("path") or "/"))
+        headers = {str(k): str(v) for k, v in o["headers"].items()} if isinstance(o.get("headers"), dict) else {}
+        if o.get("v2ray-http-upgrade") is True:   # mihomo writes HTTPUpgrade as a ws option; sing-box's has no early data
+            t: dict = {"type": "httpupgrade", "path": path}
+            host = next((headers.pop(k) for k in list(headers) if k.lower() == "host"), None)
+            if host:
+                t["host"] = host
+            if headers:
+                t["headers"] = headers
+            return t
+        t = {"type": "ws", "path": path}
+        if headers:
+            t["headers"] = headers
+        if ed is not None:   # ?ed= wins over max-early-data, and ?ed=0 turns early data off
+            if ed > 0:
+                t["max_early_data"] = ed
+                t["early_data_header_name"] = "Sec-WebSocket-Protocol"
+        elif int(o.get("max-early-data") or 0) > 0:   # mihomo sends no early data for 0 or less
             t["max_early_data"] = int(o["max-early-data"])
-            t["early_data_header_name"] = str(o.get("early-data-header-name", "Sec-WebSocket-Protocol"))
+            if o.get("early-data-header-name"):   # without a name the early data goes in the path, in mihomo and sing-box alike
+                t["early_data_header_name"] = str(o["early-data-header-name"])
         return t
     if net == "grpc":
         o = _opts(p, "grpc-opts")
@@ -1029,6 +1056,10 @@ def _sb_valid(o: dict) -> dict:
         raise ValueError(T(f"port {port} is out of range", f"端口 {port} 超出范围"))
     if not port and not o.get("server_ports"):
         raise ValueError(T("no port", "缺少端口"))
+    tr = o.get("transport")
+    ed = tr.get("max_early_data", 0) if isinstance(tr, dict) else 0
+    if not isinstance(ed, int) or not 0 <= ed <= 0xFFFFFFFF:
+        raise ValueError(T(f"early data {ed} is out of range", f"早期数据长度 {ed} 超出范围"))
     if o["type"] in ("vmess", "vless", "tuic") and not UUID_RE.match(str(o.get("uuid", ""))):
         raise ValueError(T("no valid uuid", "缺少有效的 uuid"))
     if o["type"] == "shadowsocks":
@@ -1055,7 +1086,7 @@ def singbox_nodes(nodes: list) -> tuple[list[dict], list[str]]:
                 o = _sb_valid({k: v for k, v in n.items() if k not in ("detour", "domain_resolver")})
             else:
                 o = clash_to_singbox(n)
-        except (ValueError, TypeError, AttributeError, KeyError) as e:
+        except (ValueError, TypeError, AttributeError, KeyError, OverflowError) as e:
             name, msg = str(n.get("name") or n.get("tag") or ""), str(e)
             skipped.append(msg if not name or msg.startswith(name) else f"{name}: {msg}")
             continue

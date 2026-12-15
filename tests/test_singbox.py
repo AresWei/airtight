@@ -166,6 +166,31 @@ cases = {
     "vmess ws": ({"name": "c", "type": "vmess", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a", "alterId": 0, "cipher": "auto",
                   "network": "ws", "ws-opts": {"path": "/p", "headers": {"Host": "h"}}},
                  {"type": "vmess", "transport": {"type": "ws", "path": "/p", "headers": {"Host": "h"}}}),
+    "vmess ws, ?ed= in the path": ({"name": "c2", "type": "vmess", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                    "network": "ws", "ws-opts": {"path": "/p?ed=2048"}},
+                                   {"type": "vmess", "transport": {"type": "ws", "path": "/p", "max_early_data": 2048,
+                                                                   "early_data_header_name": "Sec-WebSocket-Protocol"}}),
+    "vless ws, early data in the path": ({"name": "c3", "type": "vless", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                          "network": "ws", "ws-opts": {"path": "/p", "max-early-data": 2048}},
+                                         {"type": "vless", "transport": {"type": "ws", "path": "/p", "max_early_data": 2048, "early_data_header_name": None}}),
+    "vless ws with v2ray-http-upgrade": ({"name": "c4", "type": "vless", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                          "network": "ws", "ws-opts": {"path": "/u", "headers": {"host": "h"}, "v2ray-http-upgrade": True}},
+                                         {"type": "vless", "transport": {"type": "httpupgrade", "path": "/u", "host": "h", "headers": None}}),
+    "trojan ws: ?ed= among other parameters": ({"name": "c5", "type": "trojan", "server": "192.0.2.3", "port": 443, "password": "p",
+                                                "network": "ws", "ws-opts": {"path": "/p?a=1&ed=2048&b=2", "max-early-data": 64}},
+                                               {"type": "trojan", "transport": {"type": "ws", "path": "/p?a=1&b=2", "max_early_data": 2048}}),
+    "vmess ws: ?ed=0 turns early data off": ({"name": "c6", "type": "vmess", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                              "network": "ws", "ws-opts": {"path": "/p?ed=0", "max-early-data": 2048}},
+                                             {"type": "vmess", "transport": {"type": "ws", "path": "/p", "max_early_data": None}}),
+    "vmess ws: ?ed= that isn't a number stays in the path": ({"name": "c7", "type": "vmess", "server": "192.0.2.3", "port": 443,
+                                                              "uuid": "1b2a3c4d-0000-4000-8000-00000000000a", "network": "ws", "ws-opts": {"path": "/p?ed=abc&ed=2048"}},
+                                                             {"type": "vmess", "transport": {"type": "ws", "path": "/p?ed=abc&ed=2048", "max_early_data": None}}),
+    "vless ws: an early data header name is kept": ({"name": "c8", "type": "vless", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                                     "network": "ws", "ws-opts": {"path": "/p", "max-early-data": 2048, "early-data-header-name": "X-Ed"}},
+                                                    {"type": "vless", "transport": {"type": "ws", "max_early_data": 2048, "early_data_header_name": "X-Ed"}}),
+    "vless httpupgrade: ?ed= comes off the path": ({"name": "c9", "type": "vless", "server": "192.0.2.3", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a",
+                                                    "network": "ws", "ws-opts": {"path": "/u?ed=2048", "v2ray-http-upgrade": True}},
+                                                   {"type": "vless", "transport": {"type": "httpupgrade", "path": "/u", "max_early_data": None}}),
     "trojan: TLS by default": ({"name": "d", "type": "trojan", "server": "192.0.2.4", "port": 443, "password": "p", "sni": "s"},
                                {"type": "trojan", "tls": {"enabled": True, "server_name": "s"}}),
     "hysteria2 port hopping": ({"name": "e", "type": "hysteria2", "server": "192.0.2.5", "port": 443, "ports": "443,20000-30000",
@@ -176,7 +201,7 @@ cases = {
     "socks5 with udp: false is TCP only": ({"name": "g", "type": "socks5", "server": "192.0.2.7", "port": 1080, "udp": False},
                                            {"type": "socks", "version": "5", "network": "tcp"}),
 }
-for name, (clash, want) in cases.items():
+for name, (clash, want) in cases.items():   # None in want: the key must be absent
     got = gen.clash_to_singbox(clash)
 
     def sub(w, g, path=""):
@@ -224,6 +249,8 @@ hostile = [{"name": "c20", "type": "ss", "server": "192.0.2.1", "port": 1, "ciph
            {"name": "tuic4", "type": "tuic", "server": "192.0.2.1", "port": 1, "token": "t"},
            {"name": "bigport", "type": "trojan", "server": "192.0.2.1", "port": 70000, "password": "x"},
            {"name": "pin", "type": "hysteria2", "server": "192.0.2.1", "port": 1, "password": "x", "skip-cert-verify": True, "fingerprint": "aa"},
+           {"name": "biged", "type": "vmess", "server": "192.0.2.1", "port": 1, "uuid": U, "network": "ws", "ws-opts": {"path": "/?ed=99999999999"}},
+           {"name": "infed", "type": "vmess", "server": "192.0.2.1", "port": 1, "uuid": U, "network": "ws", "ws-opts": {"max-early-data": float("inf")}},
            {"name": "wsbad", "type": "vmess", "server": "192.0.2.1", "port": 1, "uuid": U, "network": "ws", "ws-opts": "oops"},
            {"name": "direct", "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"},
            {"name": gen.FRONT, "type": "trojan", "server": "192.0.2.1", "port": 443, "password": "x"},
@@ -238,7 +265,7 @@ text, warns, _ = gen.generate(profile, "sing-box", "chain.toml", "en", nodes=hos
 cfg = json.loads(text)
 tags = {o["tag"] for o in cfg["outbounds"]}
 hy = next(o for o in cfg["outbounds"] if o["tag"] == "hy")
-problems = [t for t in ("c20", "k2022", "tuic4", "bigport", "pin", "sb-c20", "sb-uuid") if t in tags]
+problems = [t for t in ("c20", "k2022", "tuic4", "bigport", "biged", "infed", "pin", "sb-c20", "sb-uuid") if t in tags]
 problems += [] if {"wsbad", "sb", "hy", "ok"} <= tags else ["a usable node was dropped"]
 problems += [] if hy.get("up_mbps") == 1000 and "down_mbps" not in hy else [f"bandwidth {hy}"]
 problems += [] if "detour" not in next(o for o in cfg["outbounds"] if o["tag"] == "sb") else ["a copied node kept its detour"]
