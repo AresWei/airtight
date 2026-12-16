@@ -58,7 +58,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 
 More about the app: [desktop app guide](docs/app.md). It also lists, on Windows, the third-party background programs that run as SYSTEM and can still connect directly while the proxy is down, and blocks the ones you tick.
 
-Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
+Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (54 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
 
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
 
@@ -262,7 +262,7 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 
 ## How it's tested
 
-<p align="center"><img src="docs/images/en/tested.png#gh-light-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"><img src="docs/images/en/tested-dark.png#gh-dark-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"></p>
+<p align="center"><img src="docs/images/en/tested.png#gh-light-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 54 audit checks, 20,000 fuzzed configs" width="100%"><img src="docs/images/en/tested-dark.png#gh-dark-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 54 audit checks, 20,000 fuzzed configs" width="100%"></p>
 <p align="center"><sub><b>The numbers behind the checks below.</b></sub></p>
 
 Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.yml)):
@@ -273,7 +273,7 @@ Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.ym
 | **Kill-switch drills on Windows and macOS** ([`tests/e2e_windows.ps1`](tests/e2e_windows.ps1), [`tests/e2e_macos.sh`](tests/e2e_macos.sh)) | A real mihomo core running as SYSTEM or root, behind the real Windows Firewall or pf. Apps can't leave on the network card (TCP, UDP DNS, STUN, DoT); the core is killed 20 times in a row and nothing gets out while it is down; thousands of connections while Refresh rebuilds the rules; a TunnelVision /32 route (CVE-2024-3661) and a TunnelCrack LocalNet subnet open no way out; the guard puts deleted or widened rules back; the helper runs its allowed commands and nothing else; `--allow-vpn` and trusted networks open only what they should; `selftest` and the guard's own test report a way out that was opened on purpose. The Linux drill runs the same chaos checks, and every drill prints its leak bound |
 | Scripts | `airtight.ps1` parses in Windows PowerShell 5.1 and passes its unit tests; the generated pf rules load in `pfctl`; the macOS script runs on bash 3.2 |
 | Desktop app | The Protect page and the web pages are checked in Chromium and WebKit, light and dark (contrast, the QR code), and in the real app window on Linux (WebKitGTK) and Windows (WebView2), including the leak notification and start at login; on Windows, the script refuses every action but the read-only `Services` without administrator rights, and the app's elevated actions run from the protected copy; the updater's `latest.json` and signatures are checked |
-| Configs | Every preset loads in mihomo; the override script gives the same config as the YAML; the files in `config/` match the generator |
+| Configs | Every preset loads in mihomo and in Concord (FlClash 0.9.6 and later); the override script gives the same config as the YAML; the files in `config/` match the generator |
 | Web generator | It produces the same files as the command line, also under Pyodide (the browser's Python) |
 | Config audit | It finds every leak planted in 5000 leaky configs per format, and nothing in 2500 safe ones or in Airtight's own presets; 20000 random and mangled configs per run never crash it or the fix; also under Pyodide |
 

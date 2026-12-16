@@ -2,7 +2,7 @@
 
 [English](../flclash.md) | **简体中文**
 
-FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持两种接入方式，**推荐使用覆写脚本**：订阅照常更新，节点保留不动，Airtight 只接管 DNS、TUN、代理组和规则。
+FlClash 0.9.5 及更早的版本使用 mihomo 内核；0.9.6（2026 年 12 月）起改用 [Concord](https://github.com/concord-net/concord)，这是一个用 Rust 写的内核，读的还是 Clash 配置。每次推送，CI 都会用 `concord -t` 在桌面和 Android 两种模式下载入每一份预设和每一个覆写脚本，没有任何警告。不过泄漏测试（TUN、DNS、kill switch）目前只在 mihomo 上跑，升级到 0.9.6 后请用[网页检测页](https://areswei.github.io/airtight/check/?lang=zh)检查一次。它支持两种接入方式，**推荐使用覆写脚本**：订阅照常更新，节点保留不动，Airtight 只接管 DNS、TUN、代理组和规则。
 
 | 方式 | 文件 | 适合 |
 |---|---|---|
@@ -15,7 +15,7 @@ FlClash 使用 mihomo 内核，可以直接使用 Airtight 的配置。它支持
 
 <p align="center"><img src="../images/zh/flclash-tools-zh.png" alt="FlClash 工具页：进阶配置" width="100%"></p>
 <p align="center"><img src="../images/zh/flclash-profiles-zh.png" alt="FlClash 配置页：右键订阅卡片" width="100%"></p>
-<p align="center"><sub><b>FlClash Windows 版：脚本放在哪里。</b>FlClash 0.9.5 Windows 版真实界面，订阅名与流量信息已模糊处理。<br><b>图例：</b>青色框标出要操作的位置；截图下方带编号的一行是对应步骤，圆点行是同一页里还要检查的设置。</sub></p>
+<p align="center"><sub><b>FlClash Windows 版：脚本放在哪里。</b>FlClash 0.9.5 Windows 版真实界面。0.9.6 的菜单名称相同（已对照其 <code>arb/intl_zh.arb</code>），但导航和图标有改版，界面看起来可能略有不同。订阅名与流量信息已模糊处理。<br><b>图例：</b>青色框标出要操作的位置；截图下方带编号的一行是对应步骤，圆点行是同一页里还要检查的设置。</sub></p>
 
 ### 1. 生成你的配置
 
@@ -65,6 +65,7 @@ python check\airtight_check.py --expect-exit <落地IP> --kill-cmd "taskkill /F 
 | 「系统代理」模式 | 只有遵守系统代理设置的程序会走代理，其他程序直连 | 用 TUN，不要只开系统代理 |
 | 便携版的配置目录 | 便携版仍把配置写在 `%APPDATA%\com.follow\clash` | kill switch 的 auto 模式照常可用 |
 | 切换订阅 | 新订阅的节点 IP 不在白名单中 | 切换后执行 `Refresh` |
+| 自己加的规则（0.9.6 及以后） | 只要有一条 Concord 读不懂的规则（比如未知的规则类型、超过 65535 的端口），它就会拒绝整份配置，改用一份空配置，所有流量都直连 | 用[配置体检](https://areswei.github.io/airtight/audit/?lang=zh)，或用 `concord -t -c config.yaml`（[Concord 下载](https://github.com/concord-net/concord/releases)）检查改过的配置 |
 
 ## Android
 

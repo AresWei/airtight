@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev** | mihomo | Global extend config (Merge) | `--config auto` | Switches system DNS to a public address when TUN starts, which is exactly what TUN hijacking needs |
 | Clash Party | mihomo | YAML override, applied globally | `--config auto` | Asks for permission the first time TUN starts |
-| FlClash | mihomo | Override script / imported config | `--config auto` | Keep DNS override entries empty; see the [FlClash guide](flclash.md) |
+| FlClash | mihomo (0.9.5 and earlier), Concord (0.9.6 and later) | Override script / imported config | `--config auto` | Keep DNS override entries empty; see the [FlClash guide](flclash.md) |
 | Shadowrocket | Shadowrocket | `config/shadowrocket/*.conf` | `--nodes nodes.txt` | Same steps as the [iPhone guide](ios.md) |
 | Plain mihomo (launchd) | mihomo | As `config.yaml` | `--config auto` | Advanced |
 | sing-box (its app or the command line) | sing-box | Generated with `-t sing-box`, or imported from the [app](app.md) | `--config FILE` (`auto` finds a running command-line core) | Direct sites need the core to run as root |

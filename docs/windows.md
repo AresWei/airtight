@@ -9,7 +9,7 @@
 
 | Client | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
-| **FlClash** | mihomo | **Override script** (`config/scripts/*.js`) | `-Config auto` | See the [FlClash guide](flclash.md) |
+| **FlClash** | mihomo (0.9.5 and earlier), Concord (0.9.6 and later) | **Override script** (`config/scripts/*.js`) | `-Config auto` | See the [FlClash guide](flclash.md) |
 | **Clash Verge Rev** | mihomo | Global extend config (Merge) | `-Config auto` | Install Service Mode to enable TUN |
 | Clash Party (formerly Mihomo Party) | mihomo | YAML override, applied globally | `-Config auto` | Also needs service or admin mode for TUN |
 | sing-box (command line) | sing-box | Generated with `-t sing-box` | `-Config auto` | Run it as administrator for TUN |
