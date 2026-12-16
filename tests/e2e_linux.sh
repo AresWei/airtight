@@ -112,12 +112,12 @@ ip netns exec at-wan setpriv --reuid=65534 --regid=65534 --clear-groups "$MIHOMO
 python3 tools/airtight_gen.py tests/fixtures/e2e.toml -o "$W/client/config.yaml" 2>/dev/null
 cp "$GEODATA"/GeoSite.dat "$GEODATA"/Country.mmdb "$GEODATA"/geoip.metadb "$W/client/"
 
-start_core() {  # start_core [url]: ready once url opens; "-" when no site can open (the core's log says it is up)
+start_core() {  # start_core [url]: ready once url opens; "-" when no site can open (ready once its TUN is there)
   local url=${1:-http://11.0.0.20/} i
   ip netns exec at-client env HOME="$W/client" "${CORE_CMD[@]}" -d "$W/client" > "$W/core.log" 2>&1 &
   CORE_PID=$!
   for i in $(seq 50); do
-    if [[ $url == - ]]; then grep -qE 'TUN.*(interface|listening at)' "$W/core.log" 2>/dev/null && { sleep 1; return 0; }
+    if [[ $url == - ]]; then in_c ip link show Meta >/dev/null 2>&1 && { sleep 1; return 0; }  # the config names the TUN
     else in_c $NET get "$url" >/dev/null 2>&1 && return 0; fi
     sleep 0.2
   done
