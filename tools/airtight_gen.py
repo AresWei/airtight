@@ -280,6 +280,7 @@ dns:
 
 tun:
   enable: true
+  device: Meta                    # <<named, so the kill switch finds it (Concord leaves an unnamed TUN to the system)||写明网卡名，防泄漏开关才认得出（Concord 不写名会交给系统命名）>>
   stack: mixed
   auto-route: true
   auto-detect-interface: true
@@ -583,7 +584,9 @@ BASE_DICT = {
         "respect-rules": True,
         # the nameserver keys depend on the region: dns_servers() adds them
     },
-    "tun": {"enable": True, "stack": "mixed", "auto-route": True, "auto-detect-interface": True,
+    # device: mihomo's own default, written out because Concord (FlClash 0.9.6+) leaves an unnamed TUN to the
+    # system (tun0 on Linux), and the kill switches find the core's TUN by this name
+    "tun": {"enable": True, "device": "Meta", "stack": "mixed", "auto-route": True, "auto-detect-interface": True,
             "strict-route": True, "dns-hijack": ["any:53", "tcp://any:53"]},
     "sniffer": {"enable": True, "force-dns-mapping": True, "parse-pure-ip": True, "override-destination": True,
                 "sniff": {"HTTP": {"ports": [80, "8080-8880"]}, "TLS": {"ports": [443, 8443]},

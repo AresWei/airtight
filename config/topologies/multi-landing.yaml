@@ -53,6 +53,7 @@ dns:
 
 tun:
   enable: true
+  device: Meta                    # named, so the kill switch finds it (Concord leaves an unnamed TUN to the system)
   stack: mixed
   auto-route: true
   auto-detect-interface: true

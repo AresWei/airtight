@@ -53,6 +53,7 @@ dns:
 
 tun:
   enable: true
+  device: Meta                    # 写明网卡名，防泄漏开关才认得出（Concord 不写名会交给系统命名）
   stack: mixed
   auto-route: true
   auto-detect-interface: true

@@ -135,8 +135,14 @@ jobs:
     # A real mihomo core, TUN and nftables in two network namespaces: proves that apps cannot
     # leave around the TUN, landings are never reached directly, DIRECT sites still work, and
     # nothing gets out once the core is killed (while without the kill switch it would leak).
+    # Run again with Concord (the core of FlClash 0.9.6 and later) as the client's core.
+    name: e2e-linux (${{ matrix.core }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [mihomo, concord]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: tools
@@ -151,12 +157,20 @@ jobs:
           for f in geosite.dat:GeoSite.dat country.mmdb:Country.mmdb geoip.metadb:geoip.metadb; do
             curl -fsSL --retry 5 --retry-all-errors -o "/tmp/geo/${f#*:}" "$R/${f%%:*}"
           done
+      - name: concord
+        if: matrix.core == 'concord'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 'v0.1.0+3' -R concord-net/concord -O concord --pattern 'concord-*-x86_64-unknown-linux-gnu'
+          echo "37e26a3c11c7ab8f7a0696561b5fca315f954bd4b8595209df9173caf75c740b  concord" | sha256sum -c && chmod +x concord
+          echo "CONCORD=$PWD/concord" >> "$GITHUB_ENV"
       - name: kill switch end to end
-        run: sudo env MIHOMO=./m GEODATA=/tmp/geo bash tests/e2e_linux.sh
+        run: sudo env MIHOMO=./m GEODATA=/tmp/geo CONCORD="${CONCORD:-}" bash tests/e2e_linux.sh
       - name: the test leaves the host as it was
         if: always()
         run: |
-          if pgrep -af 'mihomo|e2e_net|/m -d'; then sudo pkill -9 -f 'e2e_net|/m -d' || true; exit 1; fi
+          if pgrep -af 'mihomo|e2e_net|/m -d|concord run'; then sudo pkill -9 -f 'e2e_net|/m -d|concord run' || true; exit 1; fi
           [ -z "$(ip netns list)" ] && ! ip -br link | grep -q '^at-' && [ ! -e /etc/netns/at-client ]
           if systemctl list-unit-files 'airtight-*' --no-legend 2>/dev/null | grep -q .; then sudo systemctl disable --now airtight-guard airtight-killswitch 2>/dev/null; sudo rm -f /etc/systemd/system/airtight-*.service; exit 1; fi
           if pgrep -af 'airtight.* guard --loop'; then sudo pkill -9 -f 'airtight.* guard --loop'; exit 1; fi
@@ -400,9 +414,14 @@ jobs:
   e2e-windows:
     # The real Windows kill switch and a real mihomo core running as SYSTEM: apps cannot leave around
     # the TUN, the core is killed over and over with nothing leaking, Refresh rebuilds the rules with
-    # no gap, and a TunnelVision-style /32 route does not open a way out.
+    # no gap, and a TunnelVision-style /32 route does not open a way out. Run again with Concord.
+    name: e2e-windows (${{ matrix.core }})
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [mihomo, concord]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: mihomo
@@ -413,6 +432,15 @@ jobs:
           Invoke-WebRequest "$base/mihomo-windows-amd64-$v.zip" -OutFile m.zip
           Expand-Archive m.zip -DestinationPath m
           Get-ChildItem m -Filter *.exe | Select-Object -First 1 | Copy-Item -Destination mihomo.exe
+      - name: concord
+        if: matrix.core == 'concord'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 'v0.1.0+3' -R concord-net/concord -O concord.exe --pattern 'concord-*-x86_64-pc-windows-msvc.exe'
+          if ((Get-FileHash concord.exe).Hash -ne '6DDCCDBB94B4FB5DE537EA2F649142A4FCA306826711729FD099EF42CBB94D42') { throw 'concord.exe hash mismatch' }
+          "CONCORD=$PWD\concord.exe" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: kill switch drill
         shell: pwsh
         run: $env:MIHOMO = "$PWD\mihomo.exe"; ./tests/e2e_windows.ps1
@@ -430,9 +458,14 @@ jobs:
           $r = curl.exe -sS -o NUL -w "%{http_code}" --max-time 30 https://github.com; if ($LASTEXITCODE -ne 0 -or $r -eq "000") { throw "host network broken" }; "host network unchanged (HTTP $r)"
 
   e2e-macos:
-    # The same drill on macOS pf, with mihomo running as root and the probes as a normal user.
+    # The same drill on macOS pf, with mihomo running as root and the probes as a normal user. Run again with Concord.
+    name: e2e-macos (${{ matrix.core }})
     runs-on: macos-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        core: [mihomo, concord]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: mihomo
@@ -442,6 +475,18 @@ jobs:
           A=$(uname -m | sed 's/x86_64/amd64/')
           curl -fsSL --retry 5 --retry-all-errors -o m.gz "$base/mihomo-darwin-$A-$V.gz"
           gunzip m.gz && chmod +x m
+      - name: concord
+        if: matrix.core == 'concord'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case $(uname -m) in
+            arm64) a=aarch64 h=80e886673a92ea166bdbc051e588ea3227217ca4557d0fa80c7cd10379750613 ;;
+            *) a=x86_64 h=5adf269199faeab00b57c66a20c6298527698713043d36d578834fae277b5221 ;;
+          esac
+          gh release download 'v0.1.0+3' -R concord-net/concord -O concord --pattern "concord-*-$a-apple-darwin"
+          echo "$h  concord" | shasum -a 256 -c && chmod +x concord
+          echo "CONCORD=$PWD/concord" >> "$GITHUB_ENV"
       - name: kill switch drill
         run: MIHOMO=./m bash tests/e2e_macos.sh
       - name: the drill leaves the host as it was
