@@ -81,4 +81,16 @@ with tempfile.TemporaryDirectory() as tmp:
             failed += 1
     print(f"PASS {agree} of {len(list(filter(None, RULES)))} rules: Concord and the audit agree")
 
+    # sub-rules, through audit_mihomo: targets inside them, rules inside them, and loops between them
+    for subs in ({"s": ["SUB-RULE,(NETWORK,TCP),DIRECT", "MATCH,DIRECT"]}, {"s": ["SUB-RULE,(NETWORK,TCP),t"], "t": ["MATCH,DIRECT"]},
+                 {"s": ["DST-PORT,80-,DIRECT"]}, {"s": ["DOMAIN,a.com,NOPE"]}, {"s": ["DOMAIN,a.com,PROXY"]},
+                 {"a": ["SUB-RULE,(NETWORK,TCP),b"], "b": ["SUB-RULE,(NETWORK,UDP),a"]}, {"a": ["SUB-RULE,(NETWORK,TCP),a"]}):
+        conf = {**base, "sub-rules": subs}
+        yaml.safe_dump(conf, open(target, "w", encoding="utf-8"), allow_unicode=True, sort_keys=False)
+        code, out = check(target)
+        flagged = any(f["id"] == "concord-refuses" for f in audit.audit_mihomo(conf))
+        ok = (code != 0) == flagged
+        print(("PASS " if ok else "FAIL ") + f"sub-rules {subs}: concord {'refuses' if code else 'accepts'}, audit {flagged}")
+        failed += not ok
+
 sys.exit(1 if failed else 0)

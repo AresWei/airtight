@@ -162,10 +162,14 @@ def _c_ranges(text: str, top: int) -> list:
             if not (bound.isascii() and bound.isdigit()):
                 raise _Refused(T(f"{bound!r} is not a number", f"{bound!r} 不是数字"))
             if len(bound.lstrip("0")) > len(str(top)) or int(bound) > top:
-                n = bound if len(bound) <= 12 else bound[:12] + "…"
+                n = _cut(bound, 12)
                 raise _Refused(T(f"{n} is out of range (0–{top})", f"{n} 超出范围（0–{top}）"))
         out.append(part)
     return out
+
+
+def _cut(text: str, n: int = 60) -> str:
+    return text if len(text) <= n else text[:n] + "…"
 
 
 def _c_cidr(text: str) -> None:
@@ -176,11 +180,11 @@ def _c_cidr(text: str) -> None:
         ip = None
     if (ip is None or not (bits.isascii() and bits.isdigit()) or (len(bits) > 1 and bits[0] == "0")
             or len(bits) > 3 or int(bits) > ip.max_prefixlen):
-        n = text if len(text) <= 60 else text[:60] + "…"
+        n = _cut(text)
         raise _Refused(T(f"{n!r} is not an address range (addr/bits)", f"{n!r} 不是地址段（地址/位数）"))
 
 
-def _c_logic(payload: str, depth: int) -> list[None]:
+def _c_logic(payload: str, depth: int, seen: list) -> list[None]:
     if not (payload.startswith("(") and payload.endswith(")")):
         raise _Refused(T("its conditions are not in parentheses", "条件没有写在括号里"))
     stack, spans, quoted = [], [], False
@@ -207,16 +211,17 @@ def _c_logic(payload: str, depth: int) -> list[None]:
         if kind in ("MATCH", "SUB-RULE"):
             raise _Refused(T(f"{kind} is not allowed inside a logic rule", f"逻辑规则里不能用 {kind}"))
         if not kind:
-            raise _Refused(T(f"({payload[s + 1:e]}) is not a rule", f"({payload[s + 1:e]}) 不是规则"))
-        out.append(_c_cond(kind, sub, depth))
+            raise _Refused(T(f"({_cut(payload[s + 1:e])}) is not a rule", f"({_cut(payload[s + 1:e])}) 不是规则"))
+        out.append(_c_cond(kind, sub, seen, depth))
     return out
 
 
-def _c_cond(kind: str, payload: str, depth: int = 32) -> None:
+def _c_cond(kind: str, payload: str, seen: list, depth: int = 32) -> None:
+    """Check one condition; RULE-SET names it uses are added to seen."""
     if depth <= 0:
         raise _Refused(T("rules are nested too deep", "规则嵌套太深"))
     if kind != "MATCH" and not payload:
-        raise _Refused(T(f"{kind} has nothing to match", f"{kind} 缺少匹配内容"))
+        raise _Refused(T(f"{_cut(kind)} has nothing to match", f"{_cut(kind)} 缺少匹配内容"))
     if kind in ("IP-CIDR", "IP-CIDR6", "IP-SUFFIX", "SRC-IP-CIDR", "SRC-IP-SUFFIX"):
         _c_cidr(payload)
     elif kind in ("SRC-PORT", "DST-PORT", "IN-PORT"):
@@ -233,38 +238,66 @@ def _c_cond(kind: str, payload: str, depth: int = 32) -> None:
         for item in (i.strip() for i in payload.split("/")):
             if not item or (kind == "IN-TYPE" and item.upper() not in _C_IN_TYPES):
                 raise _Refused(T(f"{kind} has an empty or unknown item", f"{kind} 有空的或未知的项"))
+    elif kind == "RULE-SET":
+        seen.append(payload)
     elif kind in ("AND", "OR"):
-        _c_logic(payload, depth - 1)
+        _c_logic(payload, depth - 1, seen)
     elif kind in ("NOT", "SUB-RULE"):
-        if len(_c_logic(payload if kind == "NOT" else f"({payload})", depth - 1)) != 1:
+        if len(_c_logic(payload if kind == "NOT" else f"({payload})", depth - 1, seen)) != 1:
             raise _Refused(T(f"{kind} must hold exactly one rule", f"{kind} 里必须恰好有一条规则"))
     elif kind not in CONCORD_RULES:
-        raise _Refused(T(f"Concord has no {kind} rule", f"Concord 没有 {kind} 规则"))
+        raise _Refused(T(f"Concord has no {_cut(kind)} rule", f"Concord 没有 {_cut(kind)} 规则"))
 
 
 _C_BUILTIN = frozenset("DIRECT REJECT REJECT-DROP PASS PASS-RULE COMPATIBLE GLOBAL REJECT-NO-DROP REJECT-TINYGIF "
                        "REJECT-IMG REJECT-DICT REJECT-ARRAY REJECT-200 REJECT-VIDEO".split())
 
 
-def _concord_refuses(rule: str, names: set | None = None, sets: set | None = None, subs: set | None = None) -> str | None:
+def _concord_refuses(rule: str, names: set | None = None, sets: set | None = None, subs: set | None = None,
+                     in_sub: bool = False) -> str | None:
     """Why Concord refuses this rule line, or None. With names (proxies and groups), sets (rule-providers) and subs
-    (sub-rules), also what the rule points at must exist, as Concord checks when it loads the profile."""
+    (sub-rules), also what the rule points at must exist, as Concord checks when it loads the profile. Inside
+    sub-rules (in_sub), a SUB-RULE must point at another sub-rule."""
     kind, payload, target = _c_split(rule, True)
     try:
         if not target:
             raise _Refused(T("it has no target (policy)", "没有写目标（策略）"))
-        _c_cond(kind, payload)
+        seen: list[str] = []
+        _c_cond(kind, payload, seen)
         if names is not None:
             known = target in _C_BUILTIN or target in names
-            if kind == "SUB-RULE" and not (known or target in (subs or ())):
+            if kind == "SUB-RULE" and not ((known and not in_sub) or target in (subs or ())):
                 raise _Refused(T(f"there is no sub-rule {target}", f"没有名为 {target} 的子规则"))
             if kind != "SUB-RULE" and not known:
                 raise _Refused(T(f"there is no proxy or group {target}", f"没有名为 {target} 的节点或代理组"))
-            for name in re.findall(r"(?i)\bRULE-SET *, *([^,()]+)", rule):
-                if name.strip(" ") not in (sets or ()):
-                    raise _Refused(T(f"there is no rule set {name.strip(' ')}", f"没有名为 {name.strip(' ')} 的规则集"))
+            for name in seen:
+                if name not in (sets or ()):
+                    raise _Refused(T(f"there is no rule set {_cut(name)}", f"没有名为 {_cut(name)} 的规则集"))
     except _Refused as e:
         return str(e)
+    return None
+
+
+def _c_sub_loop(sub_map: dict[str, list[str]]) -> list[str] | None:
+    """A loop of SUB-RULE references between sub-rules, which Concord refuses even when nothing uses it."""
+    edges = {k: [t for kind, _, t in (_c_split(r, True) for r in v) if kind == "SUB-RULE" and t in sub_map]
+             for k, v in sub_map.items()}
+    done: set[str] = set()
+
+    def walk(node: str, path: list[str]) -> list[str] | None:
+        if node in path:
+            return path[path.index(node):] + [node]
+        if node in done:
+            return None
+        for nxt in edges[node]:
+            if loop := walk(nxt, path + [node]):
+                return loop
+        done.add(node)
+        return None
+
+    for start in edges:
+        if loop := walk(start, []):
+            return loop
     return None
 
 
@@ -373,11 +406,14 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
             T("End the rules with MATCH,<your proxy group>.", "规则最后改成 MATCH,<代理组>。"))
 
     # -- a rule Concord can't read: FlClash 0.9.6+ then runs a built-in empty profile that sends everything direct
-    subs = _d(c.get("sub-rules"))
-    sub_rules = [str(r) for v in subs.values() for r in _l(v)]
+    sub_map = {str(k): [str(r) for r in _l(v)] for k, v in _d(c.get("sub-rules")).items()}
     names = {str(x.get("name")) for x in proxies + groups} if proxies or groups else None
-    sets, subs = set(map(str, _d(c.get("rule-providers")))), set(map(str, subs))
-    refused = [(r, why) for r in rules + sub_rules if (why := _concord_refuses(r, names, sets, subs))]
+    sets, subs = set(map(str, _d(c.get("rule-providers")))), set(sub_map)
+    refused = [(r, why) for r in rules if (why := _concord_refuses(r, names, sets, subs))]
+    refused += [(r, why) for v in sub_map.values() for r in v if (why := _concord_refuses(r, names, sets, subs, True))]
+    if not refused and (loop := _c_sub_loop(sub_map)):
+        refused = [(f"sub-rules: {' → '.join(loop)}", T("the sub-rules point at each other in a loop",
+                                                        "子规则互相指向，形成了循环"))]
     if refused:
         r, why = refused[0]
         r = r if len(r) <= 120 else r[:120] + "…"
