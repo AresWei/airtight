@@ -33,7 +33,7 @@ jobs:
 
       - name: python
         run: |
-          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tests/test_singbox.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py tests/test_corpus.py tests/fuzz_audit.py
+          python -m py_compile check/airtight_check.py check/airtight_audit.py tools/airtight_gen.py tests/test_singbox.py tests/test_concord.py tools/make_diagrams.py tests/e2e_net.py tests/e2e_probe.py tests/test_corpus.py tests/fuzz_audit.py
           python check/airtight_check.py --help > /dev/null
 
       - name: generated configs are up to date (EN and ZH)
@@ -118,7 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           latest=$(gh api repos/concord-net/concord/releases/latest --jq .tag_name)
-          for tag in 'v0.1.0+3' "$latest"; do
+          for tag in $(printf '%s\n' 'v0.1.0+3' "$latest" | sort -u); do
             dir="concord-$tag"; mkdir -p "$dir"
             gh release download "$tag" -R concord-net/concord -D "$dir" \
               --pattern SHA256SUMS --pattern 'concord-*-x86_64-unknown-linux-gnu'

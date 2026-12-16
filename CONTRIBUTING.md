@@ -26,7 +26,7 @@ python3 tests/test_js_equivalence.py
 python3 tests/check_links.py
 ```
 
-CI also runs shellcheck, `nft -c`, `mihomo -t` on every topology and the Windows PowerShell tests.
+CI also runs shellcheck, `nft -c`, `mihomo -t` and `concord -t` on every topology and override script and the Windows PowerShell tests.
 
 ## 中文
 

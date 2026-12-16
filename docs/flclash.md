@@ -2,7 +2,7 @@
 
 **English** | [简体中文](zh-CN/flclash.md)
 
-FlClash 0.9.5 and earlier run the mihomo core; 0.9.6 (December 2026) and later run [Concord](https://github.com/concord-net/concord), a Rust core that reads the same Clash profiles. Airtight's configurations work with both: on every push, CI checks every preset and every override script with `concord -t`, on desktop and on Android, and they load with no warning. There are two ways in, and **the override script is recommended**: your subscription keeps updating, your nodes stay as they are, and Airtight takes over DNS, TUN, groups and rules.
+FlClash 0.9.5 and earlier run the mihomo core; 0.9.6 (December 2026) and later run [Concord](https://github.com/concord-net/concord), a Rust core that reads the same Clash profiles. On every push, CI loads every preset and every override script with `concord -t`, in its desktop and Android modes, and none gives a warning. The leak tests (TUN, DNS, the kill switch) still run on mihomo only, so after moving to 0.9.6, run the [leak checker](https://areswei.github.io/airtight/check/) once. There are two ways in, and **the override script is recommended**: your subscription keeps updating, your nodes stay as they are, and Airtight takes over DNS, TUN, groups and rules.
 
 | Method | File | Use it when |
 |---|---|---|
@@ -30,7 +30,7 @@ Menu names below are FlClash's own English strings (version 0.9.x).
 
 <p align="center"><img src="images/en/flclash-tools-en.png" alt="FlClash Tools page with Advanced configuration marked" width="100%"></p>
 <p align="center"><img src="images/en/flclash-profiles-en.png" alt="FlClash Profiles page with the subscription card marked" width="100%"></p>
-<p align="center"><sub><b>FlClash on Windows: where the script goes.</b> Real FlClash 0.9.5 Windows screens; the labels are the same in 0.9.6. The interface text was translated in the image to FlClash's own English strings (from its <code>arb/intl_en.arb</code>), so every label matches the English app. Subscription names and usage are blurred.<br><b>Legend:</b> the teal frame marks the control to use; the numbered line under each screen is that step, and the dotted lines are follow-up settings on the same page.</sub></p>
+<p align="center"><sub><b>FlClash on Windows: where the script goes.</b> Real FlClash 0.9.5 Windows screens. 0.9.6 uses the same menu names (checked against its <code>arb/intl_en.arb</code>), but its navigation and icons were refreshed, so its screens can look a little different. The interface text was translated in the image to FlClash's own English strings (from its <code>arb/intl_en.arb</code>), so every label matches the English app. Subscription names and usage are blurred.<br><b>Legend:</b> the teal frame marks the control to use; the numbered line under each screen is that step, and the dotted lines are follow-up settings on the same page.</sub></p>
 
 1. **Tools → Advanced configuration → Script** → add a script, name it `Airtight`, paste all of `my-airtight.js` and save.
 2. **Profiles** → **right-click your subscription** (long-press on a phone) → **Extend** → **Script** → **Extend script** → choose `Airtight`.
@@ -68,7 +68,7 @@ You can also open the [leak checker](https://areswei.github.io/airtight/check/) 
 | System proxy only | Only apps that honour system proxy settings use the proxy; others go direct | Use TUN, not system proxy alone |
 | Portable build's config folder | The portable build still writes to `%APPDATA%\com.follow\clash` | `-Config auto` works as usual |
 | Switching subscriptions | The new subscription's node IPs aren't on the allowlist yet | Run `Refresh` after switching |
-| Rules you add yourself (0.9.6 and later) | Concord refuses the whole profile over one rule it can't read, such as an unknown rule type or a port above 65535, and runs an empty profile that sends everything direct | Check the edited profile with the [config audit](https://areswei.github.io/airtight/audit/) or `concord -t -c config.yaml` |
+| Rules you add yourself (0.9.6 and later) | Concord refuses the whole profile over one rule it can't read, such as an unknown rule type or a port above 65535, and runs an empty profile that sends everything direct | Check the edited profile with the [config audit](https://areswei.github.io/airtight/audit/), or with `concord -t -c config.yaml` ([Concord releases](https://github.com/concord-net/concord/releases)) |
 
 ## Android
 

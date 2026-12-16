@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `--config auto` | 开启 TUN 时会自动把系统 DNS 改为公网地址，正好满足劫持条件 |
 | Clash Party | mihomo | 覆写（YAML），设为全局 | `--config auto` | 首次开启 TUN 需要授权 |
-| FlClash | mihomo | 覆写 / 导入配置 | `--config auto` | 注意它的 DNS 覆写开关 |
+| FlClash | mihomo（0.9.5 及更早）、Concord（0.9.6 起） | 覆写 / 导入配置 | `--config auto` | 注意它的 DNS 覆写开关 |
 | 裸 mihomo（launchd） | mihomo | 直接作为 config.yaml | `--config auto` | 进阶用户 |
 | sing-box（官方 App 或命令行） | sing-box | 用 `-t sing-box` 生成，或从[应用](app.md)一键导入 | `--config 文件`（`auto` 能找到正在运行的命令行内核） | 直连网站需要内核以 root 运行 |
 

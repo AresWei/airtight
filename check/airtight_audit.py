@@ -103,33 +103,166 @@ def _public_net(cidr: str) -> bool:
 
 
 IP_RULES = ("GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-GEOIP")
-# Rule types the Concord core reads (crates/config/src/rule.rs, T0_RULE_TYPES and T1_RULE_TYPES, concord 62ba5f9).
-# FlClash 0.9.6 and later run Concord; a rule it can't read makes it refuse the whole profile.
+# The rule parser of the Concord core, which FlClash 0.9.6 and later run, ported from crates/config/src/rule.rs and
+# net.rs (concord 62ba5f9). Concord refuses the whole profile over one rule it can't read, then routes everything
+# direct, so the audit reads rules the way it does. Regex payloads are not compiled here.
 CONCORD_RULES = frozenset((
     "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX GEOSITE GEOIP SRC-GEOIP IP-CIDR IP-CIDR6 SRC-IP-CIDR IP-SUFFIX "
     "SRC-IP-SUFFIX SRC-PORT DST-PORT IN-PORT PROCESS-NAME PROCESS-PATH PROCESS-NAME-REGEX PROCESS-PATH-REGEX "
     "PROCESS-NAME-WILDCARD PROCESS-PATH-WILDCARD NETWORK UID IN-TYPE IN-USER AND OR NOT RULE-SET MATCH SUB-RULE IP-ASN "
     "SRC-IP-ASN DOMAIN-WILDCARD DSCP IN-NAME REMATCH-NAME URL-REGEX USER-AGENT SCRIPT").split())
-_RULE_MAX = {"DST-PORT": 65535, "SRC-PORT": 65535, "IN-PORT": 65535, "DSCP": 63}
+_C_IN_TYPES = frozenset("HTTP HTTPS SOCKS4 SOCKS5 SHADOWSOCKS SNELL VMESS VLESS REDIR TPROXY TROJAN TUNNEL TUN TUIC "
+                        "HYSTERIA2 ANYTLS MIERU SUDOKU TRUSTTUNNEL SHADOWQUIC INNER SOCKS".split())
+_C_BODY = {"NOT", "OR", "AND", "SUB-RULE", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX"}
 
 
-def _concord_refuses(rule: str) -> str | None:
-    """Why Concord refuses this rule line, or None. Checks the rule type and the number ranges Concord enforces."""
-    kind, _, rest = rule.partition(",")
-    kind = kind.strip().upper()
-    if kind not in CONCORD_RULES:
-        return T(f"Concord has no {kind} rule", f"Concord 没有 {kind} 规则")
-    leaves = re.findall(r"\(\s*([A-Za-z0-9-]+)\s*,([^()]*)\)", rest) if kind in ("AND", "OR", "NOT") else [(kind, rest)]
-    for leaf, payload in leaves:
-        leaf = leaf.strip().upper()
-        if leaf not in CONCORD_RULES or (leaf == "MATCH" and kind != "MATCH"):
-            return T(f"Concord has no {leaf} inside {kind}", f"Concord 不支持在 {kind} 里用 {leaf}")
-        top = _RULE_MAX.get(leaf)
-        for part in (payload.split(",")[0].split("/") if top else ()):
-            for num in part.split("-"):
-                num = num.strip()
-                if num.isdigit() and int(num) > top:
-                    return T(f"{num} is out of range for {leaf} (0–{top})", f"{num} 超出 {leaf} 的范围（0–{top}）")
+class _Refused(Exception):
+    pass
+
+
+def _c_fields(text: str) -> list[str]:
+    return [f.strip(" ") for f in text.split(",")]
+
+
+def _c_split(line: str, need_target: bool) -> tuple[str, str, str]:
+    head, sep, rest = line.partition(",")
+    kind, payload, target = head.strip(" ").upper(), "", ""
+    if not sep:
+        return kind, payload, target
+    if kind in ("URL-REGEX", "USER-AGENT"):
+        m = re.match(r' *"(.*?)" *(?:,(.*))?$', rest, re.S)
+        if m:
+            tail = _c_fields(m.group(2)) if m.group(2) is not None else []
+            return kind, m.group(1), (tail[0] if tail and need_target else "")
+    if kind == "MATCH":
+        return kind, payload, _c_fields(rest)[0]
+    if kind in _C_BODY:
+        body: str | None = rest
+        if need_target:
+            body, _, last = rest.rpartition(",") if "," in rest else (None, "", rest)
+            target = last.strip(" ")
+        return kind, (",".join(_c_fields(body)) if body is not None else ""), target
+    items = _c_fields(rest)
+    return kind, items[0], (items[1] if need_target and len(items) > 1 else "")
+
+
+def _c_ranges(text: str, top: int) -> list:
+    text = text.strip()
+    if not text or text == "*":
+        return []
+    parts = text.replace(",", "/").split("/")
+    if len(parts) > 28:
+        raise _Refused(T("more than 28 ranges", "超过 28 段范围"))
+    out = []
+    for part in (p.strip() for p in parts):
+        if not part:
+            continue
+        for bound in part.split("-", 1):
+            bound = bound.strip("[] ")
+            if not (bound.isascii() and bound.isdigit()):
+                raise _Refused(T(f"{bound!r} is not a number", f"{bound!r} 不是数字"))
+            if int(bound) > top:
+                raise _Refused(T(f"{bound} is out of range (0–{top})", f"{bound} 超出范围（0–{top}）"))
+        out.append(part)
+    return out
+
+
+def _c_cidr(text: str) -> None:
+    addr, sep, bits = text.partition("/")
+    try:
+        ip = ipaddress.ip_address(addr) if sep and "%" not in addr else None
+    except ValueError:
+        ip = None
+    if (ip is None or not (bits.isascii() and bits.isdigit()) or (len(bits) > 1 and bits[0] == "0")
+            or int(bits) > ip.max_prefixlen):
+        raise _Refused(T(f"{text!r} is not an address range (addr/bits)", f"{text!r} 不是地址段（地址/位数）"))
+
+
+def _c_logic(payload: str, depth: int) -> list[None]:
+    if not (payload.startswith("(") and payload.endswith(")")):
+        raise _Refused(T("its conditions are not in parentheses", "条件没有写在括号里"))
+    stack, spans, quoted = [], [], False
+    for i, ch in enumerate(payload):
+        if ch == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif ch == "(":
+            stack.append(i)
+        elif ch == ")":
+            if not stack:
+                raise _Refused(T("a ')' has no '('", "有 ')' 没有对应的 '('"))
+            spans.append((stack.pop(), i))
+    if stack:
+        raise _Refused(T("a '(' is not closed", "有 '(' 没有闭合"))
+    top: list[tuple[int, int]] = []
+    for s, e in sorted(spans):
+        if (s, e) != (0, len(payload) - 1) and not any(a < s and b > e for a, b in top):
+            top.append((s, e))
+    out = []
+    for s, e in top:
+        kind, sub, _ = _c_split(payload[s + 1:e], False)
+        if kind in ("MATCH", "SUB-RULE"):
+            raise _Refused(T(f"{kind} is not allowed inside a logic rule", f"逻辑规则里不能用 {kind}"))
+        if not kind:
+            raise _Refused(T(f"({payload[s + 1:e]}) is not a rule", f"({payload[s + 1:e]}) 不是规则"))
+        out.append(_c_cond(kind, sub, depth))
+    return out
+
+
+def _c_cond(kind: str, payload: str, depth: int = 32) -> None:
+    if depth <= 0:
+        raise _Refused(T("rules are nested too deep", "规则嵌套太深"))
+    if kind != "MATCH" and not payload:
+        raise _Refused(T(f"{kind} has nothing to match", f"{kind} 缺少匹配内容"))
+    if kind in ("IP-CIDR", "IP-CIDR6", "IP-SUFFIX", "SRC-IP-CIDR", "SRC-IP-SUFFIX"):
+        _c_cidr(payload)
+    elif kind in ("SRC-PORT", "DST-PORT", "IN-PORT"):
+        if not _c_ranges(payload, 65535):
+            raise _Refused(T(f"{kind} has no port", f"{kind} 没有端口"))
+    elif kind == "DSCP":
+        _c_ranges(payload, 63)
+    elif kind == "UID":
+        if not _c_ranges(payload, 2**32 - 1):
+            raise _Refused(T("UID has no number", "UID 没有数字"))
+    elif kind == "NETWORK" and payload.upper() not in ("TCP", "UDP"):
+        raise _Refused(T(f"NETWORK takes TCP or UDP, not {payload}", f"NETWORK 只能是 TCP 或 UDP，不能是 {payload}"))
+    elif kind in ("IN-TYPE", "IN-USER", "IN-NAME", "REMATCH-NAME"):
+        for item in (i.strip() for i in payload.split("/")):
+            if not item or (kind == "IN-TYPE" and item.upper() not in _C_IN_TYPES):
+                raise _Refused(T(f"{kind} has an empty or unknown item", f"{kind} 有空的或未知的项"))
+    elif kind in ("AND", "OR"):
+        _c_logic(payload, depth - 1)
+    elif kind in ("NOT", "SUB-RULE"):
+        if len(_c_logic(payload if kind == "NOT" else f"({payload})", depth - 1)) != 1:
+            raise _Refused(T(f"{kind} must hold exactly one rule", f"{kind} 里必须恰好有一条规则"))
+    elif kind not in CONCORD_RULES:
+        raise _Refused(T(f"Concord has no {kind} rule", f"Concord 没有 {kind} 规则"))
+
+
+_C_BUILTIN = frozenset("DIRECT REJECT REJECT-DROP PASS PASS-RULE COMPATIBLE GLOBAL REJECT-NO-DROP REJECT-TINYGIF "
+                       "REJECT-IMG REJECT-DICT REJECT-ARRAY REJECT-200 REJECT-VIDEO".split())
+
+
+def _concord_refuses(rule: str, names: set | None = None, sets: set | None = None, subs: set | None = None) -> str | None:
+    """Why Concord refuses this rule line, or None. With names (proxies and groups), sets (rule-providers) and subs
+    (sub-rules), also what the rule points at must exist, as Concord checks when it loads the profile."""
+    kind, payload, target = _c_split(rule, True)
+    try:
+        if not target:
+            raise _Refused(T("it has no target (policy)", "没有写目标（策略）"))
+        _c_cond(kind, payload)
+        if names is not None:
+            known = target in _C_BUILTIN or target in names
+            if kind == "SUB-RULE" and not (known or target in (subs or ())):
+                raise _Refused(T(f"there is no sub-rule {target}", f"没有名为 {target} 的子规则"))
+            if kind != "SUB-RULE" and not known:
+                raise _Refused(T(f"there is no proxy or group {target}", f"没有名为 {target} 的节点或代理组"))
+            for name in re.findall(r"(?i)\bRULE-SET *, *([^,()]+)", rule):
+                if name.strip(" ") not in (sets or ()):
+                    raise _Refused(T(f"there is no rule set {name.strip(' ')}", f"没有名为 {name.strip(' ')} 的规则集"))
+    except _Refused as e:
+        return str(e)
     return None
 
 
@@ -238,16 +371,23 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
             T("End the rules with MATCH,<your proxy group>.", "规则最后改成 MATCH,<代理组>。"))
 
     # -- a rule Concord can't read: FlClash 0.9.6+ then runs a built-in empty profile that sends everything direct
-    refused = [(r, why) for r in rules if (why := _concord_refuses(r))]
+    subs = _d(c.get("sub-rules"))
+    sub_rules = [str(r) for v in subs.values() for r in _l(v)]
+    names = {str(x.get("name")) for x in proxies + groups} if proxies or groups else None
+    sets, subs = set(map(str, _d(c.get("rule-providers")))), set(map(str, subs))
+    refused = [(r, why) for r in rules + sub_rules if (why := _concord_refuses(r, names, sets, subs))]
     if refused:
         r, why = refused[0]
         add("concord-refuses", HIGH, T("A rule the Concord core refuses", "有 Concord 内核会拒绝的规则"),
-            T(f"{r}: {why}. FlClash 0.9.6 and later run the Concord core, which then refuses the whole profile and runs "
-              "a built-in empty one that sends everything direct, from your real address.",
-              f"{r}：{why}。FlClash 0.9.6 及以后用的是 Concord 内核，它会因此拒绝整份配置，改用内置的空配置，所有流量都直连，用你的真实地址。")
+            T(f"{r}: {why}. FlClash 0.9.6 and later run the Concord core, which refuses the whole profile over such a "
+              "rule and runs a built-in empty one instead, sending everything direct from your real address.",
+              f"{r}：{why}。FlClash 0.9.6 及以后用的是 Concord 内核，遇到这样的规则会拒绝整份配置，改用内置的空配置，"
+              "所有流量都从你的真实地址直连。")
             + (T(f" {len(refused) - 1} more rule(s) like it.", f"另有 {len(refused) - 1} 条类似的规则。") if len(refused) > 1 else ""),
-            T("Fix or remove the rule. To check a profile before use: concord -t -c config.yaml.",
-              "修正或删掉这条规则。使用前可以先检查：concord -t -c config.yaml。"))
+            T("Fix or remove the rule. To check a profile before use, run concord -t -c config.yaml "
+              "(concord is at github.com/concord-net/concord/releases).",
+              "修正或删掉这条规则。使用前可以先运行 concord -t -c config.yaml 检查"
+              "（concord 在 github.com/concord-net/concord/releases 下载）。"))
 
     # -- proxy groups
     for g in groups:

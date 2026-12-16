@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | **Clash Verge Rev**（推荐） | mihomo | 全局扩展配置（Merge） | `-Config auto` | 需安装「服务模式」才能开启 TUN |
 | Clash Party（原 Mihomo Party） | mihomo | 覆写（YAML），设为全局 | `-Config auto` | 同样需要以服务或管理员方式运行 TUN |
-| **FlClash** | mihomo | **覆写脚本**（`config/zh-CN/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
+| **FlClash** | mihomo（0.9.5 及更早）、Concord（0.9.6 起） | **覆写脚本**（`config/zh-CN/scripts/*.js`） | `-Config auto` | 详见 [FlClash 方案](flclash.md) |
 | sing-box（命令行） | sing-box | 用 `-t sing-box` 生成 | `-Config auto` | 以管理员身份运行才能开启 TUN |
 | v2rayN | Xray / sing-box | ✗（配置格式不同） | `-NodesFile` | 只能用 kill switch 与检测脚本，DNS 需在 v2rayN 内自行配置 |
 

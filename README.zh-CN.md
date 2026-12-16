@@ -294,7 +294,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 | **Windows 和 macOS 的 kill switch 实战演练**（[`tests/e2e_windows.ps1`](tests/e2e_windows.ps1)、[`tests/e2e_macos.sh`](tests/e2e_macos.sh)） | 真实 mihomo 内核以 SYSTEM / root 运行，挡在真实的 Windows 防火墙或 pf 后面。程序无法从网卡直接出去（TCP、UDP DNS、STUN、DoT）；连续杀内核 20 次，内核停着时什么都出不去；Refresh 反复重建规则时发起数千次连接；TunnelVision 的 /32 恶意路由（CVE-2024-3661）和 TunnelCrack LocalNet 的伪装子网都打不开出口；规则被删或被放宽后守护会恢复；助手只能运行允许的命令；`--allow-vpn` 和可信网络只放开该放开的；故意打开一条出口时，`selftest` 和守护的自动实测都会报出来。Linux 演练也跑同样的混沌测试，每次演练都给出泄漏概率上界 |
 | 脚本 | `airtight.ps1` 能被 Windows PowerShell 5.1 解析并通过单元测试；生成的 pf 规则能被 `pfctl` 加载；macOS 脚本能在 bash 3.2 上运行 |
 | 桌面应用 | 保护页和网页在 Chromium 和 WebKit 中以亮色、深色两种主题检查（对比度、二维码），并在 Linux（WebKitGTK）和 Windows（WebView2）的真实应用窗口里检查，包括漏出通知和开机自启；Windows 上没有管理员权限时，脚本除只读的 `Services` 外一律拒绝，应用的提权操作从受保护的副本运行；更新用的 `latest.json` 和签名也会检查 |
-| 配置 | 每个预设都能被 mihomo 加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |
+| 配置 | 每个预设都能被 mihomo 和 Concord（FlClash 0.9.6 起）加载；覆写脚本与 YAML 得到相同的配置；`config/` 里的文件与生成器输出一致 |
 | 网页生成器 | 与命令行生成的文件完全一致，并在 Pyodide（浏览器里的 Python）中实际运行 |
 | 配置体检 | 每种格式 5000 份埋了泄漏的配置全部查出，2500 份安全配置和 Airtight 自己的预设零误报；每次 20000 份随机和损坏的配置都不会让体检或修复崩溃；同样在 Pyodide 中运行 |
 

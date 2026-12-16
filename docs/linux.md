@@ -10,7 +10,7 @@
 | Setup | Core | Airtight config | Kill switch | Notes |
 |---|---|---|---|---|
 | **Clash Verge Rev** (desktop) | mihomo | Global extend config (Merge) | `--config auto` | TUN needs permission or the service |
-| Clash Party / FlClash (desktop) | mihomo | YAML override / script, applied globally | `--config auto` | Keep the client's DNS override empty (FlClash: [guide](flclash.md)) |
+| Clash Party / FlClash (desktop) | mihomo (FlClash 0.9.6 and later: Concord) | YAML override / script, applied globally | `--config auto` | Keep the client's DNS override empty (FlClash: [guide](flclash.md)) |
 | **Plain mihomo + systemd** (server / advanced) | mihomo | As `config.yaml` | `--config auto` | Most stable; best for headless machines |
 | sing-box (command line / systemd) | sing-box | Generated with `-t sing-box --linux` | `--config auto` | `--linux` adds `route.default_mark`, which lets direct sites through the kill switch; `doctor` checks it |
 

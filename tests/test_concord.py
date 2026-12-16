@@ -1,8 +1,9 @@
 """Every Airtight profile passes `concord -t`, the profile check of the Concord core that FlClash 0.9.6 and later run.
 
 Concord refuses a whole profile over one rule it can't read and runs an empty one that sends everything direct, so
-the YAML presets and the override scripts (run on a real subscription) must load with no warning at all, on desktop
-and on Android. The same rules that Concord refuses must also be flagged by the audit's concord-refuses check.
+the YAML presets and the override scripts (run on a real subscription) must load with no warning at all, in its
+desktop and Android modes. Each line of tests/fixtures/concord-rules.txt must also get the same verdict from Concord
+and from the audit's concord-refuses check, accepted or refused, so the audit stays in step with the core.
 
     CONCORD=/path/to/concord python tests/test_concord.py
 """
@@ -24,15 +25,13 @@ CONCORD = os.environ.get("CONCORD")
 if not CONCORD:
     sys.exit("set CONCORD to the concord executable")
 SUB = yaml.safe_load((ROOT / "tests/fixtures/clash-subscription.yaml").read_text(encoding="utf-8"))
-REFUSED = ["FOO-BAR,x,DIRECT", "DST-PORT,70000,REJECT", "DSCP,64,DIRECT", "OR,((MATCH,x)),DIRECT",
-           "AND,((NETWORK,UDP),(DST-PORT,99999)),REJECT", "NOT,((FOO,1)),DIRECT"]
+RULES = (ROOT / "tests/fixtures/concord-rules.txt").read_text(encoding="utf-8").splitlines()
 failed = 0
-home = tempfile.mkdtemp()
 
 
 def check(path: str, *extra: str) -> tuple[int, dict]:
     run = subprocess.run([CONCORD, "-t", "-c", path, *extra], capture_output=True, text=True,
-                         env={**os.environ, "HOME": home}, timeout=120)
+                         env={**os.environ, "HOME": os.path.dirname(path)}, timeout=120)
     try:
         return run.returncode, json.loads(run.stdout or "{}")
     except json.JSONDecodeError:
@@ -60,16 +59,26 @@ with tempfile.TemporaryDirectory() as tmp:
             print(("PASS " if ok else "FAIL ") + f"{name}{' (android)' if extra else ''}" + ("" if ok else f": {code} {out}"))
             failed += not ok
 
-    # The audit flags exactly what Concord refuses; this keeps its rule list in step with the core
+    # Every rule in the table gets the same verdict from Concord and from the audit
     base = yaml.safe_load(open(ROOT / "config/topologies/full-tunnel.yaml", encoding="utf-8"))
     base["proxies"] = SUB["proxies"]
-    for rule in REFUSED:
+    base["proxy-groups"] = base["proxy-groups"] + [{"name": "PROXY", "type": "select", "proxies": ["DIRECT"]}]
+    base["rule-providers"] = {"ads": {"type": "file", "behavior": "domain", "path": "./ads.yaml"}}
+    base["sub-rules"] = {"sub": ["MATCH,DIRECT"]}
+    with open(os.path.join(tmp, "ads.yaml"), "w", encoding="utf-8") as f:
+        f.write("payload:\n  - ads.example\n")
+    names = {p["name"] for p in base["proxies"] + base["proxy-groups"]}
+    agree = 0
+    for rule in filter(None, RULES):
         yaml.safe_dump({**base, "rules": [rule] + base["rules"]}, open(target, "w", encoding="utf-8"),
                        allow_unicode=True, sort_keys=False)
         code, out = check(target)
-        flagged = audit._concord_refuses(rule) is not None
-        ok = code != 0 and "error" in out and flagged
-        print(("PASS " if ok else "FAIL ") + f"refused: {rule}" + ("" if ok else f": concord {code} {out}, audit {flagged}"))
-        failed += not ok
+        why = audit._concord_refuses(rule, names, {"ads"}, {"sub"})
+        if (code != 0) == (why is not None):
+            agree += 1
+        else:
+            print(f"FAIL {rule!r}: concord {'refuses' if code else 'accepts'} {out}, audit {why}")
+            failed += 1
+    print(f"PASS {agree} of {len(list(filter(None, RULES)))} rules: Concord and the audit agree")
 
 sys.exit(1 if failed else 0)
