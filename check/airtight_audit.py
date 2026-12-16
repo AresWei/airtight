@@ -161,8 +161,9 @@ def _c_ranges(text: str, top: int) -> list:
             bound = bound.strip("[] ")
             if not (bound.isascii() and bound.isdigit()):
                 raise _Refused(T(f"{bound!r} is not a number", f"{bound!r} 不是数字"))
-            if int(bound) > top:
-                raise _Refused(T(f"{bound} is out of range (0–{top})", f"{bound} 超出范围（0–{top}）"))
+            if len(bound.lstrip("0")) > len(str(top)) or int(bound) > top:
+                n = bound if len(bound) <= 12 else bound[:12] + "…"
+                raise _Refused(T(f"{n} is out of range (0–{top})", f"{n} 超出范围（0–{top}）"))
         out.append(part)
     return out
 
@@ -174,8 +175,9 @@ def _c_cidr(text: str) -> None:
     except ValueError:
         ip = None
     if (ip is None or not (bits.isascii() and bits.isdigit()) or (len(bits) > 1 and bits[0] == "0")
-            or int(bits) > ip.max_prefixlen):
-        raise _Refused(T(f"{text!r} is not an address range (addr/bits)", f"{text!r} 不是地址段（地址/位数）"))
+            or len(bits) > 3 or int(bits) > ip.max_prefixlen):
+        n = text if len(text) <= 60 else text[:60] + "…"
+        raise _Refused(T(f"{n!r} is not an address range (addr/bits)", f"{n!r} 不是地址段（地址/位数）"))
 
 
 def _c_logic(payload: str, depth: int) -> list[None]:
