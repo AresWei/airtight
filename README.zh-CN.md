@@ -182,7 +182,7 @@ probe_via = "ai"            # 检测脚本的出口探针走该服务组，验�
 | 📱 | [iPhone / iPad（Shadowrocket）](docs/zh-CN/ios.md) | 导入 `.conf`、在 App 内设置代理链、iOS 的能力边界与替代保障 |
 | 🦋 | [FlClash](docs/zh-CN/flclash.md) | 覆写脚本接入（Windows / Android）、DNS 覆写项保持为空、Android 系统级 kill switch |
 | 🖥️ | [桌面应用](docs/zh-CN/app.md) | Windows / macOS / Linux：生成、体检、检测集成在一个窗口，可离线使用；一键导入 FlClash、Clash Verge Rev、Clash Party，扫码发送到 iPhone；保护页可开关 kill switch、实测泄漏，自检发现漏出时弹系统通知，可开机自启常驻托盘，并通过签名的应用内更新升级；Windows 上还会列出以系统身份运行的第三方后台程序（代理停掉时它们仍能直连），勾选即可拦截；系统为深色时应用和网页也随之变深（取决于浏览器或网页视图是否报告；Linux 需较新、支持桌面门户的 WebKitGTK） |
-| 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：53 项检查，逐项列出泄漏风险和修法，可一键修复 |
+| 🩺 | [配置体检](https://areswei.github.io/airtight/audit/?lang=zh) | 任何 mihomo / Clash 或 Shadowrocket 配置（机场给的、自己写的都行）：54 项检查，逐项列出泄漏风险和修法，可一键修复 |
 | 🔍 | [网页检测页](https://areswei.github.io/airtight/check/?lang=zh) | 手机电脑通用：出口一致性、落地出口、WebRTC UDP 出口、WebRTC 本机地址、IPv6、DNS 解析器（与出口所在地交叉核对）、时区与语言是否与出口一致 |
 | 🪟 | [Windows](docs/zh-CN/windows.md) | Clash Verge Rev / Clash Party / FlClash / v2rayN 设置；智能多宿主解析、Teredo、WSL2、Hyper-V |
 | 🍎 | [macOS](docs/zh-CN/macos.md) | 系统 DNS 与 TUN 劫持、iCloud 专用代理、pf 锚点、LaunchDaemon |
@@ -283,7 +283,7 @@ python3 check/airtight_check.py --expect-exit US --home CN            # 固定�
 
 ## 如何验证
 
-<p align="center"><img src="docs/images/zh/tested.png#gh-light-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"><img src="docs/images/zh/tested-dark.png#gh-dark-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、53 项体检、2 万份模糊测试配置" width="100%"></p>
+<p align="center"><img src="docs/images/zh/tested.png#gh-light-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、54 项体检、2 万份模糊测试配置" width="100%"><img src="docs/images/zh/tested-dark.png#gh-dark-mode-only" alt="CI 每次推送都测什么：3 个系统实战演练、每次连续杀内核 20 次、恢复时间中位数不超过 2 秒、2 种已公开攻击、54 项体检、2 万份模糊测试配置" width="100%"></p>
 <p align="center"><sub><b>下面这些检查背后的数字。</b></sub></p>
 
 每次推送都会在 GitHub 的真实运行环境里跑这些检查（[`ci.yml`](.github/workflows/ci.yml)）：

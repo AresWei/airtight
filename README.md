@@ -58,7 +58,7 @@ Proxy rule sets live inside the client process. When that process crashes or is 
 
 More about the app: [desktop app guide](docs/app.md). It also lists, on Windows, the third-party background programs that run as SYSTEM and can still connect directly while the proxy is down, and blocks the ones you tick.
 
-Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (53 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
+Already have a config, from a provider or written by hand? The [config audit](https://areswei.github.io/airtight/audit/) reads any mihomo / Clash YAML or Shadowrocket `.conf` and lists its leak risks (54 checks), each with the fix. It runs in your browser, or on a computer with `python3 check/airtight_audit.py config.yaml`. Add `--fix fixed.yaml`, or press the fix button on the page, to get a copy with every fix that needs no guessing.
 
 Rather not edit files? The [config generator](https://areswei.github.io/airtight/generate/) asks four questions (where you are, which country sites should see, your landing if you have one, your app) and makes the file in your browser for Shadowrocket, FlClash, Clash Verge Rev, Clash Party or plain mihomo. Your subscription link and landing password stay on your device.
 
@@ -262,7 +262,7 @@ python3 check/airtight_check.py --expect-exit JP --home US            # pinned r
 
 ## How it's tested
 
-<p align="center"><img src="docs/images/en/tested.png#gh-light-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"><img src="docs/images/en/tested-dark.png#gh-dark-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 53 audit checks, 20,000 fuzzed configs" width="100%"></p>
+<p align="center"><img src="docs/images/en/tested.png#gh-light-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 54 audit checks, 20,000 fuzzed configs" width="100%"><img src="docs/images/en/tested-dark.png#gh-dark-mode-only" alt="What CI tests on every push: 3 systems drilled, the core killed 20 times per run, median recovery at most 2 s, 2 published attacks replayed, 54 audit checks, 20,000 fuzzed configs" width="100%"></p>
 <p align="center"><sub><b>The numbers behind the checks below.</b></sub></p>
 
 Every push runs these on real GitHub runners ([`ci.yml`](.github/workflows/ci.yml)):

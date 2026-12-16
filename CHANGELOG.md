@@ -4,10 +4,12 @@ Release notes are taken from this file: the section for a version becomes its Gi
 
 ## [Unreleased]
 
+- **FlClash 0.9.6 and the Concord core.** FlClash now runs [Concord](https://github.com/concord-net/concord), a Rust core that reads Clash profiles but refuses a whole profile over one rule it can't read and then sends everything direct. Every preset and every override script now passes `concord -t` in CI, on desktop and Android, pinned to v0.1.0+3 and on the latest release. The config audit has a new high-risk check, `concord-refuses` (54 checks, up from 53), for rules Concord rejects: an unknown rule type, `MATCH` inside `AND`/`OR`/`NOT`, or a port or DSCP value out of range. The FlClash guide says which core each version runs.
 - **sing-box output: `ws-opts` now follow mihomo.** `v2ray-http-upgrade: true` becomes an `httpupgrade` transport; it was written as WebSocket, which fails against an HTTPUpgrade server. `?ed=2048` in a ws path comes off the path and is sent as early data in `Sec-WebSocket-Protocol`, as mihomo does, and `?ed=0` turns early data off. `max-early-data` without `early-data-header-name` keeps the early data in the path instead of forcing a header. A node whose early data length is over sing-box's limit is left out, instead of breaking the whole config.
 
 中文说明：
 
+- **FlClash 0.9.6 与 Concord 内核。** FlClash 现在使用 [Concord](https://github.com/concord-net/concord)，一个用 Rust 写的内核：它读 Clash 配置，但只要有一条规则读不懂，就会拒绝整份配置，然后所有流量都直连。现在每一份预设和每一个覆写脚本都会在 CI 里通过 `concord -t`（桌面和 Android 两种模式，固定版本 v0.1.0+3 和最新版各测一遍）。配置体检新增一项高风险检查 `concord-refuses`（从 53 项增加到 54 项），找出 Concord 会拒绝的规则：未知的规则类型、`AND`/`OR`/`NOT` 里的 `MATCH`、超出范围的端口或 DSCP 值。FlClash 指南写明了各版本用的是哪个内核。
 - **sing-box 输出：`ws-opts` 按 mihomo 的行为转换。** `v2ray-http-upgrade: true` 现在转成 `httpupgrade` 传输；之前写成 WebSocket，HTTPUpgrade 服务端连不上。ws 路径里的 `?ed=2048` 会从路径中去掉，改为通过 `Sec-WebSocket-Protocol` 发送早期数据，和 mihomo 一致；`?ed=0` 则关闭早期数据。只写 `max-early-data`、没写 `early-data-header-name` 时，早期数据留在路径里，不再强行改放请求头。早期数据长度超出 sing-box 上限的节点会被略去，不会让整份配置失效。
 
 ## [2.3.0]

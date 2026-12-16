@@ -103,6 +103,34 @@ def _public_net(cidr: str) -> bool:
 
 
 IP_RULES = ("GEOIP", "IP-CIDR", "IP-CIDR6", "IP-ASN", "SRC-GEOIP")
+# Rule types the Concord core reads (crates/config/src/rule.rs, T0_RULE_TYPES and T1_RULE_TYPES, concord 62ba5f9).
+# FlClash 0.9.6 and later run Concord; a rule it can't read makes it refuse the whole profile.
+CONCORD_RULES = frozenset((
+    "DOMAIN DOMAIN-SUFFIX DOMAIN-KEYWORD DOMAIN-REGEX GEOSITE GEOIP SRC-GEOIP IP-CIDR IP-CIDR6 SRC-IP-CIDR IP-SUFFIX "
+    "SRC-IP-SUFFIX SRC-PORT DST-PORT IN-PORT PROCESS-NAME PROCESS-PATH PROCESS-NAME-REGEX PROCESS-PATH-REGEX "
+    "PROCESS-NAME-WILDCARD PROCESS-PATH-WILDCARD NETWORK UID IN-TYPE IN-USER AND OR NOT RULE-SET MATCH SUB-RULE IP-ASN "
+    "SRC-IP-ASN DOMAIN-WILDCARD DSCP IN-NAME REMATCH-NAME URL-REGEX USER-AGENT SCRIPT").split())
+_RULE_MAX = {"DST-PORT": 65535, "SRC-PORT": 65535, "IN-PORT": 65535, "DSCP": 63}
+
+
+def _concord_refuses(rule: str) -> str | None:
+    """Why Concord refuses this rule line, or None. Checks the rule type and the number ranges Concord enforces."""
+    kind, _, rest = rule.partition(",")
+    kind = kind.strip().upper()
+    if kind not in CONCORD_RULES:
+        return T(f"Concord has no {kind} rule", f"Concord 没有 {kind} 规则")
+    leaves = re.findall(r"\(\s*([A-Za-z0-9-]+)\s*,([^()]*)\)", rest) if kind in ("AND", "OR", "NOT") else [(kind, rest)]
+    for leaf, payload in leaves:
+        leaf = leaf.strip().upper()
+        if leaf not in CONCORD_RULES or (leaf == "MATCH" and kind != "MATCH"):
+            return T(f"Concord has no {leaf} inside {kind}", f"Concord 不支持在 {kind} 里用 {leaf}")
+        top = _RULE_MAX.get(leaf)
+        for part in (payload.split(",")[0].split("/") if top else ()):
+            for num in part.split("-"):
+                num = num.strip()
+                if num.isdigit() and int(num) > top:
+                    return T(f"{num} is out of range for {leaf} (0–{top})", f"{num} 超出 {leaf} 的范围（0–{top}）")
+    return None
 
 
 def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
@@ -208,6 +236,18 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
             T(f"The last rule is {match}: any site not in a list leaves from your real address.",
               f"最后一条规则是 {match}：任何不在规则列表里的网站都会从你的真实地址访问。"),
             T("End the rules with MATCH,<your proxy group>.", "规则最后改成 MATCH,<代理组>。"))
+
+    # -- a rule Concord can't read: FlClash 0.9.6+ then runs a built-in empty profile that sends everything direct
+    refused = [(r, why) for r in rules if (why := _concord_refuses(r))]
+    if refused:
+        r, why = refused[0]
+        add("concord-refuses", HIGH, T("A rule the Concord core refuses", "有 Concord 内核会拒绝的规则"),
+            T(f"{r}: {why}. FlClash 0.9.6 and later run the Concord core, which then refuses the whole profile and runs "
+              "a built-in empty one that sends everything direct, from your real address.",
+              f"{r}：{why}。FlClash 0.9.6 及以后用的是 Concord 内核，它会因此拒绝整份配置，改用内置的空配置，所有流量都直连，用你的真实地址。")
+            + (T(f" {len(refused) - 1} more rule(s) like it.", f"另有 {len(refused) - 1} 条类似的规则。") if len(refused) > 1 else ""),
+            T("Fix or remove the rule. To check a profile before use: concord -t -c config.yaml.",
+              "修正或删掉这条规则。使用前可以先检查：concord -t -c config.yaml。"))
 
     # -- proxy groups
     for g in groups:

@@ -40,6 +40,16 @@ ok = not [f for f in audit.audit_mihomo(c) if f["id"] == "node-domain"]
 print(("PASS " if ok else "FAIL ") + "node-domain: nodes written as IPs are fine")
 failed += not ok
 
+# concord-refuses: a rule FlClash 0.9.6+ (Concord) can't read makes it run an empty, all-direct profile
+for rule, want in (("FOO,x,DIRECT", True), ("DST-PORT,70000,REJECT", True), ("AND,((NETWORK,UDP),(DST-PORT,99999)),REJECT", True),
+                   ("DSCP,64,DIRECT", True), ("OR,((MATCH,x)),DIRECT", True), ("NOT,((FOO,1)),DIRECT", True),
+                   ("DST-PORT,80/443/1000-2000,DIRECT", False), ("dst-port,443,DIRECT", False), ("MATCH,PROXY", False),
+                   ("AND,((NETWORK,UDP),(GEOSITE,category-ai-!cn)),REJECT", False), ("GEOIP,CN,DIRECT,no-resolve", False)):
+    got = [f["level"] for f in audit.audit_mihomo({**base, "rules": [rule, "MATCH,PROXY"]}) if f["id"] == "concord-refuses"]
+    ok = got == ([audit.HIGH] if want else [])
+    print(("PASS " if ok else "FAIL ") + f"concord-refuses {rule}: {got}")
+    failed += not ok
+
 own = sorted(ROOT.glob("config/**/*.yaml")) + sorted(ROOT.glob("config/**/*.conf"))
 own_failed = 0
 for path in own:
