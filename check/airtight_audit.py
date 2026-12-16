@@ -380,6 +380,7 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
     refused = [(r, why) for r in rules + sub_rules if (why := _concord_refuses(r, names, sets, subs))]
     if refused:
         r, why = refused[0]
+        r = r if len(r) <= 120 else r[:120] + "…"
         add("concord-refuses", HIGH, T("A rule the Concord core refuses", "有 Concord 内核会拒绝的规则"),
             T(f"{r}: {why}. FlClash 0.9.6 and later run the Concord core, which refuses the whole profile over such a "
               "rule and runs a built-in empty one instead, sending everything direct from your real address.",
