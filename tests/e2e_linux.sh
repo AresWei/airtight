@@ -6,7 +6,7 @@
 # DNS server, a DoT server and STUN servers that log every visitor). A leak is anything that reaches
 # them from the client's own address.
 # Nothing touches the host's own network. Needs root, iproute2, nftables, python3 and:
-#   MIHOMO=/path/to/mihomo  GEODATA=/dir/with/GeoSite.dat,Country.mmdb,geoip.metadb
+#   MIHOMO=/path/to/mihomo  GEODATA=/dir/with/GeoSite.dat,Country.mmdb,geoip.metadb  [CONCORD=/path/to/concord]
 #
 #   sudo MIHOMO=./mihomo GEODATA=/tmp/geo bash tests/e2e_linux.sh
 #   ROUNDS=20 RACE_SECONDS=30 (defaults): how many times the core is killed, how long the Refresh race runs.
@@ -17,6 +17,9 @@ cd "$(dirname "$0")/.."
 
 : "${MIHOMO:?set MIHOMO to a mihomo binary}" "${GEODATA:?set GEODATA to a directory with geodata files}"
 MIHOMO=$(realpath "$MIHOMO")
+# CONCORD=/path/to/concord runs the client on Concord (the core of FlClash 0.9.6+); the relay and landing stay mihomo
+CONCORD=${CONCORD:+$(realpath "$CONCORD")}
+if [[ -n $CONCORD ]]; then CORE_CMD=("$CONCORD" run); else CORE_CMD=("$MIHOMO"); fi
 [[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
 
 W=$(mktemp -d /tmp/airtight-e2e.XXXXXX)
@@ -109,12 +112,12 @@ ip netns exec at-wan setpriv --reuid=65534 --regid=65534 --clear-groups "$MIHOMO
 python3 tools/airtight_gen.py tests/fixtures/e2e.toml -o "$W/client/config.yaml" 2>/dev/null
 cp "$GEODATA"/GeoSite.dat "$GEODATA"/Country.mmdb "$GEODATA"/geoip.metadb "$W/client/"
 
-start_core() {  # start_core [url]: ready once url opens; "-" when no site can open (the core's log says it is up)
+start_core() {  # start_core [url]: ready once url opens; "-" when no site can open (ready once its TUN is there)
   local url=${1:-http://11.0.0.20/} i
-  ip netns exec at-client "$MIHOMO" -d "$W/client" > "$W/core.log" 2>&1 &
+  ip netns exec at-client env HOME="$W/client" "${CORE_CMD[@]}" -d "$W/client" > "$W/core.log" 2>&1 &
   CORE_PID=$!
   for i in $(seq 50); do
-    if [[ $url == - ]]; then grep -q 'TUN.*interface' "$W/core.log" 2>/dev/null && { sleep 1; return 0; }
+    if [[ $url == - ]]; then in_c ip link show Meta >/dev/null 2>&1 && { sleep 1; return 0; }  # the config names the TUN
     else in_c $NET get "$url" >/dev/null 2>&1 && return 0; fi
     sleep 0.2
   done
@@ -223,7 +226,7 @@ now() { date +%s.%N; }
 before=$LEAKS
 for _ in $(seq "$ROUNDS"); do
   t0=$(now)
-  ip netns exec at-client "$MIHOMO" -d "$W/client" > "$W/core.log" 2>&1 &
+  ip netns exec at-client env HOME="$W/client" "${CORE_CMD[@]}" -d "$W/client" > "$W/core.log" 2>&1 &
   CORE_PID=$!
   ok=0
   for i in $(seq 100); do  # a short timeout, so a try sent before the core is up does not hide the moment it is
@@ -371,8 +374,8 @@ ip -n at-client link add tun9 type veth peer name at-t9 netns at-wan
 in_c ip addr add 10.9.0.2/30 dev tun9; in_w ip addr add 10.9.0.1/30 dev at-t9
 in_c ip link set tun9 up; in_w ip link set at-t9 up
 in_c ip route add 11.0.0.40/32 via 10.9.0.1 dev tun9
-check "up pinned the rules to the core's own TUN (the config turns TUN on with mihomo's default name)" ok \
-  bash -c "[[ \$(cat '$AIRTIGHT_STATE_DIR/tun.names') == 'Meta*' ]]"
+check "up pinned the rules to the core's own TUN (the config names it Meta)" ok \
+  bash -c "[[ \$(cat '$AIRTIGHT_STATE_DIR/tun.names') == 'Meta' ]]"
 check "a stray tun* card is not let out" blocked c_get http://11.0.0.40/
 ks up --config "$W/client/config.yaml" --any-tun
 check "--any-tun lets any tun* card out (the old behaviour)" ok peer_is http://11.0.0.40/ 10.9.0.2

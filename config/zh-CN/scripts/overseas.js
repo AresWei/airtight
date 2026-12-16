@@ -69,6 +69,7 @@ function main(config) {
       },
       "tun": {
         "enable": true,
+        "device": "Meta",
         "stack": "mixed",
         "auto-route": true,
         "auto-detect-interface": true,

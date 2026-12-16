@@ -32,11 +32,11 @@
 # switch on: between them it is off for a moment and the new addresses are added. Down always runs. Runs as
 # a normal user with sudo.
 #
-#   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [--rounds 20] [--race-seconds 30]
+#   MIHOMO=/path/to/mihomo bash tests/e2e_macos.sh [--rounds 20] [--race-seconds 30]   (or CONCORD=/path/to/concord)
 #   (the older forms still work: a bare ROUNDS argument, and RACE_SECONDS in the environment)
 set -u
 cd "$(dirname "$0")/.." || exit 1
-: "${MIHOMO:?set MIHOMO to a mihomo binary}"
+: "${MIHOMO:=${CONCORD:-}}" "${MIHOMO:?set MIHOMO to a mihomo binary, or CONCORD to a concord one}"
 [[ $EUID -ne 0 ]] || { echo "run as a normal user (the probes must not be root); sudo is used where needed" >&2; exit 1; }
 ROUNDS=20
 RACE_SECONDS=${RACE_SECONDS:-30}
@@ -68,7 +68,8 @@ LEAK_ANCHOR=""
 TN_STATE=""                  # the trusted-network list before section 10: "" untouched, none, or saved
 POL_STATE=""                 # the policy file before the drill: "" untouched, none, or saved (set aside meanwhile)
 
-cp "$MIHOMO" "$W/mihomo"; chmod 755 "$W/mihomo"
+# CONCORD=/path/to/concord runs the drill on Concord (FlClash 0.9.6+); the copy keeps the name mihomo either way
+cp "${CONCORD:-$MIHOMO}" "$W/mihomo"; chmod 755 "$W/mihomo"
 cat > "$W/config.yaml" <<'YAML'
 mixed-port: 7890
 bind-address: 127.0.0.1
@@ -95,7 +96,7 @@ check() {  # check "description" ok|blocked command...
 }
 count() { if "$@"; then LEAKS=$((LEAKS+1)); else BLOCKED=$((BLOCKED+1)); fi; }
 start_core() {
-  CORE_PID=$(sudo sh -c "'$W/mihomo' -d '$W' > '$W/core.log' 2>&1 & echo \$!")
+  CORE_PID=$(sudo sh -c "HOME='$W' '$W/mihomo' ${CONCORD:+run} -d '$W' > '$W/core.log' 2>&1 & echo \$!")
   for _ in $(seq 60); do via_core https://1.0.0.1/ && return 0; sleep 0.25; done
   cat "$W/core.log"; echo "the core did not start"; exit 1
 }
@@ -104,7 +105,7 @@ stop_core() { [[ -n $CORE_PID ]] && sudo kill -9 "$CORE_PID" 2>/dev/null; CORE_P
 restart_core_timed() {
   local t0 t1
   t0=$(now)
-  CORE_PID=$(sudo sh -c "'$W/mihomo' -d '$W' > '$W/core.log' 2>&1 & echo \$!")
+  CORE_PID=$(sudo sh -c "HOME='$W' '$W/mihomo' ${CONCORD:+run} -d '$W' > '$W/core.log' 2>&1 & echo \$!")
   for _ in $(seq 150); do
     if via_core_fast https://1.1.1.1/; then
       t1=$(now); RECOVERY=$(awk -v a="$t0" -v b="$t1" 'BEGIN{ printf "%.3f", b - a }'); return 0

@@ -34,7 +34,7 @@
 # A hosted CI runner talks to GitHub the whole time, so its open connections and its DNS servers are
 # put in the nodes file. The protected window is kept short and Down always runs.
 #
-#   $env:MIHOMO = 'C:\path\mihomo.exe'; .\tests\e2e_windows.ps1 [-Rounds 20] [-RaceSeconds 30]
+#   $env:MIHOMO = 'C:\path\mihomo.exe'; .\tests\e2e_windows.ps1 [-Rounds 20] [-RaceSeconds 30]   (or $env:CONCORD)
 param([int]$Rounds = 20, [int]$RaceSeconds = 30)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -42,7 +42,8 @@ $ks = Join-Path $root 'killswitch\windows\airtight.ps1'
 $probe = Join-Path $PSScriptRoot 'e2e_probe.py'
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $py) { $py = (Get-Command python3).Source }
-if (-not $env:MIHOMO) { throw 'set MIHOMO to a mihomo.exe' }
+# $env:CONCORD runs the drill on Concord (FlClash 0.9.6+); the copy keeps the name mihomo.exe either way
+if (-not $env:MIHOMO -and -not $env:CONCORD) { throw 'set MIHOMO to a mihomo.exe, or CONCORD to a concord.exe' }
 $W = 'C:\airtight-e2e'; $task = 'airtight-e2e-core'
 $node = '1.0.0.1'                   # stands in for a proxy node: must stay reachable
 $sites = '1.1.1.1', '8.8.8.8'       # ordinary sites: must be blocked
@@ -237,7 +238,7 @@ $profiles = Get-NetFirewallProfile | Select-Object Name, Enabled
 $hadState = Test-Path (Join-Path $env:ProgramData 'Airtight')
 Remove-Item -LiteralPath $policyFile -Force -ErrorAction SilentlyContinue    # left over from a run that was cut short
 New-Item -ItemType Directory -Force $W | Out-Null
-Copy-Item $env:MIHOMO (Join-Path $W 'mihomo.exe') -Force
+Copy-Item $(if ($env:CONCORD) { $env:CONCORD } else { $env:MIHOMO }) (Join-Path $W 'mihomo.exe') -Force
 @'
 mixed-port: 7890
 bind-address: 127.0.0.1
@@ -247,7 +248,7 @@ log-level: warning
 ipv6: false
 geo-auto-update: false
 '@ | Set-Content (Join-Path $W 'config.yaml') -Encoding ascii
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$W\mihomo.exe`" -d $W > $W\core.log 2>&1"
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$W\mihomo.exe`" $(if ($env:CONCORD) { 'run ' })-d $W > $W\core.log 2>&1"
 Register-ScheduledTask -TaskName $task -Action $action -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
 
 # Reachable before the switch? A probe that cannot get out anyway proves nothing, so it is skipped.
