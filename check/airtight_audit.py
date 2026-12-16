@@ -282,22 +282,22 @@ def _c_sub_loop(sub_map: dict[str, list[str]]) -> list[str] | None:
     """A loop of SUB-RULE references between sub-rules, which Concord refuses even when nothing uses it."""
     edges = {k: [t for kind, _, t in (_c_split(r, True) for r in v) if kind == "SUB-RULE" and t in sub_map]
              for k, v in sub_map.items()}
-    done: set[str] = set()
-
-    def walk(node: str, path: list[str]) -> list[str] | None:
-        if node in path:
-            return path[path.index(node):] + [node]
-        if node in done:
-            return None
-        for nxt in edges[node]:
-            if loop := walk(nxt, path + [node]):
-                return loop
-        done.add(node)
-        return None
-
+    state: dict[str, int] = {}  # 1 = on the current path, 2 = done; a stack, not recursion, so long chains can't crash
     for start in edges:
-        if loop := walk(start, []):
-            return loop
+        if start in state:
+            continue
+        state[start], path, stack = 1, [start], [iter(edges[start])]
+        while stack:
+            nxt = next(stack[-1], None)
+            if nxt is None:
+                state[path.pop()] = 2
+                stack.pop()
+            elif state.get(nxt) == 1:
+                return path[path.index(nxt):] + [nxt]
+            elif nxt not in state:
+                state[nxt] = 1
+                path.append(nxt)
+                stack.append(iter(edges[nxt]))
     return None
 
 

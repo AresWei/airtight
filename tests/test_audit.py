@@ -59,11 +59,13 @@ for rule, want in (("FOO,x,DIRECT", True), ("DST-PORT,70000,REJECT", True), ("AN
 
 for subs, want in (({"s": ["DST-PORT,80-,DIRECT"]}, True), ({"s": ["SUB-RULE,(NETWORK,TCP),DIRECT"]}, True),
                    ({"a": ["SUB-RULE,(NETWORK,TCP),b"], "b": ["SUB-RULE,(NETWORK,UDP),a"]}, True),
-                   ({"s": ["SUB-RULE,(NETWORK,TCP),t"], "t": ["MATCH,DIRECT"]}, False)):
+                   ({"s": ["SUB-RULE,(NETWORK,TCP),t"], "t": ["MATCH,DIRECT"]}, False),
+                   ({f"s{i}": [f"SUB-RULE,(NETWORK,TCP),s{i + 1}"] for i in range(3000)} | {"s3000": ["MATCH,DIRECT"]}, False),
+                   ({f"s{i}": [f"SUB-RULE,(NETWORK,TCP),s{(i + 1) % 3000}"] for i in range(3000)}, True)):
     got = [f["level"] for f in audit.audit_mihomo({**cbase, "sub-rules": subs, "rules": ["MATCH,PROXY"]})
            if f["id"] == "concord-refuses"]
     ok = got == ([audit.HIGH] if want else [])
-    print(("PASS " if ok else "FAIL ") + f"concord-refuses sub-rules {subs}: {got}")
+    print(("PASS " if ok else "FAIL ") + f"concord-refuses sub-rules {str(subs)[:80]}: {got}")
     failed += not ok
 
 own = sorted(ROOT.glob("config/**/*.yaml")) + sorted(ROOT.glob("config/**/*.conf"))
