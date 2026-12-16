@@ -79,7 +79,8 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             print(f"FAIL {rule!r}: concord {'refuses' if code else 'accepts'} {out}, audit {why}")
             failed += 1
-    print(f"PASS {agree} of {len(list(filter(None, RULES)))} rules: Concord and the audit agree")
+    total = len(list(filter(None, RULES)))
+    print(("PASS " if agree == total else "FAIL ") + f"{agree} of {total} rules: Concord and the audit agree")
 
     # sub-rules, through audit_mihomo: targets inside them, rules inside them, and loops between them
     for subs in ({"s": ["SUB-RULE,(NETWORK,TCP),DIRECT", "MATCH,DIRECT"]}, {"s": ["SUB-RULE,(NETWORK,TCP),t"], "t": ["MATCH,DIRECT"]},

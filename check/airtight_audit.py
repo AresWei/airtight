@@ -407,6 +407,7 @@ def audit_mihomo(c: dict, home: str | None = None) -> list[dict]:
 
     # -- a rule Concord can't read: FlClash 0.9.6+ then runs a built-in empty profile that sends everything direct
     sub_map = {str(k): [str(r) for r in _l(v)] for k, v in _d(c.get("sub-rules")).items()}
+    # a fragment with no proxies or groups (an override, a partial file) skips the target checks rather than guess
     names = {str(x.get("name")) for x in proxies + groups} if proxies or groups else None
     sets, subs = set(map(str, _d(c.get("rule-providers")))), set(sub_map)
     refused = [(r, why) for r in rules if (why := _concord_refuses(r, names, sets, subs))]
