@@ -860,7 +860,7 @@ def _sb_transport(p: dict) -> dict | None:
     if net == "ws":
         o = _opts(p, "ws-opts")
         path, ed = _ws_path_early_data(str(o.get("path") or "/"))
-        headers = {str(k): str(v) for k, v in o["headers"].items()} if isinstance(o.get("headers"), dict) else {}
+        headers = {str(k): str(v) for k, v in o["headers"].items() if isinstance(v, (str, int, float))} if isinstance(o.get("headers"), dict) else {}
         if o.get("v2ray-http-upgrade") is True:   # mihomo writes HTTPUpgrade as a ws option; sing-box's has no early data
             t: dict = {"type": "httpupgrade", "path": path}
             host = next((headers.pop(k) for k in list(headers) if k.lower() == "host"), None)
@@ -910,6 +910,20 @@ def _sb_transport(p: dict) -> dict | None:
     if net in ("tcp", None, ""):
         return None
     raise ValueError(T(f"transport {net!r} has no sing-box equivalent", f"传输方式 {net!r} 在 sing-box 中没有对应"))
+
+
+def _ws_names(o: dict) -> None:
+    """Fill in a missing TLS name (vmess, vless) or ws Host (trojan) from the other, as mihomo does."""
+    tls, tr = o.get("tls"), o.get("transport")
+    if not tls or not tr or tr["type"] not in ("ws", "httpupgrade"):
+        return
+    headers = tr.get("headers", {})
+    host = tr.get("host") or next((v for k, v in headers.items() if k.lower() == "host"), "")
+    if o["type"] in ("vmess", "vless"):
+        if host and not tls.get("server_name"):
+            tls["server_name"] = host
+    elif not host and tls.get("server_name") and tr["type"] == "ws":   # for httpupgrade, sing-box does this itself
+        tr["headers"] = {k: v for k, v in headers.items() if k.lower() != "host"} | {"Host": tls["server_name"]}
 
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
@@ -1047,6 +1061,7 @@ def clash_to_singbox(p: dict) -> dict:
             o["tls"] = tls
     else:
         raise ValueError(T(f"{name}: sing-box has no {kind or '?'} outbound", f"{name}：sing-box 没有 {kind or '?'} 类型的出站"))
+    _ws_names(o)
     if tcp_only and o["type"] in ("shadowsocks", "vmess", "vless", "trojan", "socks", "anytls"):
         o["network"] = "tcp"
     return _sb_valid(o)
