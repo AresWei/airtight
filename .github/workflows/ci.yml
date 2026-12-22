@@ -1,7 +1,17 @@
 name: ci
-on: [push, pull_request]
+# A pull request's branch is tested once, not on its push as well: the macOS jobs of two runs waited for a runner
+# until they timed out. A new push to a pull request stops the run it replaces; runs on main always finish
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   lint:
