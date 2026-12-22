@@ -37,11 +37,14 @@ const leaky = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.u
 const clashSub = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/clash-subscription.yaml"), "utf8");
 
 // Pyodide normally comes up in a few seconds; on a busy CI runner WebKit has now and then never finished booting it
-// (the page sat on "loading" for the whole 90 s). Then load the page once more, and say so with the status shown.
+// (the page sat on "loading" for the whole 90 s, or WebKit's WebAssembly crashed: "Out of bounds memory access").
+// Then load the page once more, and say so with the status and the script errors of the load that is given up:
+// "no script errors" is about the page that came up, where an error of the page's own would show again.
 async function booted(page, ready) {
   try { await page.waitForFunction(ready, null, { timeout: 45000 }); return; } catch {}
   const status = await page.evaluate(() => document.querySelector("#status-text")?.textContent);
-  console.log(`  NOTE  Pyodide didn't come up in 45 s (status: ${JSON.stringify(status)}); loading the page again`);
+  console.log(`  NOTE  Pyodide didn't come up in 45 s (status: ${JSON.stringify(status)}, script errors: ${JSON.stringify(page.scriptErrors)}); loading the page again`);
+  page.scriptErrors.length = 0;
   await page.reload();
   await page.waitForFunction(ready, null, { timeout: 90000 });
 }
@@ -117,7 +120,7 @@ for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce", userAgent: how.ua });
       try {
         const page = await ctx.newPage();
-        const errors = [];
+        const errors = page.scriptErrors = [];
         page.on("pageerror", (e) => errors.push(String(e)));
         await page.addInitScript((sub) => {
           const answers = {
