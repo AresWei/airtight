@@ -895,7 +895,7 @@ fn run_name(run: &str) -> String {
 /// A new name for this run's folder under Program Files\Airtight Kill Switch\run (32 hex digits)
 fn run_id() -> String {
     let mut b = [0u8; 16];
-    if getrandom::getrandom(&mut b).is_err() {
+    if getrandom::fill(&mut b).is_err() {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         return sha256(format!("{}-{t}", std::process::id()).as_bytes())[..32].to_string();
     }
