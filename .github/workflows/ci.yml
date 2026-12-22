@@ -469,6 +469,8 @@ jobs:
 
   e2e-macos:
     # The same drill on macOS pf, with mihomo running as root and the probes as a normal user. Run again with Concord.
+    # The rules and parsing checks, a few seconds, run here too and not in a job of their own: macOS runners are few,
+    # and a job that waits too long for one is cancelled
     name: e2e-macos (${{ matrix.core }})
     runs-on: macos-latest
     timeout-minutes: 15
@@ -478,6 +480,17 @@ jobs:
         core: [mihomo, concord]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: pf rules parse (pfctl -n)
+        if: matrix.core == 'mihomo'
+        run: |
+          bash killswitch/macos/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/a.pf
+          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/a.pf
+          bash killswitch/macos/airtight.sh render --no-core-direct --no-lan 203.0.113.8 > /tmp/b.pf
+          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/b.pf
+          echo pf OK
+      - name: kill switch parsing on bash 3.2
+        if: matrix.core == 'mihomo'
+        run: TEST_OS=macos BASH_BIN=/bin/bash /bin/bash tests/test_parsing.sh
       - name: mihomo
         run: |
           base=https://github.com/MetaCubeX/mihomo/releases/latest/download
@@ -512,17 +525,3 @@ jobs:
           left=$(dscl . -list /Users | grep '^atdrill' || true); if [ -n "$left" ]; then for u in $left; do sudo dscl . -delete "/Users/$u"; done; exit 1; fi
           if [ -e "/Library/Application Support/Airtight" ]; then sudo rm -rf "/Library/Application Support/Airtight"; exit 1; fi
           code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 30 https://github.com) && [ "$code" != 000 ] && echo "host network unchanged (HTTP $code)"
-
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: pf rules parse (pfctl -n)
-        run: |
-          bash killswitch/macos/airtight.sh render 203.0.113.8 2001:db8::1 > /tmp/a.pf
-          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/a.pf
-          bash killswitch/macos/airtight.sh render --no-core-direct --no-lan 203.0.113.8 > /tmp/b.pf
-          sudo pfctl -a com.apple/250.AirtightCI -nf /tmp/b.pf
-          echo pf OK
-      - name: kill switch parsing on bash 3.2
-        run: TEST_OS=macos BASH_BIN=/bin/bash /bin/bash tests/test_parsing.sh
