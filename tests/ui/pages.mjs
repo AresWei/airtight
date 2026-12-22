@@ -37,16 +37,15 @@ const leaky = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.u
 const clashSub = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../fixtures/clash-subscription.yaml"), "utf8");
 
 // Pyodide normally comes up in a few seconds; on a busy CI runner WebKit has now and then never finished booting it
-// (the page sat on "loading" for the whole 90 s, or WebKit's WebAssembly crashed: "Out of bounds memory access").
-// Then load the page once more, and say so with the status and the script errors of the load that is given up:
-// "no script errors" is about the page that came up, where an error of the page's own would show again.
+// (the page sat on "loading" for the whole 90 s, or its WebAssembly crashed: "Out of bounds memory access"), and loading
+// the page again in the same browser didn't always help. Then the page is tried again in a new browser, three times at
+// most; only the try that came up is judged, and an error of the page's own shows there as well.
+class NotBooted extends Error {}
+const TRIES = 3;
 async function booted(page, ready) {
   try { await page.waitForFunction(ready, null, { timeout: 45000 }); return; } catch {}
-  const status = await page.evaluate(() => document.querySelector("#status-text")?.textContent);
-  console.log(`  NOTE  Pyodide didn't come up in 45 s (status: ${JSON.stringify(status)}, script errors: ${JSON.stringify(page.scriptErrors)}); loading the page again`);
-  page.scriptErrors.length = 0;
-  await page.reload();
-  await page.waitForFunction(ready, null, { timeout: 90000 });
+  const status = await page.evaluate(() => document.querySelector("#status-text")?.textContent).catch((e) => String(e).split("\n")[0]);
+  throw new NotBooted(`Pyodide didn't come up in 45 s (status: ${JSON.stringify(status)})`);
 }
 
 // Each page: how to bring it to a state that shows most of what it can, and the panel to compare with the plate
@@ -110,71 +109,75 @@ const PAGES = {
 const RUNS = [["en", 380, ["audit", "check"]], ["en", 1000, ["generate", "singbox", "audit", "check"]], ["zh", 1000, ["generate", "singbox", "audit", "check"]]];
 
 for (const [name, type] of [["chromium", chromium], ["webkit", webkit]]) {
-  const browser = await type.launch();
   console.log(`== ${name}`);
   for (const [lang, width, pages] of RUNS) {
     for (const pg of pages) {
       const how = PAGES[pg];
       const tag = `${name}-${lang}-${width}-${pg}`;
-      // reduced motion: the leak check's gauge would be caught mid-transition otherwise
-      const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce", userAgent: how.ua });
-      try {
-        const page = await ctx.newPage();
-        const errors = page.scriptErrors = [];
-        page.on("pageerror", (e) => errors.push(String(e)));
-        await page.addInitScript((sub) => {
-          const answers = {
-            share_lan: { url: "http://192.168.1.20:43117/s/0123456789abcdef/airtight.conf", seconds: 300 },
-            publish: "http://127.0.0.1:47810/0123456789abcdef0123456789abcdef/airtight.json",
-            fetch_subscription: sub,
-          };
-          window.__TAURI__ = { core: { invoke: async (cmd) => answers[cmd] ?? null } };
-        }, clashSub);
-        await page.goto(`${base}/${how.url || pg}/index.html${lang === "zh" ? "?lang=zh" : ""}`);
-        await how.ready(page);
+      for (let attempt = 1, again = true; again; attempt++) {
+        again = false;
+        const errors = [];
+        const browser = await type.launch();
+        // reduced motion: the leak check's gauge would be caught mid-transition otherwise
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === "zh" ? "zh-CN" : "en-US", colorScheme: "light", reducedMotion: "reduce", userAgent: how.ua });
+        try {
+          const page = await ctx.newPage();
+          page.on("pageerror", (e) => errors.push(String(e)));
+          await page.addInitScript((sub) => {
+            const answers = {
+              share_lan: { url: "http://192.168.1.20:43117/s/0123456789abcdef/airtight.conf", seconds: 300 },
+              publish: "http://127.0.0.1:47810/0123456789abcdef0123456789abcdef/airtight.json",
+              fetch_subscription: sub,
+            };
+            window.__TAURI__ = { core: { invoke: async (cmd) => answers[cmd] ?? null } };
+          }, clashSub);
+          await page.goto(`${base}/${how.url || pg}/index.html${lang === "zh" ? "?lang=zh" : ""}`);
+          await how.ready(page);
 
-        const sels = ["body", how.card];
-        const light = await colours(page, sels);
-        check(`[${tag}] light: the page keeps its light tokens`, light.body.bg === LIGHT.chamber && light.body.ink === LIGHT.ink && light[how.card].bg === LIGHT.plate, JSON.stringify(light));
-        await page.screenshot({ path: path.join(shots, `${tag}-light.png`), fullPage: true });
-        const al = await audit(page);
-        check(`[${tag}] light: every text shown is readable (AA), ${al.texts} checked`, al.texts > 20 && al.low.length === 0, al.low.slice(0, 6).join("; "));
+          const sels = ["body", how.card];
+          const light = await colours(page, sels);
+          check(`[${tag}] light: the page keeps its light tokens`, light.body.bg === LIGHT.chamber && light.body.ink === LIGHT.ink && light[how.card].bg === LIGHT.plate, JSON.stringify(light));
+          await page.screenshot({ path: path.join(shots, `${tag}-light.png`), fullPage: true });
+          const al = await audit(page);
+          check(`[${tag}] light: every text shown is readable (AA), ${al.texts} checked`, al.texts > 20 && al.low.length === 0, al.low.slice(0, 6).join("; "));
 
-        await page.emulateMedia({ colorScheme: "dark" });   // the system switches: the page follows at once
-        const dark = await colours(page, sels);
-        check(`[${tag}] dark: the background, the text and the panels take the dark tokens`,
-          dark.body.bg === DARK.chamber && dark.body.ink === DARK.ink && dark[how.card].bg === DARK.plate, JSON.stringify(dark));
-        check(`[${tag}] dark: native controls and scrollbars are dark too (color-scheme)`,
-          (await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).includes("dark"));
-        const a = await audit(page, { allowLight: LIGHT_BY_DESIGN });
-        check(`[${tag}] dark: every text shown is readable (AA), ${a.texts} checked`, a.texts > 20 && a.low.length === 0, a.low.slice(0, 6).join("; "));
-        check(`[${tag}] dark: no box keeps a light background`, a.light.length === 0, a.light.slice(0, 6).join("; "));
-        if (pg === "generate") {
-          const qr = await page.evaluate(() => {
-            const svg = document.querySelector("#app-out svg"), cs = getComputedStyle(svg), path = svg.querySelector("path");
-            const pad = parseFloat(cs.paddingTop), inner = svg.getBoundingClientRect().width - 2 * pad;
-            const units = svg.viewBox.baseVal.width, px = inner / units;     // CSS pixels per viewBox unit
-            // the library draws from its margin (the first M x,y) in squares one cell wide (the first l w,0)
-            const [, margin, cell] = /^M([\d.]+),[\d.]+l([\d.]+),0/.exec(path.getAttribute("d")).map(Number);
-            return { bg: cs.backgroundColor, fill: svg.querySelector("rect").getAttribute("fill"), dots: path.getAttribute("fill"), inner: Math.round(inner),
-              modules: (units - 2 * margin) / cell, quiet: +((pad + margin * px) / (cell * px)).toFixed(2) };
-          });
-          check(`[${tag}] dark: the QR code stays black on white, in a white quiet zone of at least 4 modules, at the same size`,
-            qr.bg === "rgb(255, 255, 255)" && qr.quiet >= 4 && qr.fill === "white" && qr.dots === "black" && qr.inner === 168 && Number.isInteger(qr.modules), JSON.stringify(qr));
+          await page.emulateMedia({ colorScheme: "dark" });   // the system switches: the page follows at once
+          const dark = await colours(page, sels);
+          check(`[${tag}] dark: the background, the text and the panels take the dark tokens`,
+            dark.body.bg === DARK.chamber && dark.body.ink === DARK.ink && dark[how.card].bg === DARK.plate, JSON.stringify(dark));
+          check(`[${tag}] dark: native controls and scrollbars are dark too (color-scheme)`,
+            (await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).includes("dark"));
+          const a = await audit(page, { allowLight: LIGHT_BY_DESIGN });
+          check(`[${tag}] dark: every text shown is readable (AA), ${a.texts} checked`, a.texts > 20 && a.low.length === 0, a.low.slice(0, 6).join("; "));
+          check(`[${tag}] dark: no box keeps a light background`, a.light.length === 0, a.light.slice(0, 6).join("; "));
+          if (pg === "generate") {
+            const qr = await page.evaluate(() => {
+              const svg = document.querySelector("#app-out svg"), cs = getComputedStyle(svg), path = svg.querySelector("path");
+              const pad = parseFloat(cs.paddingTop), inner = svg.getBoundingClientRect().width - 2 * pad;
+              const units = svg.viewBox.baseVal.width, px = inner / units;     // CSS pixels per viewBox unit
+              // the library draws from its margin (the first M x,y) in squares one cell wide (the first l w,0)
+              const [, margin, cell] = /^M([\d.]+),[\d.]+l([\d.]+),0/.exec(path.getAttribute("d")).map(Number);
+              return { bg: cs.backgroundColor, fill: svg.querySelector("rect").getAttribute("fill"), dots: path.getAttribute("fill"), inner: Math.round(inner),
+                modules: (units - 2 * margin) / cell, quiet: +((pad + margin * px) / (cell * px)).toFixed(2) };
+            });
+            check(`[${tag}] dark: the QR code stays black on white, in a white quiet zone of at least 4 modules, at the same size`,
+              qr.bg === "rgb(255, 255, 255)" && qr.quiet >= 4 && qr.fill === "white" && qr.dots === "black" && qr.inner === 168 && Number.isInteger(qr.modules), JSON.stringify(qr));
+          }
+          if (pg === "audit") {
+            const lv = await page.evaluate(() => [...document.querySelectorAll(".finding")].map((f) => f.className.split(" ")[1]));
+            check(`[${tag}] dark: the audit shows findings of more than one level`, new Set(lv).size >= 2, lv.join(" "));
+          }
+          await page.screenshot({ path: path.join(shots, `${tag}-dark.png`), fullPage: true });
+          check(`[${tag}] no script errors`, errors.length === 0, errors.join(" | "));
+        } catch (e) {
+          again = e instanceof NotBooted && attempt < TRIES;
+          if (again) console.log(`  NOTE  [${tag}] ${e.message}, script errors: ${JSON.stringify(errors)}; trying again in a new browser`);
+          else check(`[${tag}] every step ran`, false, String(e).split("\n")[0]);
         }
-        if (pg === "audit") {
-          const lv = await page.evaluate(() => [...document.querySelectorAll(".finding")].map((f) => f.className.split(" ")[1]));
-          check(`[${tag}] dark: the audit shows findings of more than one level`, new Set(lv).size >= 2, lv.join(" "));
-        }
-        await page.screenshot({ path: path.join(shots, `${tag}-dark.png`), fullPage: true });
-        check(`[${tag}] no script errors`, errors.length === 0, errors.join(" | "));
-      } catch (e) {
-        check(`[${tag}] every step ran`, false, String(e).split("\n")[0]);
+        await browser.close();
       }
-      await ctx.close();
     }
   }
-  await browser.close();
 }
 server.close();
 console.log(`${passed} passed, ${failed} failed`);
