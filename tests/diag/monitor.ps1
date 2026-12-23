@@ -47,7 +47,7 @@ function Report($why, $tries = 8) {
     catch { Say "report try ${i}: $($_.Exception.Message)"; if ($i -eq 5) { Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule; Say 'rules removed so the report gets out' } ; Start-Sleep 10 }
   }
 }
-$early = @(110, 150, 210)
+$early = @(5, 12)
 while ($true) {
   if ($early.Count -and ([datetime]::UtcNow - $t0).TotalSeconds -ge $early[0]) { $e = $early[0]; $early = @($early | Select-Object -Skip 1); Report "at $e s" 2 }
   Get-DnsClientCache -Type A -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Data) { $names[[string]$_.Data] = $_.Entry } }
