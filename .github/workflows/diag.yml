@@ -48,7 +48,7 @@ jobs:
           Start-ScheduledTask diag-monitor; Start-Sleep 5; Get-Content C:\diag\monitor.log
           if ('${{ matrix.cut }}' -eq 'true') {
             $f = 'tests\e2e_windows_old.ps1'; $t = Get-Content $f -Raw
-$n = $t.Replace('$keep = @(& $py -I $probe established) + @(', '$keep = @(')
+            $n = $t.Replace('$keep = @(& $py -I $probe established) + @(', '$keep = @(')
             if ($n -eq $t) { throw 'nothing replaced' }; Set-Content $f $n -NoNewline -Encoding utf8
           }
       - name: kill switch drill
