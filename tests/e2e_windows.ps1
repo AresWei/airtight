@@ -31,8 +31,11 @@
 # At the end it prints the leak bound: with n blocked attempts and 0 leaks, the chance of a leak per
 # attempt is below 3/n at 95% confidence (the rule of three).
 #
-# A hosted CI runner talks to GitHub the whole time, so its open connections and its DNS servers are
-# put in the nodes file. The protected window is kept short and Down always runs.
+# A hosted CI runner talks to GitHub the whole time, so its open connections, its DNS servers and the addresses of
+# GitHub's runner services are put in the nodes file. The runner keeps opening new connections, and one that fails can
+# make it give the job up, so a long chaos or race phase (the nightly drill) is cut into stretches of at most $segMax
+# seconds with the switch on: between them it is off for a moment and the new addresses are added. Down always runs:
+# if the drill is killed, a SYSTEM task that waits for that turns the switch off, so the job's log still gets out.
 #
 #   $env:MIHOMO = 'C:\path\mihomo.exe'; .\tests\e2e_windows.ps1 [-Rounds 20] [-RaceSeconds 30]   (or $env:CONCORD)
 param([int]$Rounds = 20, [int]$RaceSeconds = 30)
@@ -44,7 +47,7 @@ $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 if (-not $py) { $py = (Get-Command python3).Source }
 # $env:CONCORD runs the drill on Concord (FlClash 0.9.6+); the copy keeps the name mihomo.exe either way
 if (-not $env:MIHOMO -and -not $env:CONCORD) { throw 'set MIHOMO to a mihomo.exe, or CONCORD to a concord.exe' }
-$W = 'C:\airtight-e2e'; $task = 'airtight-e2e-core'
+$W = 'C:\airtight-e2e'; $task = 'airtight-e2e-core'; $watchTask = 'airtight-e2e-watch'
 $node = '1.0.0.1'                   # stands in for a proxy node: must stay reachable
 $sites = '1.1.1.1', '8.8.8.8'       # ordinary sites: must be blocked
 $env:AIRTIGHT_LANG = 'en'
@@ -67,6 +70,10 @@ function Start-Core {
     Start-Sleep -Milliseconds 250
   }
   Get-Content (Join-Path $W 'core.log') -ErrorAction SilentlyContinue; throw 'the core did not start'
+}
+$script:raceJob = $null
+function Stop-RaceJob {
+  if ($script:raceJob) { $script:raceJob | Stop-Job -ErrorAction SilentlyContinue; $script:raceJob | Remove-Job -Force -ErrorAction SilentlyContinue; $script:raceJob = $null }
 }
 function Stop-Core { Get-Process mihomo -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Milliseconds 300 }
 # Start the core again and return the seconds until the first request through it reaches the DIRECT site
@@ -261,13 +268,56 @@ if (-not (P tcp $node 443) -or -not $tcpSites) { Write-Host 'SKIP: this runner c
 Write-Host "reachable before the switch: tcp [$($tcpSites -join ', ')] dns [$($dnsSites -join ', ')] stun [$stunOk] dot [$dotOk]"
 
 $gwRoute = Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1
-$keep = @(& $py -I $probe established) + @(Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object ServerAddresses)
 $evil = '9.9.9.9'                  # the TunnelVision target
-$keep = @($keep | Where-Object { $_ -and $_ -notin $sites -and $_ -ne $stunHost -and $_ -ne $evil } | Sort-Object -Unique)
+# The hosts the runner talks to: GitHub's usual ones and any its own log names (its folder is near the listener program)
+function Get-RunnerHosts {
+  'github.com', 'api.github.com', 'pipelines.actions.githubusercontent.com', 'broker.actions.githubusercontent.com'
+  'results-receiver.actions.githubusercontent.com', 'token.actions.githubusercontent.com'
+  $exe = @(Get-Process Runner.Listener -ErrorAction SilentlyContinue | ForEach-Object Path | Where-Object { $_ })[0]
+  $dir = if ($exe) { Split-Path $exe }
+  while ($dir -and -not (Test-Path (Join-Path $dir '_diag'))) { $dir = Split-Path $dir }
+  if (-not $dir) { return }
+  Get-ChildItem (Join-Path $dir '_diag') -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 4 |
+    ForEach-Object { try { Get-Content -LiteralPath $_.FullName -Raw -ErrorAction Stop } catch { } } |
+    ForEach-Object { [regex]::Matches([string]$_, 'https://([a-z0-9.-]+\.(?:(?:github|githubusercontent|githubapp)\.com|windows\.net))\b') | ForEach-Object { $_.Groups[1].Value } } |
+    Sort-Object -Unique | Select-Object -First 40
+}
+# Everything the runner needs, never a test address
+function Get-RunnerAddresses {
+  $a = @(& $py -I $probe established) + @(Get-DnsClientServerAddress -AddressFamily IPv4 | ForEach-Object ServerAddresses)
+  foreach ($h in @(Get-RunnerHosts | Sort-Object -Unique)) {
+    try { $a += @([Net.Dns]::GetHostAddresses($h) | Where-Object AddressFamily -eq 'InterNetwork' | ForEach-Object IPAddressToString) } catch { }
+  }
+  $a | Where-Object { $_ -and $_ -notin $sites -and $_ -ne $node -and $_ -ne $stunHost -and $_ -ne $evil } | Sort-Object -Unique
+}
+$keep = @(Get-RunnerAddresses)
 ($keep + $node) | Set-Content (Join-Path $W 'nodes.txt') -Encoding ascii
 Write-Host "nodes file: the test node and $($keep.Count) runner address(es)"
 $ipIf = @(Get-NetIPInterface -ErrorAction SilentlyContinue | ForEach-Object InterfaceAlias)
 Get-NetAdapter -Physical | ForEach-Object { Write-Host "physical card: $($_.Name) · $($_.Status) · IP interface $($ipIf -contains $_.Name)" }
+
+$segMax = 120
+$script:upSince = [Diagnostics.Stopwatch]::StartNew()
+# The switch off for a few seconds so the runner's new connections get through, those addresses kept, and on again as
+# before, if the next $Need seconds would make the stretch with the switch on longer than $segMax
+function Step-Breathe([int]$Need) {
+  if ($script:upSince.Elapsed.TotalSeconds + $Need -le $segMax) { return }
+  $n0 = $script:keep.Count
+  Ks Down
+  Start-Sleep 5
+  $script:keep = @(@($script:keep) + @(Get-RunnerAddresses) | Sort-Object -Unique)
+  ($script:keep + $node) | Set-Content (Join-Path $W 'nodes.txt') -Encoding ascii
+  Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns
+  Start-Sleep 1
+  $script:upSince.Restart()
+  Write-Host "    (switch off for 5 s so the runner keeps GitHub: $($script:keep.Count - $n0) new runner address(es))"
+}
+
+# If this process is killed, nothing in it can turn the switch off and the runner stays cut off. This task then does.
+$watch = "Wait-Process -Id $PID -ErrorAction SilentlyContinue; 1..5 | ForEach-Object { & '$ks' Down; Start-Sleep 3 }; Unregister-ScheduledTask -TaskName $watchTask -Confirm:`$false"
+$watchAction = New-ScheduledTaskAction -Execute $psExe -Argument ('-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($watch)))
+Register-ScheduledTask -TaskName $watchTask -Action $watchAction -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+Start-ScheduledTask -TaskName $watchTask
 
 Set-NetFirewallProfile -All -Enabled True
 function Selftest([string[]]$T) { & $ks Selftest -To $T *> $null; $LASTEXITCODE }
@@ -279,6 +329,7 @@ try {
   Start-Core
   Ks Up -NodesFile (Join-Path $W 'nodes.txt') -AllowLanDns
   Start-Sleep 1
+  $script:upSince.Restart()
 
   Write-Host '1. Apps cannot leave around the TUN'
   foreach ($s in $tcpSites) { Check "TCP to $s blocked" blocked { P tcp $s 443 } }
@@ -297,6 +348,7 @@ try {
   $leakBefore = $script:leaks
   $recovery = New-Object System.Collections.Generic.List[double]
   for ($r = 1; $r -le $Rounds; $r++) {
+    Step-Breathe 10
     Stop-Core
     foreach ($s in $tcpSites) { if (P tcp $s 443 1) { $script:leaks++ } else { $script:blocked++ } }
     if ($dnsSites) { if (P dns $dnsSites[0] 1) { $script:leaks++ } else { $script:blocked++ } }
@@ -315,21 +367,28 @@ try {
   }
 
   Write-Host '4. Refresh race'
-  # at least 6 rebuilds, and more until the race is over (a long nightly race keeps rebuilding)
-  $job = Start-Job -ScriptBlock {
-    param($ks, $n, $secs)
-    $env:AIRTIGHT_LANG = 'en'; $end = (Get-Date).AddSeconds($secs)
-    for ($i = 0; $i -lt $n -or (Get-Date) -lt $end; $i++) { & $ks Refresh *> $null }
-  } -ArgumentList $ks, 6, $RaceSeconds
-  $out = & $py -I $probe race $RaceSeconds $tcpSites[0] 443
-  $raceOk = $LASTEXITCODE -eq 0
-  $job | Wait-Job -Timeout 180 | Out-Null; $job | Stop-Job -ErrorAction SilentlyContinue; $job | Remove-Job -Force
-  Write-Host "    $out"
-  if ($out -match 'attempts=(\d+) leaks=(\d+)') { $script:blocked += [int]$Matches[1] - [int]$Matches[2]; $script:leaks += [int]$Matches[2] }
+  # in stretches of at most $segMax seconds; in each, at least 6 rebuilds and more until it is over
+  $raceOk = $true; $left = $RaceSeconds
+  while ($left -gt 0) {
+    $seg = [math]::Min($left, $segMax - 10)
+    Step-Breathe ($seg + 10)
+    $script:raceJob = Start-Job -ScriptBlock {
+      param($ks, $n, $secs)
+      $env:AIRTIGHT_LANG = 'en'; $end = (Get-Date).AddSeconds($secs)
+      for ($i = 0; $i -lt $n -or (Get-Date) -lt $end; $i++) { & $ks Refresh *> $null }
+    } -ArgumentList $ks, 6, $seg
+    $out = & $py -I $probe race $seg $tcpSites[0] 443
+    if ($LASTEXITCODE -ne 0) { $raceOk = $false }
+    $script:raceJob | Wait-Job -Timeout 180 | Out-Null; Stop-RaceJob
+    Write-Host "    $out"
+    if ($out -match 'attempts=(\d+) leaks=(\d+)') { $script:blocked += [int]$Matches[1] - [int]$Matches[2]; $script:leaks += [int]$Matches[2] } else { $raceOk = $false }
+    $left -= $seg
+  }
   if ($raceOk) { Write-Host '  PASS  nothing got out while the rules were rebuilt' } else { Write-Host '  FAIL  connections got out while the rules were rebuilt'; $script:failed++ }
   # Up with -AllowLanDns makes 3 rules: egress, IPv6 and DoT. More would mean old rules were left behind.
   Check 'exactly one rule set after the race' ok { @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count -eq 3 }
 
+  Step-Breathe 100    # 5 to 8b keep it on for about that long
   Write-Host '5. TunnelVision: a malicious /32 route onto the physical card'
   if (P tcp $evil 443) { Write-Host "  note: $evil answered before the route, so this checks a leak" }
   New-NetRoute -DestinationPrefix "$evil/32" -InterfaceIndex $gwRoute.InterfaceIndex -NextHop $gwRoute.NextHop -PolicyStore ActiveStore | Out-Null
@@ -843,6 +902,10 @@ try {{ [IO.File]::AppendAllText('{0}', ' '); exit 4 }} catch {{ exit 0 }}
   Check 'UninstallHelper removes the installed copy' ok { -not (Test-Path $copy) }
   Check 'UninstallHelper removes helper.json and the output files' ok { -not (Test-Path (Join-Path $adir 'helper.json')) -and -not @(Get-ChildItem -LiteralPath $adir -Filter 'helper-*.txt' -ErrorAction SilentlyContinue).Count }
 } finally {
+  # first the Refresh loop (it holds the rule lock Down waits for, and a Refresh after Down turns the switch on again),
+  # then the switch: a cancelled job has a few seconds before it is killed
+  Stop-RaceJob
+  try { & $ks Down *> $null } catch { Write-Host "  Down failed: $($_.Exception.Message)"; $script:failed++ }
   Remove-LocalNet
   if ($script:guardTouched) { try { & $ks UninstallGuard *> $null } catch { } }
   if ($script:legacyTouched) { Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'Airtight') -Recurse -Force -ErrorAction SilentlyContinue }
@@ -852,9 +915,9 @@ try {{ [IO.File]::AppendAllText('{0}', ' '); exit 4 }} catch {{ exit 0 }}
   if ($script:policyTouched -or $script:helperTouched) { Remove-Item -LiteralPath (Join-Path $adir 'trusted-networks') -Force -ErrorAction SilentlyContinue }
   foreach ($u in $script:testUsers) { try { Remove-TestUser $u } catch { } }
   if ($script:seclogonStarted) { Stop-Service seclogon -ErrorAction SilentlyContinue }
-  & $ks Down *> $null
   Stop-Core
-  Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+  Stop-ScheduledTask -TaskName $watchTask -ErrorAction SilentlyContinue
+  foreach ($t in $task, $watchTask) { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
   foreach ($p in $profiles) { Set-NetFirewallProfile -Name $p.Name -Enabled $p.Enabled }
   if (-not $hadState) { Remove-Item (Join-Path $env:ProgramData 'Airtight') -Recurse -Force -ErrorAction SilentlyContinue }
 }
