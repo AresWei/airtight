@@ -28,7 +28,7 @@ function Drops {
   }
   $h.GetEnumerator() | Sort-Object { $_.Value.first } | ForEach-Object { "$($_.Value.first)-$($_.Value.last) x$($_.Value.n) $($_.Key) $($names[$_.Value.ip])" }
 }
-function Report($why) {
+function Report($why, $tries = 8) {
   $diag = try { foreach ($dir in (RunnerDiag | Select-Object -Unique)) {
     foreach ($f in Get-ChildItem $dir -Filter '*.log') {
       "== $($f.Name)"
@@ -42,12 +42,14 @@ function Report($why) {
   if ($why -eq 'job step') { return }
   $c = Get-Content "$D\ctx.json" -Raw | ConvertFrom-Json
   $body = @{ name = "diag $Name"; head_sha = $c.sha; status = 'completed'; conclusion = 'neutral'; output = @{ title = $why; summary = 'see text'; text = "``````text`n$text`n``````" } } | ConvertTo-Json -Depth 5
-  for ($i = 1; $i -le 8; $i++) {
+  for ($i = 1; $i -le $tries; $i++) {
     try { Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$($c.repo)/check-runs" -Headers @{ Authorization = "Bearer $($c.token)"; 'User-Agent' = 'diag' } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 | Out-Null; Say "reported (try $i)"; return }
-    catch { Say "report try ${i}: $($_.Exception.Message)"; if ($i -eq 4) { Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule; Say 'rules removed so the report gets out' } ; Start-Sleep 10 }
+    catch { Say "report try ${i}: $($_.Exception.Message)"; if ($i -eq 5) { Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule; Say 'rules removed so the report gets out' } ; Start-Sleep 10 }
   }
 }
+$early = @(110, 150, 210)
 while ($true) {
+  if ($early.Count -and ([datetime]::UtcNow - $t0).TotalSeconds -ge $early[0]) { $e = $early[0]; $early = @($early | Select-Object -Skip 1); Report "at $e s" 2 }
   Get-DnsClientCache -Type A -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Data) { $names[[string]$_.Data] = $_.Entry } }
   $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.' -or $_.CommandLine -match 'e2e_windows|drill' })
   $rules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
