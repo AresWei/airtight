@@ -12,7 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: post, rounds: 0, race: 0, cut: false, report: 6, limit: 7 }
+          - { name: oldlive-1, rounds: 1, race: 150, cut: true, report: 6, limit: 7 }
+          - { name: oldlive-2, rounds: 1, race: 150, cut: true, report: 6, limit: 7 }
+          - { name: oldlive-3, rounds: 1, race: 150, cut: true, report: 6, limit: 7 }
+          - { name: oldlive-4, rounds: 1, race: 150, cut: true, report: 6, limit: 7 }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.limit }}
@@ -50,7 +53,7 @@ jobs:
           }
       - name: kill switch drill
         shell: pwsh
-        run: Start-Sleep 25; Get-Content C:\diag\monitor.log
+        run: $env:MIHOMO = "$PWD\mihomo.exe"; ./tests/e2e_windows_old.ps1 -Rounds ${{ matrix.rounds }} -RaceSeconds ${{ matrix.race }} *>&1 | Tee-Object C:\diag\drill.log
       - name: what the monitor saw
         if: always()
         shell: pwsh

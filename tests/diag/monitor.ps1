@@ -47,11 +47,24 @@ function Report($why, $tries = 8) {
     catch { Say "report try ${i}: $($_.Exception.Message)"; if ($i -eq 5) { Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule; Say 'rules removed so the report gets out' } ; Start-Sleep 10 }
   }
 }
-$early = @(5, 12)
+$live = $null
+function Live {
+  $c = Get-Content "$D\ctx.json" -Raw | ConvertFrom-Json
+  $dirs = @(RunnerDiag | Select-Object -Unique)
+  $diag = foreach ($dir in $dirs) { foreach ($f in Get-ChildItem $dir -Filter '*.log') { "== $($f.Name)"; Get-Content $f.FullName -Tail 400 -ErrorAction SilentlyContinue | Where-Object { $_ -match 'JobDispatcher|Terminal|cancel|SIGINT|CTRL|kill|Upload|shut|Exit|complet' -and $_ -notmatch '^\s+at ' } | ForEach-Object { if ($_.Length -gt 200) { $_.Substring(0, 200) } else { $_ } } | Select-Object -Last 25 } }
+  $text = "``````text`n" + ((Get-Content $out -Tail 45) -join "`n") + "`n--- drill`n" + ((Get-Content "$D\drill.log" -Tail 12 -ErrorAction SilentlyContinue) -join "`n") + "`n--- diag`n" + ($diag -join "`n") + "`n``````"
+  $o = @{ output = @{ title = ('live {0:HH:mm:ss}' -f [datetime]::UtcNow); summary = 'live'; text = $text } }
+  $h = @{ Authorization = "Bearer $($c.token)"; 'User-Agent' = 'diag' }; $u = "https://api.github.com/repos/$($c.repo)/check-runs"
+  try {
+    if (-not $script:live) { $o.name = "diag $Name"; $o.head_sha = $c.sha; $o.status = 'completed'; $o.conclusion = 'neutral'; $script:live = (Invoke-RestMethod -Method Post -Uri $u -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Depth 5))) -TimeoutSec 10).id }
+    else { Invoke-RestMethod -Method Patch -Uri "$u/$($script:live)" -Headers $h -Body ([Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Depth 5))) -TimeoutSec 10 | Out-Null }
+  } catch { Say "live: $($_.Exception.Message)" }
+}
+$lastLive = [datetime]::UtcNow
 while ($true) {
-  if ($early.Count -and ([datetime]::UtcNow - $t0).TotalSeconds -ge $early[0]) { $e = $early[0]; $early = @($early | Select-Object -Skip 1); Report "at $e s" 2 }
+  if (([datetime]::UtcNow - $lastLive).TotalSeconds -ge 6 -and ([datetime]::UtcNow - $t0).TotalSeconds -ge 45) { Live; $lastLive = [datetime]::UtcNow }
   Get-DnsClientCache -Type A -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Data) { $names[[string]$_.Data] = $_.Entry } }
-  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.' -or $_.CommandLine -match 'e2e_windows|drill' })
+  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.' -or $_.CommandLine -match 'e2e_windows|drill|airtight' -or $_.Name -eq 'pwsh.exe' })
   $rules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
   $rp = @($procs | Where-Object { $_.Name -match '^Runner\.' })
   $conn = foreach ($p in $rp) { Get-NetTCPConnection -OwningProcess $p.ProcessId -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($p.Name -replace 'Runner\.|\.exe'):$($_.RemoteAddress)[$($_.State)]" } }
@@ -60,5 +73,5 @@ while ($true) {
   if ($s -ne $lastState) { Say $s; $lastState = $s }
   if (Test-Path "$D\finish") { Report 'job step'; New-Item "$D\reported" -ItemType File -Force | Out-Null; return }
   if (([datetime]::UtcNow - $t0).TotalMinutes -ge $ReportAfterMinutes) { Report "no finish step after $ReportAfterMinutes min"; return }
-  Start-Sleep 2
+  Start-Sleep 1
 }
