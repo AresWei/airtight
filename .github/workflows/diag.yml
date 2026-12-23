@@ -12,17 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # the drill as it is on main, run long like the nightly
-          - { name: asis-b1, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-b2, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-b3, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-b4, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
           # cut off from the start, so the runner's lease renewal fails while the Refresh race runs
-          - { name: cutrace-1, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-2, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-3, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-4, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-5, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-b1, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-b2, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-b3, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-b4, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.limit }}

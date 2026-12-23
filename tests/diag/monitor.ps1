@@ -10,7 +10,7 @@ function RunnerDiag {
   $c = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.(Listener|Worker)\.exe$' -and $_.ExecutablePath })
   if ($c.Count) { $script:bin = Split-Path $c[0].ExecutablePath }
   if (-not $script:bin) { return @() }
-  $p = $script:bin; 1..4 | ForEach-Object { if ($p) { $d = Join-Path $p '_diag'; if (Test-Path $d) { $d }; $p = Split-Path $p } }
+  $p = $script:bin; 1..4 | ForEach-Object { if ($p) { $q = Join-Path $p '_diag'; if (Test-Path $q) { $q }; $p = Split-Path $p } }
 }
 function Drops {
   # the firewall's own log of what it dropped, without the drill's own test addresses
@@ -29,8 +29,8 @@ function Drops {
   $h.GetEnumerator() | Sort-Object { $_.Value.first } | ForEach-Object { "$($_.Value.first)-$($_.Value.last) x$($_.Value.n) $($_.Key) $($names[$_.Value.ip])" }
 }
 function Report($why) {
-  $diag = try { foreach ($d in (RunnerDiag | Select-Object -Unique)) {
-    foreach ($f in Get-ChildItem $d -Filter '*.log') {
+  $diag = try { foreach ($dir in (RunnerDiag | Select-Object -Unique)) {
+    foreach ($f in Get-ChildItem $dir -Filter '*.log') {
       "== $($f.Name)"
       Get-Content $f.FullName -ErrorAction SilentlyContinue | Where-Object { $_ -match 'renew|cancel|abandon|kill|Exception|SocketEx|lost|retry|exit' -and $_ -notmatch '^\s+at ' } | ForEach-Object { if ($_.Length -gt 230) { $_.Substring(0, 230) } else { $_ } } | Select-Object -First 220
     }
@@ -53,9 +53,10 @@ while ($true) {
   $rules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
   $rp = @($procs | Where-Object { $_.Name -match '^Runner\.' })
   $conn = foreach ($p in $rp) { Get-NetTCPConnection -OwningProcess $p.ProcessId -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($p.Name -replace 'Runner\.|\.exe'):$($_.RemoteAddress)[$($_.State)]" } }
-  $s = "rules=$rules procs=[$((@($procs | ForEach-Object { "$($_.Name)#$($_.ProcessId)" } | Sort-Object)) -join ' ')] conn=[$((@($conn | Sort-Object -Unique)) -join ' ')]"
+  $mark = Test-Path "$env:ProgramData\Airtight\active"
+  $s = "rules=$rules marker=$mark procs=[$((@($procs | ForEach-Object { "$($_.Name)#$($_.ProcessId)" } | Sort-Object)) -join ' ')] conn=[$((@($conn | Sort-Object -Unique)) -join ' ')]"
   if ($s -ne $lastState) { Say $s; $lastState = $s }
   if (Test-Path "$D\finish") { Report 'job step'; New-Item "$D\reported" -ItemType File -Force | Out-Null; return }
   if (([datetime]::UtcNow - $t0).TotalMinutes -ge $ReportAfterMinutes) { Report "no finish step after $ReportAfterMinutes min"; return }
-  Start-Sleep 10
+  Start-Sleep 2
 }
