@@ -1,0 +1,60 @@
+# Temporary: watches the runner while the Windows drill runs. Runs as SYSTEM (the kill switch lets SYSTEM out), so it
+# can still report when the runner itself has been cut off. It reports into a check run on the commit.
+param([string]$Name, [int]$ReportAfterMinutes)
+$ErrorActionPreference = 'Continue'
+$D = 'C:\diag'; $t0 = [datetime]::UtcNow
+$out = Join-Path $D 'monitor.log'
+function Say($m) { ('{0:HH:mm:ss} {1}' -f [datetime]::UtcNow, $m) | Add-Content $out }
+$names = @{}; $lastState = ''
+function RunnerDiag {
+  $c = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.(Listener|Worker)\.exe$' -and $_.ExecutablePath })
+  if ($c.Count) { $script:bin = Split-Path $c[0].ExecutablePath }
+  if (-not $script:bin) { return @() }
+  $p = $script:bin; 1..4 | ForEach-Object { if ($p) { $d = Join-Path $p '_diag'; if (Test-Path $d) { $d }; $p = Split-Path $p } }
+}
+function Drops {
+  # the firewall's own log of what it dropped, without the drill's own test addresses
+  $f = Join-Path $env:SystemRoot 'System32\LogFiles\Firewall\pfirewall.log'
+  Copy-Item $f "$D\fw.log" -Force -ErrorAction SilentlyContinue
+  $h = @{}
+  foreach ($l in [IO.File]::ReadLines("$D\fw.log")) {
+    if ($l -notmatch '^\d{4}-') { continue }
+    $x = $l -split ' '
+    if ($x[2] -ne 'DROP' -or $x[5] -in '1.1.1.1','8.8.8.8','9.9.9.9','1.0.0.1') { continue }
+    if ($l -notmatch ' SEND( |$)') { continue }
+    $k = "$($x[3]) $($x[5]):$($x[7]) pid=$($x[-1])"
+    if ($h[$k]) { $h[$k].n++; $h[$k].last = $x[1] } else { $h[$k] = @{ n = 1; first = $x[1]; last = $x[1]; ip = $x[5] } }
+  }
+  $h.GetEnumerator() | Sort-Object { $_.Value.first } | ForEach-Object { "$($_.Value.first)-$($_.Value.last) x$($_.Value.n) $($_.Key) $($names[$_.Value.ip])" }
+}
+function Report($why) {
+  $diag = foreach ($d in (RunnerDiag | Select-Object -Unique)) {
+    foreach ($f in Get-ChildItem $d -Filter '*.log') {
+      "== $($f.Name)"
+      Get-Content $f.FullName -ErrorAction SilentlyContinue | Where-Object { $_ -match 'renew|cancel|abandon|kill|Exception|SocketEx|lost|retry|exit' -and $_ -notmatch '^\s+at ' } | ForEach-Object { if ($_.Length -gt 230) { $_.Substring(0, 230) } else { $_ } } | Select-Object -First 220
+    }
+  }
+  $text = "why: $why`n`n--- monitor`n" + ((Get-Content $out) -join "`n") + "`n`n--- dropped by the firewall (not the drill's test addresses)`n" + ((Drops) -join "`n") +
+    "`n`n--- drill output so far`n" + ((Get-Content "$D\drill.log" -Tail 25 -ErrorAction SilentlyContinue) -join "`n") + "`n`n--- runner diag`n" + ($diag -join "`n")
+  if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) }
+  $text | Set-Content "$D\report.txt"
+  if ($why -eq 'job step') { return }
+  $c = Get-Content "$D\ctx.json" -Raw | ConvertFrom-Json
+  $body = @{ name = "diag $Name"; head_sha = $c.sha; status = 'completed'; conclusion = 'neutral'; output = @{ title = $why; summary = 'see text'; text = "``````text`n$text`n``````" } } | ConvertTo-Json -Depth 5
+  for ($i = 1; $i -le 8; $i++) {
+    try { Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$($c.repo)/check-runs" -Headers @{ Authorization = "Bearer $($c.token)"; 'User-Agent' = 'diag' } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 30 | Out-Null; Say "reported (try $i)"; return }
+    catch { Say "report try ${i}: $($_.Exception.Message)"; if ($i -eq 4) { Get-NetFirewallRule -Group Airtight | Remove-NetFirewallRule; Say 'rules removed so the report gets out' } ; Start-Sleep 10 }
+  }
+}
+while ($true) {
+  Get-DnsClientCache -Type A -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Data) { $names[[string]$_.Data] = $_.Entry } }
+  $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^Runner\.' -or $_.CommandLine -match 'e2e_windows|drill' })
+  $rules = @(Get-NetFirewallRule -Group Airtight -ErrorAction SilentlyContinue).Count
+  $rp = @($procs | Where-Object { $_.Name -match '^Runner\.' })
+  $conn = foreach ($p in $rp) { Get-NetTCPConnection -OwningProcess $p.ProcessId -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notin '0.0.0.0','::','127.0.0.1','::1' } | ForEach-Object { "$($p.Name -replace 'Runner\.|\.exe'):$($_.RemoteAddress)[$($_.State)]" } }
+  $s = "rules=$rules procs=[$((@($procs | ForEach-Object { "$($_.Name)#$($_.ProcessId)" } | Sort-Object)) -join ' ')] conn=[$((@($conn | Sort-Object -Unique)) -join ' ')]"
+  if ($s -ne $lastState) { Say $s; $lastState = $s }
+  if (Test-Path "$D\finish") { Report 'job step'; New-Item "$D\reported" -ItemType File -Force | Out-Null; return }
+  if (([datetime]::UtcNow - $t0).TotalMinutes -ge $ReportAfterMinutes) { Report "no finish step after $ReportAfterMinutes min"; return }
+  Start-Sleep 10
+}

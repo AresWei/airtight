@@ -1,0 +1,81 @@
+# Temporary: why does the long Windows drill sometimes lose its runner?
+name: diag
+on:
+  push:
+    branches: [diag/windows-nightly-timeout]
+permissions:
+  contents: read
+  checks: write
+jobs:
+  drill:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # the drill as it is on main, run long like the nightly
+          - { name: asis-1, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-2, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-3, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-4, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-5, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-6, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-7, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-8, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          # the same drill, but the runner's own addresses are left out of the nodes file: cut off for certain
+          - { name: cut-1, rounds: 40, race: 30, cut: true, report: 12, limit: 15 }
+          - { name: cut-2, rounds: 40, race: 30, cut: true, report: 12, limit: 15 }
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: ${{ matrix.limit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: mihomo
+        shell: pwsh
+        run: |
+          $base = 'https://github.com/MetaCubeX/mihomo/releases/latest/download'
+          $v = (Invoke-RestMethod "$base/version.txt").Trim(); "mihomo $v"
+          Invoke-WebRequest "$base/mihomo-windows-amd64-$v.zip" -OutFile m.zip
+          Expand-Archive m.zip -DestinationPath m
+          Get-ChildItem m -Filter *.exe | Select-Object -First 1 | Copy-Item -Destination mihomo.exe
+      - name: monitor (as SYSTEM)
+        shell: pwsh
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          New-Item -ItemType Directory C:\diag | Out-Null
+          icacls C:\diag /grant 'Everyone:(OI)(CI)M' /Q | Out-Null
+          @{ token = $env:TOKEN; sha = $env:SHA; repo = $env:REPO } | ConvertTo-Json | Set-Content C:\diag\ctx.json
+          Copy-Item tests\diag\monitor.ps1 C:\diag\
+          Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767
+          $a = New-ScheduledTaskAction -Execute (Get-Command pwsh).Source -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\diag\monitor.ps1 -Name ${{ matrix.name }} -ReportAfterMinutes ${{ matrix.report }}'
+          Register-ScheduledTask -TaskName diag-monitor -Action $a -User SYSTEM -RunLevel Highest -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -ExecutionTimeLimit ([timespan]::Zero)) -Force | Out-Null
+          Start-ScheduledTask diag-monitor; Start-Sleep 5; Get-Content C:\diag\monitor.log
+          if ('${{ matrix.cut }}' -eq 'true') {
+            $f = 'tests\e2e_windows.ps1'; $t = Get-Content $f -Raw
+            $n = $t.Replace('$keep = @(& $py -I $probe established) + @(', '$keep = @(')
+            if ($n -eq $t) { throw 'nothing replaced' }; Set-Content $f $n -NoNewline -Encoding utf8
+          }
+      - name: kill switch drill
+        shell: pwsh
+        run: $env:MIHOMO = "$PWD\mihomo.exe"; ./tests/e2e_windows.ps1 -Rounds ${{ matrix.rounds }} -RaceSeconds ${{ matrix.race }} *>&1 | Tee-Object C:\diag\drill.log
+      - name: what the monitor saw
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item C:\diag\finish -ItemType File -Force | Out-Null
+          for ($i = 0; $i -lt 90 -and -not (Test-Path C:\diag\reported); $i++) { Start-Sleep 1 }
+          Get-Content C:\diag\report.txt
+
+  # A step that only hangs, with no kill switch: what does the same time limit look like then?
+  hang:
+    runs-on: windows-latest
+    timeout-minutes: 3
+    steps:
+      - name: hang
+        shell: pwsh
+        run: 'Write-Host "hanging"; while ($true) { Start-Sleep 5 }'
+      - name: after
+        if: always()
+        run: echo "the always() step ran"
