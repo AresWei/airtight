@@ -12,11 +12,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # cut off from the start, so the runner's lease renewal fails while the Refresh race runs
-          - { name: cutrace-b1, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-b2, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-b3, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
-          - { name: cutrace-b4, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: fix-1, rounds: 200, race: 300, cut: false, report: 40, limit: 50 }
+          - { name: fix-2, rounds: 200, race: 300, cut: false, report: 40, limit: 50 }
+          - { name: fix-3, rounds: 200, race: 300, cut: false, report: 40, limit: 50 }
+          - { name: fix-4, rounds: 200, race: 300, cut: false, report: 40, limit: 50 }
+          - { name: fix-5, rounds: 200, race: 300, cut: false, report: 40, limit: 50 }
+          # the fixed drill, cut off on purpose: the log must still come back
+          - { name: fixcut-1, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: fixcut-2, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: fixcut-3, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: fixcut-4, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.limit }}
@@ -49,7 +54,7 @@ jobs:
           Start-ScheduledTask diag-monitor; Start-Sleep 5; Get-Content C:\diag\monitor.log
           if ('${{ matrix.cut }}' -eq 'true') {
             $f = 'tests\e2e_windows.ps1'; $t = Get-Content $f -Raw
-            $n = $t.Replace('$keep = @(& $py -I $probe established) + @(', '$keep = @(')
+            $n = $t.Replace('$a = @(& $py -I $probe established) + @(', '$a = @(').Replace('foreach ($h in @(Get-RunnerHosts | Sort-Object -Unique))', 'foreach ($h in @())')
             if ($n -eq $t) { throw 'nothing replaced' }; Set-Content $f $n -NoNewline -Encoding utf8
           }
       - name: kill switch drill
