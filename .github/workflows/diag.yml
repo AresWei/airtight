@@ -13,17 +13,16 @@ jobs:
       matrix:
         include:
           # the drill as it is on main, run long like the nightly
-          - { name: asis-1, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-2, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-3, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-4, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-5, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-6, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-7, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          - { name: asis-8, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
-          # the same drill, but the runner's own addresses are left out of the nodes file: cut off for certain
-          - { name: cut-1, rounds: 40, race: 30, cut: true, report: 12, limit: 15 }
-          - { name: cut-2, rounds: 40, race: 30, cut: true, report: 12, limit: 15 }
+          - { name: asis-b1, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-b2, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-b3, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          - { name: asis-b4, rounds: 200, race: 300, cut: false, report: 32, limit: 42 }
+          # cut off from the start, so the runner's lease renewal fails while the Refresh race runs
+          - { name: cutrace-1, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-2, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-3, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-4, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
+          - { name: cutrace-5, rounds: 1, race: 150, cut: true, report: 5, limit: 7 }
     name: ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.limit }}
@@ -48,7 +47,9 @@ jobs:
           icacls C:\diag /grant 'Everyone:(OI)(CI)M' /Q | Out-Null
           @{ token = $env:TOKEN; sha = $env:SHA; repo = $env:REPO } | ConvertTo-Json | Set-Content C:\diag\ctx.json
           Copy-Item tests\diag\monitor.ps1 C:\diag\
-          Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767
+          New-Item -ItemType Directory C:\diag\fw | Out-Null
+          icacls C:\diag\fw /grant 'NT SERVICE\mpssvc:(OI)(CI)F' /Q | Out-Null
+          Set-NetFirewallProfile -All -LogBlocked True -LogMaxSizeKilobytes 32767 -LogFileName C:\diag\fw\pfirewall.log
           $a = New-ScheduledTaskAction -Execute (Get-Command pwsh).Source -Argument '-NoProfile -ExecutionPolicy Bypass -File C:\diag\monitor.ps1 -Name ${{ matrix.name }} -ReportAfterMinutes ${{ matrix.report }}'
           Register-ScheduledTask -TaskName diag-monitor -Action $a -User SYSTEM -RunLevel Highest -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -ExecutionTimeLimit ([timespan]::Zero)) -Force | Out-Null
           Start-ScheduledTask diag-monitor; Start-Sleep 5; Get-Content C:\diag\monitor.log
@@ -67,15 +68,3 @@ jobs:
           New-Item C:\diag\finish -ItemType File -Force | Out-Null
           for ($i = 0; $i -lt 90 -and -not (Test-Path C:\diag\reported); $i++) { Start-Sleep 1 }
           Get-Content C:\diag\report.txt
-
-  # A step that only hangs, with no kill switch: what does the same time limit look like then?
-  hang:
-    runs-on: windows-latest
-    timeout-minutes: 3
-    steps:
-      - name: hang
-        shell: pwsh
-        run: 'Write-Host "hanging"; while ($true) { Start-Sleep 5 }'
-      - name: after
-        if: always()
-        run: echo "the always() step ran"

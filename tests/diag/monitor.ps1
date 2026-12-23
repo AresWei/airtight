@@ -14,10 +14,11 @@ function RunnerDiag {
 }
 function Drops {
   # the firewall's own log of what it dropped, without the drill's own test addresses
-  $f = Join-Path $env:SystemRoot 'System32\LogFiles\Firewall\pfirewall.log'
-  Copy-Item $f "$D\fw.log" -Force -ErrorAction SilentlyContinue
+  $f = 'C:\diag\fw\pfirewall.log'
+  if (-not (Test-Path $f)) { return "no firewall log at $f" }
   $h = @{}
-  foreach ($l in [IO.File]::ReadLines("$D\fw.log")) {
+  $fs = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite,Delete'); $all = (New-Object IO.StreamReader $fs).ReadToEnd(); $fs.Dispose()
+  foreach ($l in ($all -split "`r?`n")) {
     if ($l -notmatch '^\d{4}-') { continue }
     $x = $l -split ' '
     if ($x[2] -ne 'DROP' -or $x[5] -in '1.1.1.1','8.8.8.8','9.9.9.9','1.0.0.1') { continue }
@@ -28,13 +29,13 @@ function Drops {
   $h.GetEnumerator() | Sort-Object { $_.Value.first } | ForEach-Object { "$($_.Value.first)-$($_.Value.last) x$($_.Value.n) $($_.Key) $($names[$_.Value.ip])" }
 }
 function Report($why) {
-  $diag = foreach ($d in (RunnerDiag | Select-Object -Unique)) {
+  $diag = try { foreach ($d in (RunnerDiag | Select-Object -Unique)) {
     foreach ($f in Get-ChildItem $d -Filter '*.log') {
       "== $($f.Name)"
       Get-Content $f.FullName -ErrorAction SilentlyContinue | Where-Object { $_ -match 'renew|cancel|abandon|kill|Exception|SocketEx|lost|retry|exit' -and $_ -notmatch '^\s+at ' } | ForEach-Object { if ($_.Length -gt 230) { $_.Substring(0, 230) } else { $_ } } | Select-Object -First 220
     }
-  }
-  $text = "why: $why`n`n--- monitor`n" + ((Get-Content $out) -join "`n") + "`n`n--- dropped by the firewall (not the drill's test addresses)`n" + ((Drops) -join "`n") +
+  } } catch { "error: $_" }
+  $text = "why: $why`n`n--- monitor`n" + ((Get-Content $out) -join "`n") + "`n`n--- dropped by the firewall (not the drill's test addresses)`n" + ((& { try { Drops } catch { "error: $_" } }) -join "`n") +
     "`n`n--- drill output so far`n" + ((Get-Content "$D\drill.log" -Tail 25 -ErrorAction SilentlyContinue) -join "`n") + "`n`n--- runner diag`n" + ($diag -join "`n")
   if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) }
   $text | Set-Content "$D\report.txt"
