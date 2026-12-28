@@ -78,7 +78,7 @@ mod tests {
     use super::*;
 
     fn keys() -> (minisign::KeyPair, String) {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+        let kp = minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap();
         let pk = base64::engine::general_purpose::STANDARD.encode(kp.pk.to_box().unwrap().to_string());
         (kp, pk)
     }
