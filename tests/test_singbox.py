@@ -218,7 +218,9 @@ cases = {
                                 "password": "p", "up": "30 Mbps"},
                                {"type": "hysteria2", "server_ports": ["443:443", "20000:30000"], "up_mbps": 30}),
     "tuic": ({"name": "f", "type": "tuic", "server": "192.0.2.6", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a", "password": "p", "reduce-rtt": True},
-             {"type": "tuic", "zero_rtt_handshake": True, "tls": {"enabled": True}}),
+             {"type": "tuic", "zero_rtt_handshake": True, "tls": {"enabled": True, "alpn": ["h3"]}}),
+    "tuic: an empty alpn offers none, as in mihomo": ({"name": "f2", "type": "tuic", "server": "192.0.2.6", "port": 443, "uuid": "1b2a3c4d-0000-4000-8000-00000000000a", "password": "p", "alpn": []},
+                                                      {"type": "tuic", "tls": {"alpn": None}}),
     "socks5 with udp: false is TCP only": ({"name": "g", "type": "socks5", "server": "192.0.2.7", "port": 1080, "udp": False},
                                            {"type": "socks", "version": "5", "network": "tcp"}),
 }
