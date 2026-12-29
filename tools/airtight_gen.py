@@ -1041,6 +1041,8 @@ def clash_to_singbox(p: dict) -> dict:
         if p.get("reduce-rtt"):
             o["zero_rtt_handshake"] = True
         o["tls"] = _sb_tls(p, default_on=True, sni_key="sni") or {"enabled": True}
+        if p.get("alpn") is None:   # mihomo offers h3 when no alpn is given; sing-box offers none, and a TUIC server refuses that
+            o["tls"]["alpn"] = ["h3"]
         if p.get("disable-sni"):
             o["tls"]["disable_sni"] = True
     elif kind == "anytls":
